@@ -3,8 +3,7 @@ import { MobileHeader } from '../components/AppShell';
 import { RecruitmentCard } from '../components/RecruitmentCard';
 import { Button } from '../components/ui';
 import { useDemo } from '../demo/DemoContext';
-import { hm, minutesUntil, SOON_MINUTES } from '../domain/format';
-import { recruitments, SERVICE_AREA } from '../mock/sampleData';
+import { recruitments } from '../mock/sampleData';
 import L from './layout.module.css';
 import s from './BoardPage.module.css';
 
@@ -31,46 +30,21 @@ export function BoardPage() {
         }
       />
       <div className={L.page}>
-        <header className={L.pageHead}>
+        <header className={s.hero}>
           <div>
-            <h1>{SERVICE_AREA}에서 같이 시켜요</h1>
-            <p>
-              지금 모집 중인 공동 주문 {open.length}건. 마감 전에 주문을 담으면 담당자가 사서 픽업 장소로 가져와요.
-            </p>
+            <h1>커피 한 잔, 같이 시켜요.</h1>
+            <p>가까운 사람들과 함께 주문하고 편하게 픽업하세요.</p>
           </div>
           <span className={L.desktopOnly}>
-            <Button icon="write" to={role === 'GUEST' ? '/login' : '/new'}>
+            <Button icon="write" size="lg" to={role === 'GUEST' ? '/login' : '/new'}>
               모집 작성
             </Button>
           </span>
         </header>
 
-        {/* 마감 시간표: 가장 빨리 닫히는 모집부터 */}
-        <section className={s.timetable} aria-label="마감 시간표">
-          <h2 className={s.ttTitle}>마감 시간표</h2>
-          <ol className={s.ttList}>
-            {open.map((r) => {
-              const left = minutesUntil(r.deadlineAt);
-              const soon = left <= SOON_MINUTES;
-              const full = r.orderedQuantity >= r.maxQuantity;
-              return (
-                <li key={r.id}>
-                  <Link to={`/r/${r.id}`} className={`${s.ttItem} ${soon ? s.ttSoon : ''} ${full ? s.ttFull : ''}`}>
-                    <span className={s.ttTime}>{hm(r.deadlineAt)}</span>
-                    <span className={s.ttCafe}>{r.cafe.split(' ')[0]}</span>
-                    <span className={s.ttLeft}>
-                      {full ? '정원 도달' : `${r.maxQuantity - r.orderedQuantity}잔 남음`}
-                    </span>
-                  </Link>
-                </li>
-              );
-            })}
-          </ol>
-        </section>
-
         <section aria-labelledby="open-h">
           <h2 id="open-h" className={s.groupTitle}>
-            모집 중 <span>{open.length}</span>
+            지금 모집 중 <span>{open.length}</span>
           </h2>
           <div className={s.grid}>
             {open.map((r) => (

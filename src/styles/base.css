@@ -12,10 +12,10 @@ html {
 
 body {
   margin: 0;
-  background: var(--c-paper);
-  color: var(--c-ink);
+  background: var(--bg-app);
+  color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: var(--fs-15);
+  font-size: var(--fs-16);
   line-height: var(--lh-body);
   word-break: keep-all;
   overflow-wrap: break-word;

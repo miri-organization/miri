@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { Sheet } from '../components/Sheet';
-import { CapacityCups } from '../components/status';
+import { CapacityMeter } from '../components/status';
 import { Button, Callout, Field, IconButton, Stepper } from '../components/ui';
 import { menuPlaceholders } from '../mock/sampleData';
 import s from './OrderSheet.module.css';
@@ -67,12 +67,12 @@ export function OrderSheet({
       subtitle={`${cafe}에서 사 올 메뉴를 적어 주세요. 마감 전까지 고칠 수 있어요.`}
       footer={
         <div className={s.footer}>
-          <div className={s.footCap}>
-            <CapacityCups ordered={othersQuantity} max={maxQuantity} adding={mine} />
-            <span className={left < 0 ? s.over : s.leftText}>
-              {left < 0 ? `${-left}잔 초과` : `담은 뒤 ${left}잔 남음`}
-            </span>
-          </div>
+          <CapacityMeter
+            ordered={othersQuantity}
+            max={maxQuantity}
+            adding={mine}
+            lead={<span className={left < 0 ? s.over : s.leftText}>{left < 0 ? `정원보다 ${-left}잔 많아요` : `담으면 ${left}잔 남아요`}</span>}
+          />
           <Button
             block
             size="lg"

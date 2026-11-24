@@ -1,66 +1,68 @@
-/* ── 상태 칩 ───────────────────────────── */
+/* ── 상태 칩 (기호 + 글자 + 배경) ─────────────── */
 .chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 9px 0 8px;
-  border-radius: var(--r-tag);
-  border: 1.5px solid transparent;
-  font-size: var(--fs-13);
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px 0 9px;
+  border-radius: var(--r-round);
+  font-size: var(--fs-14);
   font-weight: var(--fw-semibold);
   line-height: 1;
   white-space: nowrap;
 }
 .chipSm {
-  height: 22px;
-  padding: 0 7px 0 6px;
-  gap: 5px;
-  font-size: var(--fs-12);
+  height: 26px;
+  padding: 0 10px 0 8px;
+  font-size: var(--fs-13);
 }
 
-.open { --st: var(--st-open); }
-.closed { --st: var(--st-closed); }
-.purchasing { --st: var(--st-purchasing); }
-.confirmed { --st: var(--st-confirmed); }
-.completed { --st: var(--st-completed); }
-.cancelled { --st: var(--st-cancelled); }
+.open { --st: var(--status-open); --st-fg: var(--status-open-fg); --st-bg: var(--status-open-bg); }
+.closed { --st: var(--status-closed); --st-fg: var(--status-closed-fg); --st-bg: var(--status-closed-bg); }
+.purchasing { --st: var(--status-purchasing); --st-fg: var(--status-purchasing-fg); --st-bg: var(--status-purchasing-bg); }
+.confirmed { --st: var(--status-confirmed); --st-fg: var(--status-confirmed-fg); --st-bg: var(--status-confirmed-bg); }
+.completed { --st: var(--status-completed); --st-fg: var(--status-completed-fg); --st-bg: var(--status-completed-bg); }
+.cancelled { --st: var(--status-cancelled); --st-fg: var(--status-cancelled-fg); --st-bg: var(--status-cancelled-bg); }
 
-.chip.open { background: var(--st-open-bg); color: var(--st-open-fg); }
-.chip.closed { background: var(--st-closed-bg); color: var(--st-closed-fg); border-color: var(--st-closed); }
-.chip.purchasing { background: var(--st-purchasing-bg); color: var(--st-purchasing-fg); }
-.chip.confirmed { background: var(--st-confirmed-bg); color: var(--st-confirmed-fg); }
-.chip.completed { background: var(--st-completed-bg); color: var(--st-completed-fg); }
-.chip.cancelled { background: var(--st-cancelled-bg); color: var(--st-cancelled-fg); }
+.chip {
+  background: var(--st-bg);
+  color: var(--st-fg);
+}
+.chip svg {
+  color: var(--st);
+}
+.chip.closed {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
 
 /* ── 구매 결과 ─────────────────────────── */
 .result {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 26px;
-  padding: 0 8px 0 6px;
+  height: 28px;
+  padding: 0 10px 0 8px;
   border-radius: var(--r-tag);
-  font-size: var(--fs-13);
+  font-size: var(--fs-14);
   font-weight: var(--fw-semibold);
   white-space: nowrap;
 }
 .resultCompact {
-  height: 22px;
-  font-size: var(--fs-12);
-  padding: 0 6px 0 5px;
+  height: 26px;
+  font-size: var(--fs-13);
+  padding: 0 8px 0 6px;
 }
-.rUnknown { color: var(--pr-unknown); background: var(--pr-unknown-bg); box-shadow: inset 0 0 0 1px var(--c-line); }
-.rFull { color: var(--pr-full); background: var(--pr-full-bg); }
-.rPartial { color: var(--pr-partial); background: var(--pr-partial-bg); }
-.rNone { color: var(--pr-none); background: var(--pr-none-bg); }
+.rUnknown { color: var(--result-unknown); background: var(--result-unknown-bg); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.rFull { color: var(--result-full); background: var(--result-full-bg); }
+.rPartial { color: var(--result-partial); background: var(--result-partial-bg); }
+.rNone { color: var(--result-none); background: var(--result-none-bg); }
 
 /* ── AI 비교 ──────────────────────────── */
 .compare {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: var(--fs-13);
+  font-size: var(--fs-14);
   font-weight: var(--fw-semibold);
   white-space: nowrap;
 }
@@ -69,10 +71,11 @@
   place-items: center;
   width: 20px;
   height: 20px;
-  border-radius: var(--r-tag);
-  font-family: var(--font-figure);
-  font-size: var(--fs-15);
-  color: var(--c-surface);
+  border-radius: 6px;
+  font-size: var(--fs-14);
+  font-weight: var(--fw-bold);
+  line-height: 1;
+  color: var(--text-inverse);
 }
 .cMatch { color: var(--ai-match); }
 .cMatch b { background: var(--ai-match); }
@@ -81,156 +84,134 @@
 .cUnknown { color: var(--ai-unknown); }
 .cUnknown b { background: var(--ai-unknown); }
 
-/* ── 진행 단계 노선 ─────────────────────── */
-.run {
-  --node: 22px;
-}
-.runTrack {
+/* ── 진행 단계 (5칸 막대) ────────────────────── */
+.stepTrack {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  position: relative;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
 }
-.runStep {
-  position: relative;
+.step {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  color: var(--c-ink-3);
-  font-size: var(--fs-12);
-}
-/* 노선 연결선 */
-.runStep::before {
-  content: '';
-  position: absolute;
-  top: calc(var(--node) / 2 - 1.5px);
-  right: 50%;
-  width: 100%;
-  height: 3px;
-  background: var(--c-line);
-  z-index: 0;
-}
-.runStep:first-child::before { display: none; }
-.runStep.done::before,
-.runStep.current::before { background: var(--c-ink); }
-.runStep.cut::before {
-  background: repeating-linear-gradient(90deg, var(--c-line) 0 4px, transparent 4px 8px);
-}
-
-.runNode {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  width: var(--node);
-  height: var(--node);
-  border-radius: 50%;
-  background: var(--c-surface);
-  border: 3px solid var(--c-line);
-}
-.done .runNode {
-  width: 12px;
-  height: 12px;
-  margin: 5px 0;
-  border: 0;
-  background: var(--c-ink);
-}
-.current .runNode {
-  border: 0;
-  background: var(--st);
-  color: var(--c-surface);
-  box-shadow: 0 0 0 4px var(--c-surface), 0 0 0 5.5px var(--st);
-}
-.closed .current .runNode { background: var(--c-ink); }
-.todo .runNode {
-  width: 12px;
-  height: 12px;
-  margin: 5px 0;
-  border-width: 2px;
-}
-.runLabel { line-height: 1; }
-.done .runLabel { color: var(--c-ink-2); }
-.current .runLabel {
-  color: var(--st);
-  font-weight: var(--fw-bold);
-  font-size: var(--fs-13);
-}
-.closed .current .runLabel { color: var(--c-ink); }
-.runCaption {
-  margin-top: var(--sp-3);
-  text-align: center;
-  font-size: var(--fs-13);
-  color: var(--c-ink-2);
-}
-
-/* ── 정원 잔 슬롯 ───────────────────────── */
-.cap {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
+  gap: 8px;
   min-width: 0;
 }
-.slots {
-  display: flex;
-  flex-wrap: nowrap;
-  gap: 3px;
-}
-.slot {
-  width: 9px;
-  height: 14px;
-  border-radius: 1.5px 1.5px 3px 3px;
-  border: 1.5px solid var(--c-line-strong);
-  background: transparent;
-}
-.slotOn {
-  border-color: var(--c-brand);
-  background: var(--c-brand);
-}
-.slotAdd {
-  border-color: var(--c-brand);
-  background: repeating-linear-gradient(135deg, var(--c-brand) 0 2px, transparent 2px 4px);
-}
-.slotFull.slotOn {
-  border-color: var(--c-ink);
-  background: var(--c-ink);
-}
-.capLg .slot {
-  width: 14px;
-  height: 22px;
-  border-width: 2px;
-  border-radius: 2px 2px 5px 5px;
-}
-.capLg .slots { gap: 5px; }
-.bar {
-  flex: 1;
-  height: 8px;
+.stepBar {
+  height: 6px;
   border-radius: var(--r-round);
-  background: var(--c-line);
-  overflow: hidden;
+  background: var(--progress-track);
 }
-.bar span {
-  display: block;
-  height: 100%;
-  background: var(--c-brand);
+.done .stepBar {
+  background: var(--action-primary);
 }
-.capText {
-  font-family: var(--font-figure);
+.current .stepBar {
+  background: var(--st);
+}
+.cut .stepBar {
+  background: repeating-linear-gradient(90deg, var(--progress-track) 0 5px, transparent 5px 9px);
+}
+.stepLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-13);
+  font-weight: var(--fw-medium);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+.done .stepLabel {
+  color: var(--text-secondary);
+}
+.current .stepLabel {
+  color: var(--st-fg);
+  font-weight: var(--fw-bold);
+}
+.current .stepLabel svg {
+  color: var(--st);
+}
+.stepCaption {
+  margin-top: var(--sp-3);
+  font-size: var(--fs-15);
+  color: var(--text-secondary);
+}
+
+/* ── 정원 미터 ─────────────────────────── */
+.meter {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.meterRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+.meterLead {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: var(--fs-15);
   font-weight: var(--fw-medium);
-  color: var(--c-ink-2);
+  color: var(--feedback-success);
+  white-space: nowrap;
+}
+.meterLead b {
+  font-weight: var(--fw-bold);
+}
+.meterCount {
+  font-size: var(--fs-14);
+  color: var(--text-secondary);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.capText b {
-  color: var(--c-ink);
+.meterCount b {
+  color: var(--text-primary);
+  font-weight: var(--fw-semibold);
+}
+.bar {
+  position: relative;
+  height: 8px;
+  border-radius: var(--r-round);
+  background: var(--progress-track);
+  overflow: hidden;
+}
+.barFill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: var(--r-round);
+  background: var(--progress-fill);
+}
+.barAdd {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(135deg, var(--progress-adding) 0 3px, transparent 3px 6px);
+}
+.meterFull .meterLead {
+  color: var(--text-primary);
   font-weight: var(--fw-bold);
 }
-.capLg .capText { font-size: var(--fs-20); }
+.meterFull .barFill {
+  background: var(--progress-full);
+}
+.meterLg .meterLead {
+  font-size: var(--fs-18);
+}
+.meterLg .meterCount {
+  font-size: var(--fs-16);
+}
+.meterLg .bar {
+  height: 10px;
+}
 
-/* ── 시각 쌍 ──────────────────────────── */
+/* ── 시각 ─────────────────────────────── */
 .times {
-  display: flex;
-  align-items: flex-end;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: var(--sp-3);
   margin: 0;
 }
@@ -240,86 +221,73 @@
   gap: 2px;
 }
 .times dt {
-  font-size: var(--fs-12);
-  color: var(--c-ink-3);
-  line-height: 1;
+  font-size: var(--fs-13);
+  color: var(--text-secondary);
 }
 .times dd {
   margin: 0;
-  font-family: var(--font-figure);
-  font-size: var(--fs-24);
+  font-size: var(--fs-17);
   font-weight: var(--fw-semibold);
-  line-height: 1;
-  letter-spacing: 0.01em;
-  color: var(--c-ink-2);
+  color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }
-.timeStrong dd {
-  color: var(--c-ink);
+.times > div + div dd {
+  font-weight: var(--fw-medium);
+  color: var(--text-secondary);
+}
+.timesLg dt {
+  font-size: var(--fs-14);
+}
+.timesLg dd {
+  font-size: var(--fs-24);
   font-weight: var(--fw-bold);
+  letter-spacing: var(--ls-tight);
 }
-.timeArrow {
-  align-self: center;
-  margin-top: 14px;
-  width: 22px;
-  height: 2px;
-  background: var(--c-line-strong);
-  position: relative;
+.timesLg > div + div dd {
+  font-weight: var(--fw-semibold);
 }
-.timeArrow::after {
-  content: '';
-  position: absolute;
-  right: -1px;
-  top: -3px;
-  width: 7px;
-  height: 7px;
-  border-top: 2px solid var(--c-line-strong);
-  border-right: 2px solid var(--c-line-strong);
-  transform: rotate(45deg);
+.timesMuted dd {
+  color: var(--text-secondary);
+  font-weight: var(--fw-medium);
 }
-.timesLg dd { font-size: var(--fs-40); }
-.timesLg dt { font-size: var(--fs-13); }
-.timesLg .timeArrow { width: 32px; margin-top: 18px; }
 
 /* ── 배지 ─────────────────────────────── */
 .badge {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 22px;
-  padding: 0 7px;
+  height: 26px;
+  padding: 0 9px;
   border-radius: var(--r-tag);
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
   font-weight: var(--fw-semibold);
   white-space: nowrap;
 }
-/* 마감 임박: 형광펜처럼 칠한 시트론 */
 .b_soon {
-  background: var(--c-signal);
-  color: var(--c-signal-ink);
+  background: var(--attention-bg);
+  color: var(--attention-fg);
 }
-/* 정원 도달: 꽉 찬 잉크 */
 .b_full {
-  background: var(--c-ink);
-  color: var(--c-surface);
+  background: var(--bg-inverse);
+  color: var(--text-inverse);
 }
 .b_recheck {
-  background: var(--st-purchasing-bg);
-  color: var(--st-purchasing-fg);
-  box-shadow: inset 0 0 0 1px var(--st-purchasing);
+  background: var(--feedback-warning-bg);
+  color: var(--feedback-warning);
+  box-shadow: inset 0 0 0 1px var(--attention-strong);
 }
 .b_auto {
-  background: var(--c-surface-sunk);
-  color: var(--c-ink-2);
-  box-shadow: inset 0 0 0 1px var(--c-line);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 .b_neutral {
-  background: var(--c-surface-sunk);
-  color: var(--c-ink-2);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
 }
 .b_mine {
-  background: var(--c-brand-soft);
-  color: var(--c-brand-press);
+  background: var(--action-primary-soft);
+  color: var(--action-primary-hover);
 }
 .b_edited {
   background: var(--ai-unknown-bg);

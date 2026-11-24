@@ -1,26 +1,21 @@
-/* 모집 카드: 출발(마감)·복귀 시각이 찍힌 승차권 형태 */
+/* 모집 카드: 둥근 흰 카드 + 아이콘으로 읽는 장소 정보 */
 .card {
-  --notch: 9px;
   display: flex;
   flex-direction: column;
-  background: var(--c-surface);
+  gap: var(--sp-3);
+  padding: var(--sp-5) var(--sp-5) var(--sp-4);
+  background: var(--bg-surface);
   border-radius: var(--r-card);
-  box-shadow: inset 0 0 0 1px var(--c-line);
-  transition: box-shadow var(--dur-fast);
+  box-shadow: inset 0 0 0 1px var(--border-default), var(--shadow-card);
+  transition: box-shadow var(--dur-fast), transform var(--dur-fast);
 }
 .card:hover {
-  box-shadow: inset 0 0 0 1.5px var(--c-ink-2);
+  box-shadow: inset 0 0 0 1px var(--border-strong), var(--shadow-card);
 }
 .card:focus-visible {
   border-radius: var(--r-card);
 }
-.top {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-  padding: var(--sp-4) var(--sp-4) var(--sp-3);
-}
-.flags {
+.head {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -28,123 +23,87 @@
 }
 .left {
   margin-left: auto;
-  font-size: var(--fs-13);
+  font-size: var(--fs-14);
   font-weight: var(--fw-medium);
-  color: var(--c-ink-2);
+  color: var(--text-secondary);
   white-space: nowrap;
 }
 .leftSoon {
-  color: var(--c-ink);
-  font-weight: var(--fw-bold);
+  color: var(--attention-fg);
+  font-weight: var(--fw-semibold);
 }
 .title {
-  margin-top: 2px;
-  font-size: var(--fs-17);
+  font-size: var(--fs-18);
   font-weight: var(--fw-bold);
-  line-height: 1.35;
+  line-height: 1.4;
+  letter-spacing: var(--ls-tight);
 }
-.route {
-  position: relative;
+@media (min-width: 1024px) {
+  .title {
+    font-size: var(--fs-20);
+  }
+}
+.places {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: var(--fs-14);
-  color: var(--c-ink-2);
+  gap: 6px;
+  font-size: var(--fs-15);
+  color: var(--text-secondary);
 }
-/* 카페 → 픽업 장소를 잇는 짧은 노선 */
-.route::before {
-  content: '';
-  position: absolute;
-  left: 4px;
-  top: 13px;
-  bottom: 13px;
-  width: 1.5px;
-  background: var(--c-line-strong);
-}
-.stop {
-  position: relative;
+.places li {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-2);
   min-width: 0;
 }
-.dotFrom,
-.dotTo {
+.placeIcon {
   flex-shrink: 0;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  position: relative;
-  z-index: 1;
+  color: var(--text-brand);
 }
-.dotFrom {
-  background: var(--c-surface);
-  border: 2px solid var(--c-ink-2);
-}
-.dotTo {
-  background: var(--c-ink);
-}
-
-/* 절취선 */
-.perf {
-  position: relative;
-  height: 0;
-  margin: 0 var(--notch);
-  border-top: 1.5px dashed var(--c-line);
-}
-.perf::before,
-.perf::after {
-  content: '';
-  position: absolute;
-  top: calc(var(--notch) * -1 - 0.75px);
-  width: calc(var(--notch) * 2);
-  height: calc(var(--notch) * 2);
-  border-radius: 50%;
-  background: var(--c-paper);
-  box-shadow: inset 0 0 0 1px var(--c-line);
-  clip-path: inset(0 0 0 50%);
-}
-.perf::before {
-  left: calc(var(--notch) * -2);
-}
-.perf::after {
-  right: calc(var(--notch) * -2);
-  clip-path: inset(0 50% 0 0);
-}
-
-.stub {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--sp-3);
-  padding: var(--sp-3) var(--sp-4) var(--sp-4);
-}
-.stubRight {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
-  min-width: 0;
-}
-.host {
-  font-size: var(--fs-12);
-  color: var(--c-ink-3);
-}
-.pastTime {
-  font-family: var(--font-figure);
-  font-size: var(--fs-17);
-  font-weight: var(--fw-semibold);
-  color: var(--c-ink-2);
-}
-.pastTime span {
-  color: var(--c-ink-3);
+.cafe {
+  color: var(--text-primary);
   font-weight: var(--fw-medium);
 }
-
-.quiet .title {
-  font-size: var(--fs-15);
-  color: var(--c-ink-2);
+.meter {
+  margin-top: auto;
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: 14px;
+  background: var(--bg-subtle);
 }
-.quiet .slot {
-  opacity: 0.6;
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px var(--sp-3);
+  font-size: var(--fs-14);
+  color: var(--text-secondary);
+}
+.times {
+  display: flex;
+  flex-shrink: 0;
+  column-gap: var(--sp-4);
+  white-space: nowrap;
+}
+.times b {
+  margin-left: 2px;
+  color: var(--text-primary);
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+}
+.host {
+  margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+}
+
+/* 마감 후 진행 중 카드: 한 단계 조용하게 */
+.quiet {
+  background: var(--bg-sidebar);
+}
+.quiet .title {
+  font-size: var(--fs-17);
 }

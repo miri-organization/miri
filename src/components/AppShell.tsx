@@ -4,6 +4,7 @@ import { useDemo } from '../demo/DemoContext';
 import { DemoSwitch } from '../demo/DemoSwitch';
 import { currentUser } from '../mock/sampleData';
 import { Icon, type IconName } from './Icon';
+import { Logo } from './Logo';
 import s from './AppShell.module.css';
 
 const NAV: { to: string; label: string; icon: IconName; match: (p: string) => boolean }[] = [
@@ -13,15 +14,10 @@ const NAV: { to: string; label: string; icon: IconName; match: (p: string) => bo
   { to: '/me', label: '내 정보', icon: 'user', match: (p) => p === '/me' || p === '/login' || p === '/signup' },
 ];
 
-export function Brand({ compact = false }: { compact?: boolean }) {
+export function Brand({ size = 28 }: { size?: number }) {
   return (
     <Link to="/" className={s.brand} aria-label="미리 홈">
-      <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden>
-        <rect width="32" height="32" rx="9" fill="var(--c-brand)" />
-        <circle cx="16" cy="16" r="9" fill="none" stroke="#fff" strokeWidth="2.6" />
-        <path d="M16 7v9h-9a9 9 0 0 0 9 9z" fill="var(--c-signal)" />
-      </svg>
-      {!compact && <span className={s.brandWord}>미리</span>}
+      <Logo size={size} />
     </Link>
   );
 }
@@ -34,37 +30,47 @@ export function AppShell() {
 
   return (
     <div className={s.shell}>
-      <header className={s.topnav}>
-        <div className={s.topnavInner}>
-          <Brand />
-          <nav className={s.topLinks} aria-label="주요 메뉴">
-            {NAV.map((n) => (
-              <NavLink key={n.to} to={n.to} className={n.match(pathname) ? s.topOn : undefined} end>
+      {/* PC 좌측 고정 사이드바 */}
+      <aside className={s.sidebar} aria-label="사이드바">
+        <div className={s.sideTop}>
+          <Brand size={32} />
+        </div>
+        <nav className={s.sideNav} aria-label="주요 메뉴">
+          {NAV.map((n) => {
+            const on = n.match(pathname);
+            return (
+              <NavLink key={n.to} to={n.to} className={`${s.sideLink} ${on ? s.sideOn : ''}`} end>
+                <Icon name={n.icon} size={20} strokeWidth={on ? 2.1 : 1.75} />
                 {n.label}
               </NavLink>
-            ))}
-          </nav>
-          <div className={s.topRight}>
-            {loggedIn ? (
-              <Link to="/me" className={s.me}>
-                <span className={s.avatar} aria-hidden>
-                  {currentUser.nickname.slice(0, 1)}
-                </span>
-                {currentUser.nickname}
+            );
+          })}
+        </nav>
+        {/* 하단: 사용자 정보 (향후 테마 설정 자리 포함) */}
+        <div className={s.sideBottom}>
+          {loggedIn ? (
+            <Link to="/me" className={s.me}>
+              <span className={s.avatar} aria-hidden>
+                {currentUser.nickname.slice(0, 1)}
+              </span>
+              <span className={s.meText}>
+                <b>{currentUser.nickname}</b>
+                <span>{currentUser.email}</span>
+              </span>
+            </Link>
+          ) : (
+            <div className={s.guest}>
+              <p>로그인하면 주문을 담고 모집을 올릴 수 있어요.</p>
+              <Link to="/login" className={s.sideCta}>
+                로그인
               </Link>
-            ) : (
-              <>
-                <Link to="/login" className={s.topText}>
-                  로그인
-                </Link>
-                <Link to="/signup" className={s.topCta}>
-                  가입하기
-                </Link>
-              </>
-            )}
-          </div>
+              <Link to="/signup" className={s.sideText}>
+                처음이면 가입하기
+              </Link>
+            </div>
+          )}
         </div>
-      </header>
+      </aside>
 
       <main className={`${s.main} ${authPage ? s.mainAuth : ''}`}>
         <Outlet />

@@ -1,9 +1,14 @@
 import { Link } from 'react-router';
 import { hm, minutesUntil, remainLabel, SOON_MINUTES, whenLabel } from '../domain/format';
 import type { Recruitment } from '../domain/types';
-import { Badge, CapacityCups, StatusChip, TimePair } from './status';
+import { Icon } from './Icon';
+import { Badge, CapacityMeter, StatusChip } from './status';
 import s from './RecruitmentCard.module.css';
 
+/**
+ * 모집 카드: 정보 위계 = 제목·상태 → 카페 → 픽업 장소 → 남은 수량 → 마감·복귀 → 담당자
+ * 배지는 최대 하나(마감 임박 우선)만 붙인다.
+ */
 export function RecruitmentCard({ r, mine }: { r: Recruitment; mine?: string }) {
   const open = r.status === 'OPEN';
   const full = r.orderedQuantity >= r.maxQuantity;
@@ -12,44 +17,48 @@ export function RecruitmentCard({ r, mine }: { r: Recruitment; mine?: string }) 
 
   return (
     <Link to={`/r/${r.id}`} className={`${s.card} ${open ? '' : s.quiet}`}>
-      <div className={s.top}>
-        <div className={s.flags}>
-          <StatusChip status={r.status} size="sm" />
-          {soon && <Badge tone="soon">마감 임박</Badge>}
-          {open && full && <Badge tone="full">정원 도달</Badge>}
-          {mine && <Badge tone="mine">{mine}</Badge>}
-          {open && <span className={`${s.left} ${soon ? s.leftSoon : ''}`}>{remainLabel(r.deadlineAt)}</span>}
-        </div>
-        <h3 className={s.title}>{r.title}</h3>
-        <div className={s.route}>
-          <span className={s.stop}>
-            <i className={s.dotFrom} aria-hidden />
-            <span className="visually-hidden">카페</span>
-            {r.cafe}
-          </span>
-          <span className={s.stop}>
-            <i className={s.dotTo} aria-hidden />
-            <span className="visually-hidden">픽업 장소</span>
-            {r.pickupPlace}
-          </span>
-        </div>
+      <div className={s.head}>
+        <StatusChip status={r.status} size="sm" />
+        {soon ? <Badge tone="soon">마감 임박</Badge> : open && full ? <Badge tone="full">정원 도달</Badge> : null}
+        {mine && <Badge tone="mine">{mine}</Badge>}
+        {open && <span className={`${s.left} ${soon ? s.leftSoon : ''}`}>{remainLabel(r.deadlineAt)}</span>}
       </div>
 
-      <div className={s.perf} aria-hidden />
+      <h3 className={s.title}>{r.title}</h3>
 
-      <div className={s.stub}>
-        {open ? (
-          <TimePair deadline={hm(r.deadlineAt)} back={hm(r.returnAt)} />
-        ) : (
-          <p className={s.pastTime}>
-            {r.status === 'CANCELLED' ? '취소됨' : `마감 ${whenLabel(r.deadlineAt)}`}
-            <span> 복귀 {hm(r.returnAt)}</span>
-          </p>
-        )}
-        <div className={s.stubRight}>
-          <CapacityCups ordered={r.orderedQuantity} max={r.maxQuantity} />
-          <span className={s.host}>담당 {r.host.nickname}</span>
-        </div>
+      <ul className={s.places}>
+        <li>
+          <Icon name="cup" size={18} className={s.placeIcon} />
+          <span className="visually-hidden">카페</span>
+          <span className={s.cafe}>{r.cafe}</span>
+        </li>
+        <li>
+          <Icon name="pin" size={18} className={s.placeIcon} />
+          <span className="visually-hidden">픽업 장소</span>
+          {r.pickupPlace}
+        </li>
+      </ul>
+
+      <div className={s.meter}>
+        <CapacityMeter ordered={r.orderedQuantity} max={r.maxQuantity} lead={open ? undefined : '주문 마감'} />
+      </div>
+
+      <div className={s.foot}>
+        <span className={s.times}>
+          {r.status === 'CANCELLED' ? (
+            <span>취소된 모집</span>
+          ) : (
+            <>
+              <span>
+                마감 <b>{open ? hm(r.deadlineAt) : whenLabel(r.deadlineAt)}</b>
+              </span>
+              <span>
+                복귀 <b>{hm(r.returnAt)}</b>
+              </span>
+            </>
+          )}
+        </span>
+        <span className={s.host}>담당 {r.host.nickname}</span>
       </div>
     </Link>
   );

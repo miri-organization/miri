@@ -1,4 +1,4 @@
-/* 화면 공통 레이아웃 */
+﻿/* 화면 공통 레이아웃 */
 .page {
   max-width: var(--content-max);
   margin: 0 auto;
@@ -7,9 +7,12 @@
 .narrow {
   max-width: calc(var(--form-max) + var(--gutter) * 2);
 }
+.detail {
+  max-width: calc(var(--detail-max) + var(--gutter) * 2);
+}
 @media (min-width: 1024px) {
   .page {
-    padding-top: var(--sp-8);
+    padding-top: var(--desk-top);
   }
 }
 
@@ -24,8 +27,8 @@
   letter-spacing: -0.02em;
 }
 .pageHead p {
-  color: var(--c-ink-2);
-  font-size: var(--fs-14);
+  color: var(--text-secondary);
+  font-size: var(--fs-15);
 }
 @media (min-width: 1024px) {
   .pageHead {
@@ -35,10 +38,10 @@
     margin-bottom: var(--sp-8);
   }
   .pageHead h1 {
-    font-size: var(--fs-30);
+    font-size: var(--fs-28);
   }
   .pageHead p {
-    font-size: var(--fs-15);
+    font-size: var(--fs-16);
     margin-top: var(--sp-2);
   }
 }
@@ -109,7 +112,7 @@
     grid-area: aside;
     gap: var(--sp-4);
     position: sticky;
-    top: calc(var(--topnav-h) + var(--sp-6));
+    top: var(--desk-top);
   }
 }
 
@@ -120,16 +123,16 @@
   gap: var(--sp-3);
   padding: var(--sp-10) var(--sp-4);
   text-align: center;
-  color: var(--c-ink-2);
-  background: var(--c-surface);
+  color: var(--text-secondary);
+  background: var(--bg-surface);
   border-radius: var(--r-card);
-  box-shadow: inset 0 0 0 1px var(--c-line);
+  box-shadow: inset 0 0 0 1px var(--border-default), var(--shadow-card);
 }
 .empty h2 {
   font-size: var(--fs-17);
-  color: var(--c-ink);
+  color: var(--text-primary);
 }
 .empty p {
-  font-size: var(--fs-14);
+  font-size: var(--fs-15);
   max-width: 32ch;
 }

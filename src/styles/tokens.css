@@ -1,99 +1,187 @@
 /*
- * 미리(MIRI) 디자인 토큰
- * 모든 색상·서체·간격·모양·컴포넌트 치수는 이 파일에서만 정의한다.
- * 컴포넌트 CSS Module은 이 변수만 참조한다.
+ * 미리(MIRI) 디자인 토큰 v2
+ *
+ * 1층 원시 색상(--palette-*) → 2층 시맨틱 토큰(--bg-*, --text-*, --status-* …)
+ * 컴포넌트는 시맨틱 토큰만 참조한다. 다크 모드는 이후
+ * [data-theme='dark'] 블록에서 시맨틱 토큰만 다시 정의하면 된다. (이번 단계: 라이트만)
+ *
+ * 명암 대비 (WCAG AA 4.5:1 기준, 배경 #F7F4EF / #FFFFFF)
+ *   text-primary 13.9 / 15.3   text-secondary 6.7 / 7.4   text-tertiary 4.5 / 4.9
+ *   action-primary(흰 글자) 6.7   상태 칩 글자/배경 모두 4.5 이상
  */
+
+/* ── 1층: 원시 팔레트 ─────────────────────────── */
 :root {
+  --palette-ivory-50: #fdfbf8;
+  --palette-ivory-100: #f7f4ef;
+  --palette-beige-100: #f4eee6;
+  --palette-beige-200: #e8dccb;
+  --palette-beige-300: #d6c7b4;
+  --palette-beige-line: #ebe3d8;
+  --palette-white: #ffffff;
+
+  --palette-coffee-50: #f4ebe2;
+  --palette-coffee-100: #ead9c8;
+  --palette-coffee-600: #79543b;
+  --palette-coffee-700: #634330;
+
+  --palette-ink-900: #30251f;
+  --palette-ink-700: #5f534a;
+  --palette-ink-500: #7a6e65;
+
+  --palette-green-50: #e5f0e9;
+  --palette-green-500: #548267;
+  --palette-green-700: #2e6547;
+
+  --palette-amber-50: #fbefd9;
+  --palette-amber-500: #d69b43;
+  --palette-amber-800: #774c0c;
+
+  --palette-red-50: #f8e7e4;
+  --palette-red-500: #b65c55;
+  --palette-red-700: #973f39;
+
+  --palette-teal-50: #e1ecee;
+  --palette-teal-700: #2c5f6b;
+
+  --palette-stone-100: #eeeae5;
+  --palette-stone-600: #5d5650;
+
+  --palette-plum-50: #efeaf4;
+  --palette-plum-700: #5e5085;
+}
+
+/* ── 2층: 시맨틱 토큰 (라이트) ───────────────────── */
+:root,
+:root[data-theme='light'] {
   color-scheme: light;
 
-  /* ── 기본 팔레트 ───────────────────────────── */
-  --c-paper: #eef0f3;        /* 앱 배경: 차가운 회청색 종이 */
-  --c-surface: #ffffff;      /* 카드·시트 표면 */
-  --c-surface-sunk: #f5f6f8; /* 표면 안쪽 영역 */
-  --c-ink: #16192b;          /* 본문 잉크 */
-  --c-ink-2: #474c63;        /* 보조 텍스트 */
-  --c-ink-3: #80859b;        /* 약한 텍스트·플레이스홀더 */
-  --c-line: #d9dce4;         /* 기본 구분선 */
-  --c-line-strong: #b9bdca;
+  /* 배경 */
+  --bg-app: var(--palette-ivory-100);
+  --bg-surface: var(--palette-white);
+  --bg-subtle: var(--palette-beige-100);
+  --bg-muted: var(--palette-beige-200);
+  --bg-inverse: var(--palette-ink-900);
+  --bg-sidebar: var(--palette-ivory-50);
 
-  --c-brand: #2f45e0;        /* 미리 블루: 행동·모집 중 */
-  --c-brand-press: #2234bd;
-  --c-brand-soft: #e4e8fd;
-  --c-signal: #dff35a;       /* 시트론: 마감 임박 형광 표시 */
-  --c-signal-ink: #3b4300;
+  /* 텍스트 */
+  --text-primary: var(--palette-ink-900);
+  --text-secondary: var(--palette-ink-700);
+  --text-tertiary: var(--palette-ink-500);
+  --text-inverse: var(--palette-white);
+  --text-brand: var(--palette-coffee-600);
 
-  --c-danger: #c2362b;
-  --c-danger-soft: #fbe6e3;
+  /* 선 */
+  --border-default: var(--palette-beige-line);
+  --border-strong: var(--palette-beige-300);
 
-  /* ── 모집 상태 6종 (색 + 모양 기호로 이중 구분) ── */
-  --st-open: #2f45e0;
-  --st-open-bg: #2f45e0;
-  --st-open-fg: #ffffff;
-  --st-closed: #16192b;
-  --st-closed-bg: #ffffff;
-  --st-closed-fg: #16192b;
-  --st-purchasing: #b06a00;
-  --st-purchasing-bg: #fff0d4;
-  --st-purchasing-fg: #7a4700;
-  --st-confirmed: #12785a;
-  --st-confirmed-bg: #dcf2e9;
-  --st-confirmed-fg: #0c5640;
-  --st-completed: #6b7085;
-  --st-completed-bg: #e6e8ed;
-  --st-completed-fg: #3f4458;
-  --st-cancelled: #c2362b;
-  --st-cancelled-bg: #fbe6e3;
-  --st-cancelled-fg: #8f2219;
+  /* 행동 */
+  --action-primary: var(--palette-coffee-600);
+  --action-primary-hover: var(--palette-coffee-700);
+  --action-primary-soft: var(--palette-coffee-50);
+  --action-on-primary: var(--palette-white);
 
-  /* ── 구매 결과 4종 (잔 채움 정도로 구분) ── */
-  --pr-unknown: #80859b;
-  --pr-unknown-bg: #f5f6f8;
-  --pr-full: #12785a;
-  --pr-full-bg: #dcf2e9;
-  --pr-partial: #b06a00;
-  --pr-partial-bg: #fff0d4;
-  --pr-none: #c2362b;
-  --pr-none-bg: #fbe6e3;
+  /* 강조: 마감 임박 */
+  --attention-bg: var(--palette-amber-50);
+  --attention-fg: var(--palette-amber-800);
+  --attention-strong: var(--palette-amber-500);
 
-  /* ── AI 비교 결과 3종 ── */
-  --ai-match: #12785a;
-  --ai-mismatch: #c2362b;
-  --ai-unknown: #6a52c9;
-  --ai-unknown-bg: #ece8fb;
+  /* 피드백 */
+  --feedback-success: var(--palette-green-700);
+  --feedback-success-bg: var(--palette-green-50);
+  --feedback-danger: var(--palette-red-700);
+  --feedback-danger-bg: var(--palette-red-50);
+  --feedback-warning: var(--palette-amber-800);
+  --feedback-warning-bg: var(--palette-amber-50);
 
-  /* ── 데모 전용 (일반 UI와 의도적으로 다른 색) ── */
-  --demo-bg: #24211a;
-  --demo-fg: #f7f1dc;
-  --demo-muted: #b8b09a;
-  --demo-accent: #ffcc33;
-  --demo-line: #4a4535;
+  /* 진행률 바 */
+  --progress-track: var(--palette-beige-200);
+  --progress-fill: var(--palette-green-500);
+  --progress-full: var(--palette-ink-900);
+  --progress-adding: var(--palette-coffee-600);
 
-  /* ── 서체 ───────────────────────────────── */
-  --font-sans: 'IBM Plex Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
-  --font-figure: 'Barlow Semi Condensed', 'IBM Plex Sans KR', 'Arial Narrow', sans-serif;
+  /* 모집 상태 6종: 글자색(fg) · 배경(bg) · 기호색(기본) */
+  --status-open: var(--palette-green-500);
+  --status-open-bg: var(--palette-green-50);
+  --status-open-fg: var(--palette-green-700);
+  --status-closed: var(--palette-ink-700);
+  --status-closed-bg: var(--palette-white);
+  --status-closed-fg: var(--palette-ink-900);
+  --status-purchasing: var(--palette-coffee-600);
+  --status-purchasing-bg: var(--palette-coffee-50);
+  --status-purchasing-fg: var(--palette-coffee-700);
+  --status-confirmed: var(--palette-teal-700);
+  --status-confirmed-bg: var(--palette-teal-50);
+  --status-confirmed-fg: var(--palette-teal-700);
+  --status-completed: var(--palette-stone-600);
+  --status-completed-bg: var(--palette-stone-100);
+  --status-completed-fg: var(--palette-stone-600);
+  --status-cancelled: var(--palette-red-500);
+  --status-cancelled-bg: var(--palette-red-50);
+  --status-cancelled-fg: var(--palette-red-700);
+
+  /* 구매 결과 4종 */
+  --result-unknown: var(--palette-ink-500);
+  --result-unknown-bg: var(--palette-beige-100);
+  --result-full: var(--palette-green-700);
+  --result-full-bg: var(--palette-green-50);
+  --result-partial: var(--palette-amber-800);
+  --result-partial-bg: var(--palette-amber-50);
+  --result-none: var(--palette-red-700);
+  --result-none-bg: var(--palette-red-50);
+
+  /* AI 비교 결과 3종 */
+  --ai-match: var(--palette-green-700);
+  --ai-mismatch: var(--palette-red-700);
+  --ai-unknown: var(--palette-plum-700);
+  --ai-unknown-bg: var(--palette-plum-50);
+
+  /* 데모 전용: 서비스 색과 섞이지 않는 차가운 슬레이트 + 노랑 */
+  --demo-bg: #1f2633;
+  --demo-fg: #eef2f8;
+  --demo-muted: #a9b3c4;
+  --demo-accent: #ffd23f;
+  --demo-line: #3a4558;
+
+  /* 그림자: 따뜻한 잉크 기반, 아주 옅게 */
+  --shadow-card: 0 1px 2px rgba(48, 37, 31, 0.04), 0 4px 14px -6px rgba(48, 37, 31, 0.08);
+  --shadow-float: 0 18px 40px -16px rgba(48, 37, 31, 0.32);
+  --shadow-bar: 0 -1px 0 var(--border-default), 0 -10px 24px -18px rgba(48, 37, 31, 0.3);
+  --scrim: rgba(48, 37, 31, 0.45);
+  --scrim-strong: rgba(48, 37, 31, 0.64);
+  --focus-ring: 0 0 0 3px rgba(121, 84, 59, 0.28);
+}
+
+/* ── 서체·크기·간격·모양 (테마와 무관) ─────────────── */
+:root {
+  --font-sans: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo',
+    'Malgun Gothic', system-ui, sans-serif;
+  --font-number: var(--font-sans); /* 숫자도 같은 서체 + tabular-nums */
   --font-demo: ui-monospace, 'Cascadia Mono', Consolas, monospace;
 
-  /* 타입 스케일 (모바일 기준, 1.2 비율 근사) */
-  --fs-11: 0.6875rem;
+  /* 글자 크기: 이름 = 실제 px */
   --fs-12: 0.75rem;
   --fs-13: 0.8125rem;
   --fs-14: 0.875rem;
   --fs-15: 0.9375rem;
+  --fs-16: 1rem;
   --fs-17: 1.0625rem;
+  --fs-18: 1.125rem;
   --fs-20: 1.25rem;
   --fs-24: 1.5rem;
-  --fs-30: 1.875rem;
-  --fs-40: 2.5rem;
+  --fs-28: 1.75rem;
+  --fs-32: 2rem;
 
-  --lh-tight: 1.25;
+  --lh-tight: 1.3;
   --lh-body: 1.6;
+  --ls-tight: -0.02em;
 
   --fw-regular: 400;
   --fw-medium: 500;
   --fw-semibold: 600;
   --fw-bold: 700;
 
-  /* ── 간격 (4px 단위) ── */
+  /* 간격 (4px 단위) */
   --sp-1: 4px;
   --sp-2: 8px;
   --sp-3: 12px;
@@ -104,34 +192,32 @@
   --sp-10: 40px;
   --sp-12: 48px;
 
-  /* ── 모양: 위계별로 다른 반경 ── */
-  --r-tag: 5px;      /* 상태 칩·배지: 승차권 도장처럼 각진 형태 */
-  --r-control: 10px; /* 입력·버튼 */
-  --r-card: 16px;    /* 모집 카드·섹션 */
-  --r-sheet: 22px;   /* 바텀시트·모달 */
+  /* 모양: 위계별 반경 */
+  --r-tag: 8px;
+  --r-control: 12px;
+  --r-card: 20px;
+  --r-sheet: 24px;
   --r-round: 999px;
 
-  --shadow-float: 0 10px 30px -12px rgba(22, 25, 43, 0.28);
-  --shadow-bar: 0 -1px 0 var(--c-line), 0 -8px 24px -16px rgba(22, 25, 43, 0.25);
-
-  /* ── 레이아웃 치수 ── */
+  /* 레이아웃 */
   --gutter: 16px;
   --header-h: 56px;
-  --tabbar-h: 60px;
-  --actionbar-h: 76px;
-  --topnav-h: 68px;
-  --content-max: 1180px;
+  --tabbar-h: 62px;
+  --actionbar-h: 78px;
+  --sidebar-w: 248px;
+  --desk-top: 32px;
+  --content-max: 1440px;
+  --detail-max: 1240px;
   --form-max: 640px;
   --panel-w: 360px;
 
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 
-  /* ── 컴포넌트 치수 ── */
-  --control-h: 48px;
-  --control-h-sm: 36px;
+  /* 컴포넌트 치수 */
+  --control-h: 50px;
+  --control-h-sm: 38px;
   --stepper-big: 52px;
-  --focus-ring: 0 0 0 3px rgba(47, 69, 224, 0.35);
 
   --dur-fast: 120ms;
   --dur-base: 200ms;
@@ -141,8 +227,20 @@
 @media (min-width: 1024px) {
   :root {
     --gutter: 32px;
-    --fs-30: 2.125rem;
-    --fs-40: 3rem;
+  }
+}
+@media (min-width: 1440px) {
+  :root {
+    --gutter: 40px;
+    --sidebar-w: 264px;
+    --panel-w: 380px;
+  }
+}
+@media (min-width: 1680px) {
+  :root {
+    --content-max: 1560px;
+    --detail-max: 1400px;
+    --panel-w: 400px;
   }
 }
 

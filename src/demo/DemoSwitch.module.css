@@ -39,7 +39,7 @@
 }
 @media (min-width: 1024px) {
   .trigger {
-    top: calc(var(--topnav-h) + 24px);
+    top: var(--desk-top);
   }
 }
 

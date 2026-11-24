@@ -12,12 +12,12 @@
   width: 100%;
   padding: var(--sp-4) 44px var(--sp-4) var(--sp-4);
   border-radius: var(--r-card);
-  background: var(--c-surface);
-  box-shadow: inset 0 0 0 1px var(--c-line);
+  background: var(--bg-surface);
+  box-shadow: inset 0 0 0 1px var(--border-default);
   text-align: left;
 }
 .row:hover {
-  box-shadow: inset 0 0 0 1.5px var(--c-ink-2);
+  box-shadow: inset 0 0 0 1.5px var(--text-secondary);
 }
 .rowTop {
   display: flex;
@@ -25,30 +25,30 @@
   gap: var(--sp-2);
 }
 .date {
-  font-size: var(--fs-12);
-  color: var(--c-ink-3);
+  font-size: var(--fs-13);
+  color: var(--text-tertiary);
 }
 .title {
   margin-top: 2px;
-  font-size: var(--fs-15);
+  font-size: var(--fs-16);
   font-weight: var(--fw-semibold);
 }
 .meta {
   display: flex;
   flex-wrap: wrap;
   column-gap: var(--sp-3);
-  font-size: var(--fs-13);
-  color: var(--c-ink-2);
+  font-size: var(--fs-14);
+  color: var(--text-secondary);
 }
 .meta span {
-  color: var(--c-ink-3);
+  color: var(--text-tertiary);
 }
 .chev {
   position: absolute;
   right: var(--sp-4);
   top: 50%;
   transform: translateY(-50%);
-  color: var(--c-ink-3);
+  color: var(--text-tertiary);
 }
 .emptyBox {
   margin-top: var(--sp-4);

@@ -9,7 +9,7 @@
 .scrim {
   position: absolute;
   inset: 0;
-  background: rgba(22, 25, 43, 0.48);
+  background: var(--scrim);
   animation: fade var(--dur-base) var(--ease-out);
 }
 .panel {
@@ -18,7 +18,7 @@
   flex-direction: column;
   width: 100%;
   max-height: calc(100dvh - 48px - var(--safe-top));
-  background: var(--c-surface);
+  background: var(--bg-surface);
   border-radius: var(--r-sheet) var(--r-sheet) 0 0;
   box-shadow: var(--shadow-float);
   outline: none;
@@ -34,7 +34,7 @@
   height: 4px;
   margin-top: 8px;
   border-radius: var(--r-round);
-  background: var(--c-line-strong);
+  background: var(--border-strong);
 }
 .head {
   display: flex;
@@ -42,7 +42,7 @@
   justify-content: space-between;
   gap: var(--sp-3);
   padding: var(--sp-4) var(--sp-3) var(--sp-3) var(--gutter);
-  border-bottom: 1px solid var(--c-line);
+  border-bottom: 1px solid var(--border-default);
 }
 .titles {
   padding-top: 6px;
@@ -53,8 +53,8 @@
 }
 .titles p {
   margin-top: 4px;
-  font-size: var(--fs-13);
-  color: var(--c-ink-2);
+  font-size: var(--fs-14);
+  color: var(--text-secondary);
 }
 .body {
   flex: 1;
@@ -64,8 +64,8 @@
 }
 .foot {
   padding: var(--sp-3) var(--gutter) calc(var(--sp-3) + var(--safe-bottom));
-  border-top: 1px solid var(--c-line);
-  background: var(--c-surface);
+  border-top: 1px solid var(--border-default);
+  background: var(--bg-surface);
 }
 
 @media (min-width: 768px) {

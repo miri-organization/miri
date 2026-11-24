@@ -1,9 +1,9 @@
-import { useMemo, useState, type ReactNode } from 'react';
+﻿import { useMemo, useState, type ReactNode } from 'react';
 import { useParams } from 'react-router';
 import { ActionBar, MobileHeader } from '../components/AppShell';
 import { Icon } from '../components/Icon';
 import { Sheet } from '../components/Sheet';
-import { Badge, CapacityCups, ResultMark, RunLine, StatusChip, TimePair } from '../components/status';
+import { Badge, CapacityMeter, ResultMark, StatusChip, StepProgress, TimePair } from '../components/status';
 import { Button, Callout, Field, InfoRow, Section, Segmented } from '../components/ui';
 import { useDemo } from '../demo/DemoContext';
 import {
@@ -60,15 +60,14 @@ export function RecruitmentDetailPage() {
   return (
     <>
       <MobileHeader back="/" title={statusLabel} />
-      <div className={L.page}>
+      <div className={`${L.page} ${L.detail}`}>
         <div className={`${L.split} ${resultFirst ? L.asideLast : ''}`}>
           {/* ── 머리: 제목과 진행 단계 ── */}
           <div className={L.splitHead}>
             <header className={s.head}>
               <div className={s.flags}>
                 <StatusChip status={status} label={statusLabel} />
-                {soon && <Badge tone="soon">마감 임박</Badge>}
-                {status === 'OPEN' && full && <Badge tone="full">정원 도달</Badge>}
+                {soon ? <Badge tone="soon">마감 임박</Badge> : status === 'OPEN' && full ? <Badge tone="full">정원 도달</Badge> : null}
                 {role === 'HOST' && <Badge tone="mine">내가 담당</Badge>}
                 {role === 'PARTICIPANT' && <Badge tone="mine">참여 중 {myCups}잔</Badge>}
               </div>
@@ -80,7 +79,7 @@ export function RecruitmentDetailPage() {
               </p>
             </header>
             <div className={s.runCard}>
-              <RunLine status={status} cancelledFrom={cancelledFrom} caption={runCaption(r, role)} />
+              <StepProgress status={status} cancelledFrom={cancelledFrom} caption={runCaption(r, role)} />
             </div>
           </div>
 
@@ -133,18 +132,20 @@ function SummaryPanel({ r, left }: { r: Recruitment; left: number }) {
   const open = r.status === 'OPEN';
   return (
     <div className={s.summary}>
-      <div className={s.sumTimes}>
-        <TimePair deadline={hm(r.deadlineAt)} back={hm(r.returnAt)} size="lg" emphasis={open ? 'deadline' : 'none'} />
-        {open && <p className={s.sumLeft}>{remainLabel(r.deadlineAt)}</p>}
-      </div>
       <div className={s.sumCap}>
-        <CapacityCups ordered={r.orderedQuantity} max={r.maxQuantity} size="lg" />
-        <p className={s.sumCapText}>
-          {open ? (left > 0 ? `${left}잔 더 담을 수 있어요` : '정원이 다 찼어요. 수량을 줄이는 수정은 할 수 있어요.') : '주문 수량이 확정됐어요'}
-        </p>
+        <CapacityMeter ordered={r.orderedQuantity} max={r.maxQuantity} size="lg" lead={open ? undefined : '주문 수량 확정'} />
+        {open && left <= 0 && <p className={s.sumCapText}>수량을 줄이는 수정은 할 수 있어요.</p>}
+      </div>
+      <div className={s.sumTimes}>
+        <TimePair deadline={hm(r.deadlineAt)} back={hm(r.returnAt)} size="lg" muted={!open} />
+        {open && (
+          <p className={s.sumLeft}>
+            <Icon name="clock" size={15} /> 마감까지 {remainLabel(r.deadlineAt)}
+          </p>
+        )}
       </div>
       <div className={s.sumInfo}>
-        <InfoRow icon="store" label="카페">
+        <InfoRow icon="cup" label="카페">
           {r.cafe}
         </InfoRow>
         <InfoRow icon="pin" label="픽업 장소">

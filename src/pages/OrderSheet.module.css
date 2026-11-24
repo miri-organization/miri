@@ -2,8 +2,8 @@
   display: flex;
   gap: var(--sp-2);
   margin-bottom: var(--sp-4);
-  font-size: var(--fs-13);
-  color: var(--c-ink-2);
+  font-size: var(--fs-14);
+  color: var(--text-secondary);
   line-height: 1.5;
 }
 .capNote svg {
@@ -11,7 +11,7 @@
   margin-top: 2px;
 }
 .capNote b {
-  color: var(--c-ink);
+  color: var(--text-primary);
 }
 .items {
   display: flex;
@@ -21,8 +21,8 @@
 .item {
   padding: var(--sp-3) var(--sp-4) var(--sp-4);
   border-radius: 14px;
-  background: var(--c-surface-sunk);
-  box-shadow: inset 0 0 0 1px var(--c-line);
+  background: var(--bg-subtle);
+  box-shadow: inset 0 0 0 1px var(--border-default);
 }
 .itemHead {
   display: flex;
@@ -31,9 +31,9 @@
   margin: -4px -8px 4px 0;
 }
 .itemNo {
-  font-size: var(--fs-13);
+  font-size: var(--fs-14);
   font-weight: var(--fw-semibold);
-  color: var(--c-ink-2);
+  color: var(--text-secondary);
 }
 .itemFields {
   display: grid;
@@ -50,12 +50,12 @@
   justify-content: space-between;
   margin-top: var(--sp-3);
   padding-top: var(--sp-3);
-  border-top: 1px dashed var(--c-line-strong);
-  font-size: var(--fs-14);
+  border-top: 1px dashed var(--border-strong);
+  font-size: var(--fs-15);
   font-weight: var(--fw-semibold);
 }
 .qtyRow > div {
-  background: var(--c-surface);
+  background: var(--bg-surface);
 }
 .add {
   display: flex;
@@ -66,15 +66,15 @@
   height: var(--control-h);
   margin-top: var(--sp-3);
   border-radius: var(--r-control);
-  border: 1.5px dashed var(--c-line-strong);
-  font-size: var(--fs-15);
+  border: 1.5px dashed var(--border-strong);
+  font-size: var(--fs-16);
   font-weight: var(--fw-semibold);
-  color: var(--c-ink);
+  color: var(--text-primary);
 }
 .add:disabled {
-  color: var(--c-ink-3);
+  color: var(--text-tertiary);
   font-weight: var(--fw-medium);
-  font-size: var(--fs-14);
+  font-size: var(--fs-15);
 }
 .footer {
   display: flex;
@@ -89,12 +89,12 @@
   flex-wrap: wrap;
 }
 .leftText {
-  font-size: var(--fs-13);
+  font-size: var(--fs-14);
   font-weight: var(--fw-semibold);
-  color: var(--c-ink-2);
+  color: var(--text-secondary);
 }
 .over {
-  font-size: var(--fs-13);
+  font-size: var(--fs-14);
   font-weight: var(--fw-bold);
-  color: var(--c-danger);
+  color: var(--feedback-danger);
 }

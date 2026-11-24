@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { ActionBar, MobileHeader } from '../components/AppShell';
-import { CapacityCups } from '../components/status';
+import { CapacityMeter } from '../components/status';
 import { Button, Callout, Field, Stepper } from '../components/ui';
 import { useDemo } from '../demo/DemoContext';
 import { hm } from '../domain/format';
@@ -84,17 +84,13 @@ function RecruitmentForm({ editId }: { editId: string | null }) {
             />
           </fieldset>
 
-          <fieldset className={`${s.group} ${s.routeGroup}`}>
-            <legend>어디서 사서 어디로</legend>
+          <fieldset className={s.group}>
+            <legend>카페와 픽업 장소</legend>
             <div className={s.route}>
-              <span className={s.routeLine} aria-hidden>
-                <i className={s.from} />
-                <i className={s.to} />
-              </span>
               <div className={s.routeFields}>
                 <Field
                   label="방문할 카페"
-                  icon="store"
+                  icon="cup"
                   value={cafe}
                   onChange={(e) => setCafe(e.target.value)}
                   placeholder="예: 메가MGC커피 가천대역점"
@@ -143,7 +139,7 @@ function RecruitmentForm({ editId }: { editId: string | null }) {
             <div className={s.maxRow}>
               <div>
                 <p className={s.maxText}>담당자 본인 주문을 포함한 전체 잔 수예요.</p>
-                <CapacityCups ordered={target?.orderedQuantity ?? 0} max={max} />
+                <CapacityMeter ordered={target?.orderedQuantity ?? 0} max={max} lead={editing ? undefined : `최대 ${max}잔까지 받아요`} />
               </div>
               <Stepper label="최대 주문 수량" value={max} min={minMax} max={30} onChange={setMax} size="lg" />
             </div>
