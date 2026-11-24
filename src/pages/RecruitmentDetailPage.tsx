@@ -1,4 +1,4 @@
-﻿import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useParams } from 'react-router';
 import { ActionBar, MobileHeader } from '../components/AppShell';
 import { Icon } from '../components/Icon';
