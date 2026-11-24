@@ -1,0 +1,100 @@
+.capNote {
+  display: flex;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-4);
+  font-size: var(--fs-13);
+  color: var(--c-ink-2);
+  line-height: 1.5;
+}
+.capNote svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.capNote b {
+  color: var(--c-ink);
+}
+.items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.item {
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+  border-radius: 14px;
+  background: var(--c-surface-sunk);
+  box-shadow: inset 0 0 0 1px var(--c-line);
+}
+.itemHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: -4px -8px 4px 0;
+}
+.itemNo {
+  font-size: var(--fs-13);
+  font-weight: var(--fw-semibold);
+  color: var(--c-ink-2);
+}
+.itemFields {
+  display: grid;
+  gap: var(--sp-3);
+}
+@media (min-width: 768px) {
+  .itemFields {
+    grid-template-columns: 1.2fr 1fr;
+  }
+}
+.qtyRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-3);
+  border-top: 1px dashed var(--c-line-strong);
+  font-size: var(--fs-14);
+  font-weight: var(--fw-semibold);
+}
+.qtyRow > div {
+  background: var(--c-surface);
+}
+.add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  width: 100%;
+  height: var(--control-h);
+  margin-top: var(--sp-3);
+  border-radius: var(--r-control);
+  border: 1.5px dashed var(--c-line-strong);
+  font-size: var(--fs-15);
+  font-weight: var(--fw-semibold);
+  color: var(--c-ink);
+}
+.add:disabled {
+  color: var(--c-ink-3);
+  font-weight: var(--fw-medium);
+  font-size: var(--fs-14);
+}
+.footer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.footCap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+.leftText {
+  font-size: var(--fs-13);
+  font-weight: var(--fw-semibold);
+  color: var(--c-ink-2);
+}
+.over {
+  font-size: var(--fs-13);
+  font-weight: var(--fw-bold);
+  color: var(--c-danger);
+}

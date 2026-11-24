@@ -1,0 +1,135 @@
+/* 화면 공통 레이아웃 */
+.page {
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: var(--sp-2) var(--gutter) 0;
+}
+.narrow {
+  max-width: calc(var(--form-max) + var(--gutter) * 2);
+}
+@media (min-width: 1024px) {
+  .page {
+    padding-top: var(--sp-8);
+  }
+}
+
+.pageHead {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-5);
+}
+.pageHead h1 {
+  font-size: var(--fs-24);
+  letter-spacing: -0.02em;
+}
+.pageHead p {
+  color: var(--c-ink-2);
+  font-size: var(--fs-14);
+}
+@media (min-width: 1024px) {
+  .pageHead {
+    flex-direction: row;
+    align-items: flex-end;
+    justify-content: space-between;
+    margin-bottom: var(--sp-8);
+  }
+  .pageHead h1 {
+    font-size: var(--fs-30);
+  }
+  .pageHead p {
+    font-size: var(--fs-15);
+    margin-top: var(--sp-2);
+  }
+}
+.desktopOnly {
+  display: none;
+}
+@media (min-width: 1024px) {
+  .desktopOnly {
+    display: block;
+  }
+  .mobileOnly {
+    display: none;
+  }
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+@media (min-width: 1024px) {
+  .stack {
+    gap: var(--sp-4);
+  }
+}
+
+/* 상세·구매 화면: 본문 + 우측 요약 패널 */
+.split {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.splitHead,
+.splitBody,
+.splitAside {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+/* 종료·확정 이후: 모바일에서 결과를 요약보다 먼저 */
+@media (max-width: 1023px) {
+  .asideLast .splitAside {
+    order: 3;
+  }
+}
+@media (min-width: 1024px) {
+  .split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--panel-w);
+    grid-template-areas:
+      'head aside'
+      'body aside';
+    grid-template-rows: auto 1fr;
+    align-items: start;
+    column-gap: var(--sp-8);
+    row-gap: var(--sp-4);
+  }
+  .splitHead {
+    grid-area: head;
+    gap: var(--sp-4);
+  }
+  .splitBody {
+    grid-area: body;
+    gap: var(--sp-4);
+  }
+  .splitAside {
+    grid-area: aside;
+    gap: var(--sp-4);
+    position: sticky;
+    top: calc(var(--topnav-h) + var(--sp-6));
+  }
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-10) var(--sp-4);
+  text-align: center;
+  color: var(--c-ink-2);
+  background: var(--c-surface);
+  border-radius: var(--r-card);
+  box-shadow: inset 0 0 0 1px var(--c-line);
+}
+.empty h2 {
+  font-size: var(--fs-17);
+  color: var(--c-ink);
+}
+.empty p {
+  font-size: var(--fs-14);
+  max-width: 32ch;
+}

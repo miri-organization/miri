@@ -1,0 +1,111 @@
+.root {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(22, 25, 43, 0.48);
+  animation: fade var(--dur-base) var(--ease-out);
+}
+.panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: calc(100dvh - 48px - var(--safe-top));
+  background: var(--c-surface);
+  border-radius: var(--r-sheet) var(--r-sheet) 0 0;
+  box-shadow: var(--shadow-float);
+  outline: none;
+  animation: rise var(--dur-base) var(--ease-out);
+}
+.modal .panel {
+  max-height: none;
+  height: calc(100dvh - var(--safe-top) - 12px);
+}
+.grabber {
+  align-self: center;
+  width: 40px;
+  height: 4px;
+  margin-top: 8px;
+  border-radius: var(--r-round);
+  background: var(--c-line-strong);
+}
+.head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-3) var(--sp-3) var(--gutter);
+  border-bottom: 1px solid var(--c-line);
+}
+.titles {
+  padding-top: 6px;
+  min-width: 0;
+}
+.titles h2 {
+  font-size: var(--fs-20);
+}
+.titles p {
+  margin-top: 4px;
+  font-size: var(--fs-13);
+  color: var(--c-ink-2);
+}
+.body {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--sp-4) var(--gutter) var(--sp-6);
+}
+.foot {
+  padding: var(--sp-3) var(--gutter) calc(var(--sp-3) + var(--safe-bottom));
+  border-top: 1px solid var(--c-line);
+  background: var(--c-surface);
+}
+
+@media (min-width: 768px) {
+  .root {
+    align-items: center;
+    padding: var(--sp-8);
+  }
+  .panel,
+  .modal .panel {
+    width: min(560px, 100%);
+    height: auto;
+    max-height: min(860px, calc(100dvh - 64px));
+    border-radius: var(--r-sheet);
+    animation-name: pop;
+  }
+  .wide,
+  .modal .wide {
+    width: min(880px, 100%);
+  }
+  .grabber {
+    display: none;
+  }
+  .head {
+    padding: var(--sp-5) var(--sp-4) var(--sp-4) var(--sp-6);
+  }
+  .body {
+    padding: var(--sp-5) var(--sp-6) var(--sp-6);
+  }
+  .foot {
+    padding: var(--sp-4) var(--sp-6);
+    border-radius: 0 0 var(--r-sheet) var(--r-sheet);
+  }
+}
+
+@keyframes fade {
+  from { opacity: 0; }
+}
+@keyframes rise {
+  from { transform: translateY(24px); opacity: 0.4; }
+}
+@keyframes pop {
+  from { transform: translateY(8px) scale(0.985); opacity: 0; }
+}

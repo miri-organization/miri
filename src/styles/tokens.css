@@ -1,0 +1,154 @@
+/*
+ * 미리(MIRI) 디자인 토큰
+ * 모든 색상·서체·간격·모양·컴포넌트 치수는 이 파일에서만 정의한다.
+ * 컴포넌트 CSS Module은 이 변수만 참조한다.
+ */
+:root {
+  color-scheme: light;
+
+  /* ── 기본 팔레트 ───────────────────────────── */
+  --c-paper: #eef0f3;        /* 앱 배경: 차가운 회청색 종이 */
+  --c-surface: #ffffff;      /* 카드·시트 표면 */
+  --c-surface-sunk: #f5f6f8; /* 표면 안쪽 영역 */
+  --c-ink: #16192b;          /* 본문 잉크 */
+  --c-ink-2: #474c63;        /* 보조 텍스트 */
+  --c-ink-3: #80859b;        /* 약한 텍스트·플레이스홀더 */
+  --c-line: #d9dce4;         /* 기본 구분선 */
+  --c-line-strong: #b9bdca;
+
+  --c-brand: #2f45e0;        /* 미리 블루: 행동·모집 중 */
+  --c-brand-press: #2234bd;
+  --c-brand-soft: #e4e8fd;
+  --c-signal: #dff35a;       /* 시트론: 마감 임박 형광 표시 */
+  --c-signal-ink: #3b4300;
+
+  --c-danger: #c2362b;
+  --c-danger-soft: #fbe6e3;
+
+  /* ── 모집 상태 6종 (색 + 모양 기호로 이중 구분) ── */
+  --st-open: #2f45e0;
+  --st-open-bg: #2f45e0;
+  --st-open-fg: #ffffff;
+  --st-closed: #16192b;
+  --st-closed-bg: #ffffff;
+  --st-closed-fg: #16192b;
+  --st-purchasing: #b06a00;
+  --st-purchasing-bg: #fff0d4;
+  --st-purchasing-fg: #7a4700;
+  --st-confirmed: #12785a;
+  --st-confirmed-bg: #dcf2e9;
+  --st-confirmed-fg: #0c5640;
+  --st-completed: #6b7085;
+  --st-completed-bg: #e6e8ed;
+  --st-completed-fg: #3f4458;
+  --st-cancelled: #c2362b;
+  --st-cancelled-bg: #fbe6e3;
+  --st-cancelled-fg: #8f2219;
+
+  /* ── 구매 결과 4종 (잔 채움 정도로 구분) ── */
+  --pr-unknown: #80859b;
+  --pr-unknown-bg: #f5f6f8;
+  --pr-full: #12785a;
+  --pr-full-bg: #dcf2e9;
+  --pr-partial: #b06a00;
+  --pr-partial-bg: #fff0d4;
+  --pr-none: #c2362b;
+  --pr-none-bg: #fbe6e3;
+
+  /* ── AI 비교 결과 3종 ── */
+  --ai-match: #12785a;
+  --ai-mismatch: #c2362b;
+  --ai-unknown: #6a52c9;
+  --ai-unknown-bg: #ece8fb;
+
+  /* ── 데모 전용 (일반 UI와 의도적으로 다른 색) ── */
+  --demo-bg: #24211a;
+  --demo-fg: #f7f1dc;
+  --demo-muted: #b8b09a;
+  --demo-accent: #ffcc33;
+  --demo-line: #4a4535;
+
+  /* ── 서체 ───────────────────────────────── */
+  --font-sans: 'IBM Plex Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
+  --font-figure: 'Barlow Semi Condensed', 'IBM Plex Sans KR', 'Arial Narrow', sans-serif;
+  --font-demo: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+
+  /* 타입 스케일 (모바일 기준, 1.2 비율 근사) */
+  --fs-11: 0.6875rem;
+  --fs-12: 0.75rem;
+  --fs-13: 0.8125rem;
+  --fs-14: 0.875rem;
+  --fs-15: 0.9375rem;
+  --fs-17: 1.0625rem;
+  --fs-20: 1.25rem;
+  --fs-24: 1.5rem;
+  --fs-30: 1.875rem;
+  --fs-40: 2.5rem;
+
+  --lh-tight: 1.25;
+  --lh-body: 1.6;
+
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+
+  /* ── 간격 (4px 단위) ── */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+  --sp-12: 48px;
+
+  /* ── 모양: 위계별로 다른 반경 ── */
+  --r-tag: 5px;      /* 상태 칩·배지: 승차권 도장처럼 각진 형태 */
+  --r-control: 10px; /* 입력·버튼 */
+  --r-card: 16px;    /* 모집 카드·섹션 */
+  --r-sheet: 22px;   /* 바텀시트·모달 */
+  --r-round: 999px;
+
+  --shadow-float: 0 10px 30px -12px rgba(22, 25, 43, 0.28);
+  --shadow-bar: 0 -1px 0 var(--c-line), 0 -8px 24px -16px rgba(22, 25, 43, 0.25);
+
+  /* ── 레이아웃 치수 ── */
+  --gutter: 16px;
+  --header-h: 56px;
+  --tabbar-h: 60px;
+  --actionbar-h: 76px;
+  --topnav-h: 68px;
+  --content-max: 1180px;
+  --form-max: 640px;
+  --panel-w: 360px;
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  /* ── 컴포넌트 치수 ── */
+  --control-h: 48px;
+  --control-h-sm: 36px;
+  --stepper-big: 52px;
+  --focus-ring: 0 0 0 3px rgba(47, 69, 224, 0.35);
+
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --gutter: 32px;
+    --fs-30: 2.125rem;
+    --fs-40: 3rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-base: 0ms;
+  }
+}

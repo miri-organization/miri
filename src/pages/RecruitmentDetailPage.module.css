@@ -1,0 +1,483 @@
+/* ── 머리 ─────────────────────────────── */
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding-top: var(--sp-1);
+}
+.flags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.title {
+  font-size: var(--fs-24);
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+}
+@media (min-width: 1024px) {
+  .title {
+    font-size: var(--fs-30);
+  }
+}
+.byline {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-14);
+  color: var(--c-ink-2);
+}
+.byline b {
+  color: var(--c-ink);
+  font-weight: var(--fw-semibold);
+}
+.sep {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--c-ink-3);
+}
+.runCard {
+  padding: var(--sp-5) var(--sp-3) var(--sp-4);
+  background: var(--c-surface);
+  border-radius: var(--r-card);
+  box-shadow: inset 0 0 0 1px var(--c-line);
+}
+
+/* ── 요약 패널 ─────────────────────────── */
+.summary {
+  display: flex;
+  flex-direction: column;
+  background: var(--c-surface);
+  border-radius: var(--r-card);
+  box-shadow: inset 0 0 0 1px var(--c-line);
+}
+.sumTimes {
+  padding: var(--sp-4) var(--sp-4) var(--sp-3);
+}
+.sumLeft {
+  margin-top: var(--sp-2);
+  font-size: var(--fs-13);
+  font-weight: var(--fw-semibold);
+  color: var(--c-ink-2);
+}
+.sumCap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border-top: 1.5px dashed var(--c-line);
+}
+.sumCapText {
+  font-size: var(--fs-13);
+  color: var(--c-ink-2);
+}
+.sumInfo {
+  padding: var(--sp-1) var(--sp-4) var(--sp-2);
+  border-top: 1px solid var(--c-line);
+}
+@media (min-width: 1024px) {
+  .sumTimes,
+  .sumCap,
+  .sumInfo {
+    padding-left: var(--sp-5);
+    padding-right: var(--sp-5);
+  }
+}
+
+/* ── 공통 목록 ─────────────────────────── */
+.lines {
+  display: flex;
+  flex-direction: column;
+}
+.line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3) 0;
+}
+.line + .line {
+  border-top: 1px solid var(--c-line);
+}
+.line div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.line b {
+  font-weight: var(--fw-semibold);
+}
+.line span {
+  font-size: var(--fs-13);
+  color: var(--c-ink-2);
+}
+.line em {
+  font-style: normal;
+  color: var(--c-ink-3);
+  margin-left: 4px;
+}
+.qty {
+  font-family: var(--font-figure);
+  font-size: var(--fs-20);
+  font-weight: var(--fw-bold);
+  white-space: nowrap;
+}
+.qtyBig {
+  display: grid;
+  place-items: center;
+  min-width: 40px;
+  height: 40px;
+  border-radius: var(--r-control);
+  background: var(--c-surface-sunk);
+  font-family: var(--font-figure);
+  font-size: var(--fs-24);
+  font-weight: var(--fw-bold);
+}
+.muted {
+  font-size: var(--fs-14);
+  color: var(--c-ink-3);
+}
+.stamp {
+  font-size: var(--fs-12);
+  color: var(--c-ink-3);
+  white-space: nowrap;
+}
+
+/* ── 진행 안내 (순서가 있는 단계) ─────────── */
+.howto {
+  counter-reset: step;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+.howto li {
+  counter-increment: step;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 36px;
+}
+.howto li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--c-ink);
+  color: var(--c-surface);
+  font-family: var(--font-figure);
+  font-size: var(--fs-14);
+  font-weight: var(--fw-bold);
+}
+.howto b {
+  font-weight: var(--fw-semibold);
+}
+.howto span {
+  font-size: var(--fs-14);
+  color: var(--c-ink-2);
+}
+
+/* ── 공지 ─────────────────────────────── */
+.notice {
+  display: flex;
+  gap: var(--sp-3);
+  font-size: var(--fs-15);
+  line-height: 1.65;
+}
+.notice svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--c-brand);
+}
+.noticeEdit {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--sp-3);
+}
+.noticeEdit > :first-child {
+  align-self: stretch;
+}
+
+/* ── 내 구매 결과 ──────────────────────── */
+.results {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.resultRow {
+  padding: var(--sp-3);
+  border-radius: 12px;
+  background: var(--c-surface-sunk);
+}
+.resultMain {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+.resultMain div {
+  display: flex;
+  flex-direction: column;
+}
+.resultMain b {
+  font-weight: var(--fw-semibold);
+}
+.resultMain span {
+  font-size: var(--fs-13);
+  color: var(--c-ink-2);
+}
+.compareQty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: var(--sp-2);
+  font-family: var(--font-figure);
+  font-size: var(--fs-17);
+  font-weight: var(--fw-medium);
+  color: var(--c-ink-2);
+}
+.compareQty svg {
+  color: var(--c-ink-3);
+}
+.actualQty {
+  color: var(--c-ink);
+  font-weight: var(--fw-bold);
+}
+.reason {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-left: 3px solid var(--pr-none);
+  background: var(--c-surface);
+  border-radius: 0 8px 8px 0;
+  font-size: var(--fs-14);
+}
+.reason span {
+  font-size: var(--fs-12);
+  color: var(--c-ink-3);
+}
+.amount {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-4);
+  border-top: 1.5px dashed var(--c-line);
+}
+.amount > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.amountLabel {
+  font-size: var(--fs-15);
+  font-weight: var(--fw-semibold);
+}
+.amountValue {
+  font-family: var(--font-figure);
+  font-size: var(--fs-40);
+  font-weight: var(--fw-bold);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.amount p {
+  font-size: var(--fs-13);
+  color: var(--c-ink-2);
+}
+.usage {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-4);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: 10px;
+  background: var(--c-surface-sunk);
+  font-size: var(--fs-13);
+  color: var(--c-ink-2);
+}
+.usage svg {
+  flex-shrink: 0;
+}
+.pickupHint {
+  margin-top: var(--sp-2);
+  font-size: var(--fs-13);
+  color: var(--c-ink-3);
+}
+
+/* ── 종료 블록 (취소·완료·음료 없음) ───────── */
+.terminal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-5) var(--sp-4);
+  border-radius: var(--r-card);
+  background: var(--c-surface);
+  box-shadow: inset 0 0 0 1px var(--c-line);
+}
+.terminal h2 {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-20);
+}
+.terminal p {
+  font-size: var(--fs-14);
+  color: var(--c-ink-2);
+}
+.terminal[data-tone='cancel'] {
+  box-shadow: inset 0 0 0 1.5px var(--st-cancelled);
+}
+.terminal[data-tone='nodrinks'] {
+  background: repeating-linear-gradient(135deg, var(--c-surface) 0 10px, var(--c-surface-sunk) 10px 20px);
+  box-shadow: inset 0 0 0 1.5px var(--st-completed);
+}
+.terminal[data-tone='done'] {
+  box-shadow: inset 0 0 0 1.5px var(--c-ink);
+}
+.terminalHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.quote {
+  margin: var(--sp-2) 0;
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: 10px;
+  background: var(--st-cancelled-bg);
+  color: var(--st-cancelled-fg);
+  font-size: var(--fs-15);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.quote span {
+  font-size: var(--fs-12);
+  opacity: 0.8;
+}
+.nodrinkList {
+  display: flex;
+  flex-direction: column;
+  margin-top: var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: 10px;
+  background: var(--c-surface);
+  box-shadow: inset 0 0 0 1px var(--c-line);
+}
+.nodrinkList li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) 0;
+  font-size: var(--fs-14);
+  font-weight: var(--fw-medium);
+}
+.nodrinkList li + li {
+  border-top: 1px solid var(--c-line);
+}
+.zero {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-figure);
+  font-size: var(--fs-17);
+  font-weight: var(--fw-bold);
+}
+
+/* ── 담당자: 주문 취합 ──────────────────── */
+.members {
+  display: flex;
+  flex-direction: column;
+}
+.members > li {
+  padding: var(--sp-3) 0;
+}
+.members > li + li {
+  border-top: 1px solid var(--c-line);
+}
+.who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: var(--fw-semibold);
+}
+.whoCups {
+  margin-left: auto;
+  font-family: var(--font-figure);
+  font-size: var(--fs-17);
+  font-weight: var(--fw-bold);
+}
+.members ul {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-14);
+}
+.members ul span {
+  color: var(--c-ink-3);
+}
+.members ul b {
+  font-family: var(--font-figure);
+  font-weight: var(--fw-semibold);
+  margin-left: 2px;
+}
+.confirmList {
+  display: flex;
+  flex-direction: column;
+}
+.confirmList li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'who amt' 'marks marks';
+  gap: 6px var(--sp-3);
+  padding: var(--sp-3) 0;
+}
+.confirmList li + li {
+  border-top: 1px solid var(--c-line);
+}
+.confirmList .who {
+  grid-area: who;
+}
+.marks {
+  grid-area: marks;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.amt {
+  grid-area: amt;
+  font-family: var(--font-figure);
+  font-size: var(--fs-17);
+  font-weight: var(--fw-bold);
+  text-align: right;
+}
+.manage {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-2);
+}
+.manage p {
+  font-size: var(--fs-13);
+  color: var(--c-ink-3);
+}
+
+/* ── 확인 시트 ─────────────────────────── */
+.sheetText {
+  font-size: var(--fs-15);
+  color: var(--c-ink-2);
+}
+.sheetStack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
