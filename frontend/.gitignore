@@ -1,0 +1,5 @@
+# 공통 규칙은 루트 .gitignore에서 관리한다.
+node_modules
+dist
+.vite
+*.tsbuildinfo

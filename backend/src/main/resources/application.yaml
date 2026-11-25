@@ -1,0 +1,19 @@
+spring:
+  application:
+    name: miri-backend
+
+  datasource:
+    url: jdbc:mysql://localhost:3306/miri
+    username: miri
+    password: ${MYSQL_PASSWORD}
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+
+  flyway:
+    enabled: true
+
+server:
+  port: 8080

@@ -1,5 +1,44 @@
-node_modules
-dist
+# ===== 모노레포 공통 규칙 =====
+# 프로젝트별 빌드 산출물은 frontend/.gitignore, backend/.gitignore에서 관리한다.
+
+### 환경변수 ###
+.env
+.env.*
+!.env.example
 *.local
-.vite
+
+### 인증 정보 ###
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+client_secret*.json
+application-local.yml
+application-local.yaml
+application-local.properties
+application-secret.yml
+application-secret.yaml
+application-secret.properties
+
+### IDE 개인 설정 ###
+.idea/
+*.iws
+*.iml
+*.ipr
+.vscode/
+.settings/
+.project
+.classpath
+
+### 로그 및 임시 파일 ###
+*.log
+*.tmp
+*.swp
+*~
+/tmp/
+
+### OS ###
 .DS_Store
+Thumbs.db
