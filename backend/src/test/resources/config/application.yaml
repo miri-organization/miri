@@ -1,4 +1,5 @@
 # 테스트 기본 접속 주소는 사용할 수 없는 값으로 둔다.
+# 공통 Spring TestContext 검사가 DataSource와 Flyway에 Testcontainers 연결을 강제한다.
 # 정상 테스트의 실제 연결 정보는 @ServiceConnection이 제공한다.
 spring:
   datasource:
