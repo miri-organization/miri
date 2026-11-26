@@ -1,0 +1,55 @@
+package com.miri.backend.global.error;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+
+import lombok.extern.slf4j.Slf4j;
+
+@Slf4j
+@RestControllerAdvice
+public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
+
+	@ExceptionHandler
+	public ResponseEntity<ErrorResponse> handleBusinessException(BusinessException exception) {
+		return toResponse(exception.getErrorCode());
+	}
+
+	@ExceptionHandler
+	public ResponseEntity<ErrorResponse> handleUnexpectedException(Exception exception) {
+		log.error("처리하지 못한 예외가 발생했다.", exception);
+		return toResponse(ErrorCode.INTERNAL_ERROR);
+	}
+
+	// 405, 415 등 Spring MVC 표준 예외는 원래 상태 코드를 유지하고 본문만 공통 형식으로 바꾼다.
+	@Override
+	protected @Nullable ResponseEntity<Object> handleExceptionInternal(Exception exception, @Nullable Object body,
+			HttpHeaders headers, HttpStatusCode statusCode, WebRequest request) {
+		return ResponseEntity.status(statusCode).headers(headers).body(toErrorResponse(statusCode));
+	}
+
+	private static ErrorResponse toErrorResponse(HttpStatusCode statusCode) {
+		if (statusCode.value() == HttpStatus.BAD_REQUEST.value()) {
+			return toErrorResponse(ErrorCode.INVALID_INPUT);
+		}
+		if (statusCode.is5xxServerError()) {
+			return toErrorResponse(ErrorCode.INTERNAL_ERROR);
+		}
+		return new ErrorResponse(HttpStatus.valueOf(statusCode.value()).name(), "요청을 처리할 수 없습니다.");
+	}
+
+	private static ErrorResponse toErrorResponse(ErrorCode errorCode) {
+		return new ErrorResponse(errorCode.name(), errorCode.getMessage());
+	}
+
+	private static ResponseEntity<ErrorResponse> toResponse(ErrorCode errorCode) {
+		return ResponseEntity.status(errorCode.getStatus()).body(toErrorResponse(errorCode));
+	}
+
+}
