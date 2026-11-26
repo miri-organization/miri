@@ -105,14 +105,14 @@
 
 자격 증명 저장이 실패하면 회원도 롤백된다 [실측].
 
-| 상황 | Hibernate 예외 [실측] | Spring 예외 (예상) | 응답 |
+| 상황 | Hibernate 예외 [실측] | Spring 예외 | 응답 |
 |---|---|---|---|
 | 이메일·닉네임 중복 | `ConstraintViolationException`, kind=UNIQUE | `DataIntegrityViolationException` | 409 |
 | CHECK 위반 | 같은 예외, kind=CHECK | `DataIntegrityViolationException` | 500 |
 | 교착(1213) | `LockAcquisitionException` | `CannotAcquireLockException` | 1회 재시도, 다시 실패하면 503 |
 | 값 길이 초과 | `DataException` | `DataIntegrityViolationException` | 500 |
 
-- Spring 예외는 spring-orm 7.0.11의 변환 코드로 확인한 **예상 경로**다. 실제 변환은 Task 2-7에서 검증한다.
+- 표의 Spring 예외는 Task 2-7의 테스트에서 실제 변환을 확인했다. 닉네임 변경의 중복은 커밋할 때 같은 예외로 발생한다(Task 2-9).
 - UNIQUE와 CHECK가 같은 Spring 예외가 되므로 원인 예외의 `kind`와 제약 이름으로 구분한다.
 - UNIQUE의 제약 이름에는 `member.uk_member_email`처럼 테이블 접두사가 붙고 CHECK에는 붙지 않는다 [실측].
 - 같은 이메일로 3건이 동시에 가입하고 첫 요청이 롤백되면 교착이 발생할 수 있다 [실측].
@@ -200,9 +200,9 @@ CREATE TABLE local_credential (
 
 ## 12. 구현 단계에서 검증할 사항
 
-| 항목 | 시점 |
+| 항목 | 결과 |
 |---|---|
-| 프로젝트 DB에 적용된 제약조건과 Collation | Task 2-3 |
-| 실제 프로젝트 환경의 `Instant` UTC 저장·조회. JVM과 DB를 모두 `Asia/Seoul`로 두고 문자열로 변환한 DB 값과 비교 | Task 2-5 |
-| Hibernate 예외의 Spring 예외 변환 경로 | Task 2-7 |
-| 3건 이상 동시 가입과 교착 재시도 | Task 2-7 |
+| 프로젝트 DB에 적용된 제약조건과 Collation | Task 2-3에서 완료 |
+| 실제 프로젝트 환경의 `Instant` UTC 저장·조회. JVM과 DB를 모두 `Asia/Seoul`로 두고 문자열로 변환한 DB 값과 비교 | Task 2-4에서 완료 |
+| Hibernate 예외의 Spring 예외 변환 경로 | Task 2-7에서 완료 |
+| 3건 이상 동시 가입과 교착 재시도 | Task 2-7에서 완료 |

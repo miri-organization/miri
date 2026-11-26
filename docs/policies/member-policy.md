@@ -6,7 +6,7 @@
 | 상태 | **확정** (GPT 검토 및 사용자 최종 승인, 2026.11.25) |
 | 관련 문서 | [요구사항 정의서](../spec/REQUIREMENTS.md), [MVP 정의서](../spec/MVP.md), [상태별 역할 및 행위 허용표](../spec/PERMISSION_MATRIX.md), [회원 DB 설계](../design/database/member-schema.md), [DB 논리 설계](../design/database/logical-model.md) |
 
-1~17장은 확정 정책이다. 18장은 확정된 정책이 아니라 구현 단계에서 검토할 사항이다. 19장은 추후 연동 작업 기록이다.
+1~17장은 확정 정책이다. 18장은 확정된 정책이 아니라 구현 단계에서 검토할 사항이다. 19장은 추후 연동 작업 기록이다. 21장은 구현된 회원 API 명세다.
 
 기존 명세와 충돌하면 이 문서의 확정 사항을 우선한다. v0.2의 세부 정책에 v0.3의 결정을 우선 적용했으며, 대응 관계는 20장에 있다.
 
@@ -113,6 +113,7 @@
 7. 회원가입 완료
 8. 로그인 화면 이동
 
+- 필수값(`email`, `password`, `nickname`) 누락을 먼저 검증하고(`INVALID_INPUT`), 이후 이메일, 비밀번호, 닉네임 순으로 정책을 검증한다. 여러 값이 잘못되면 첫 오류만 반환한다.
 - Member와 LocalCredential은 하나의 트랜잭션으로 저장한다.
 - 가입 후 자동 로그인하지 않는다.
 - 사전 중복 검사만으로 정합성을 보장하지 않는다. 동시 가입에서도 DB UNIQUE로 하나의 회원만 생성한다.
@@ -122,7 +123,8 @@
 ## 7. 일반 로그인
 
 - Spring Security Form Login을 사용하고 성공과 실패 응답을 JSON으로 처리한다.
-- 회원가입과 같은 이메일 정규화를 적용한다.
+- 회원가입과 같은 이메일 정규화를 적용한다. Form Login이 이메일 앞뒤를 `trim()`하기 전의 원래 값으로 검증하므로, 앞뒤에 제어 문자가 있는 이메일은 가입과 같이 잘못된 이메일로 처리한다(로그인 실패, IP 기준 집계).
+- 자격 증명은 `application/x-www-form-urlencoded` 본문으로만 받는다. 로그인 URL에 쿼리 문자열이 있으면 400 `INVALID_INPUT`, 다른 Content-Type은 415 `UNSUPPORTED_MEDIA_TYPE`으로 인증 전에 거부하며 실패 횟수에 집계하지 않는다. CSRF 검증은 이보다 먼저 적용된다.
 - LocalCredential이 없는 소셜 전용 회원은 일반 로그인할 수 없다.
 - 이메일 미존재, 일반 인증 정보 미존재, 비밀번호 불일치, 72바이트 초과 비밀번호는 동일한 실패 응답으로 처리한다.
 - 사용자 존재 여부에 따른 타이밍 차이를 완화한다.
@@ -238,7 +240,16 @@ Google 인증 성공과 MIRI 회원가입 완료를 구분한다.
 - 영구적인 계정 잠금을 적용하지 않는다.
 - 일반 로그인과 계정 연결에 같은 제한을 적용한다.
 - 단일 서버 메모리를 사용하며 재시작에 따른 초기화를 허용한다.
-- 상세 알고리즘은 구현 직전에 확정한다.
+
+### 알고리즘 (Task 2-10 구현)
+
+- 기준별로 최근 15분의 실패 시각을 기록한다. 각 실패는 발생 15분 뒤에 따로 만료된다. 거부된 시도는 집계하지 않으므로 제한이 연장되지 않는다.
+- 인증하기 전에 시도를 예약하고, 결과를 기다리는 예약도 한도에 포함한다. 확인과 예약은 한 잠금 안에서 처리한다.
+- 로그인 실패는 예약을 실패로 기록한다. DB 장애 등 시스템 오류는 예약만 되돌린다. CSRF 검증에서 거부된 요청은 집계하지 않는다.
+- 로그인 성공은 이메일 전체 기준과 **현재 IP의** 이메일+IP 기준을 초기화한다. 같은 이메일의 다른 IP 기록은 유지한다. **(확정)**
+- 형식이 잘못된 이메일은 IP 기준으로만 집계한다.
+- 카운터는 최대 30,000개이며 만료된 카운터는 로그인 요청이 있을 때 1분 간격으로 정리한다. 가득 차면 기존 기록을 지우지 않고 새 카운터가 필요한 시도를 429로 거부한다. **(확정)**
+- IP는 서버가 인식한 접속 주소를 사용하고 `X-Forwarded-For`를 직접 읽지 않는다. 세션에는 저장하지 않는다.
 
 ## 13. 인가
 
@@ -256,22 +267,19 @@ Google 인증 성공과 MIRI 회원가입 완료를 구분한다.
 
 ### 본인 자원
 
-본인 정보의 조회와 수정은 요청의 `memberId`가 아니라 Principal의 회원 ID를 기준으로 한다. 예상 형태는 다음과 같으며 정확한 명세는 API 설계에서 정한다.
-
-- `GET /api/members/me`
-- `PATCH /api/members/me/nickname`
+본인 정보의 조회와 수정은 요청의 `memberId`가 아니라 Principal의 회원 ID를 기준으로 한다. 명세는 21장에 있다.
 
 ## 14. 보안
 
-- 세션 쿠키에 HttpOnly, HTTPS 환경에서 Secure, SameSite=Lax를 적용한다.
+- 세션 쿠키에 HttpOnly, HTTPS 환경에서 Secure, SameSite=Lax를 적용한다. Secure는 환경변수 `SESSION_COOKIE_SECURE`로 정하며 기본값은 HTTP 개발 환경을 위한 false다. **배포 환경에서는 true로 지정한다.**
 - CSRF 방어를 활성화하고 로그인과 로그아웃에도 적용한다. 로그인·로그아웃 후 토큰을 갱신한다.
-- 프론트엔드는 CSRF 토큰을 적절한 헤더로 전달한다.
+- CSRF 토큰은 세션에 저장한다. 프론트엔드는 `GET /api/auth/csrf`로 받은 토큰을 응답의 `headerName` 헤더로 전달하고, **로그인과 로그아웃 직후 다시 발급받는다.**
 - 로그아웃은 POST를 사용한다.
 - 비밀번호, 세션 ID, 외부 토큰을 로그에 남기지 않는다.
 - OAuth Client Secret을 소스코드에 저장하지 않는다.
 - 모든 회원 입력을 서버에서 검증하고, 인증과 인가 판단을 프론트엔드에 위임하지 않는다.
 - OAuth state, OIDC nonce 등 필수 검증을 수행한다.
-- 신뢰할 수 있는 프록시의 전달 헤더만 사용한다.
+- 신뢰할 수 있는 프록시의 전달 헤더만 사용한다. 배포 시 프록시 설정을 하지 않으면 모든 사용자가 프록시의 IP 하나로 집계되므로 로그인 실패 제한에 영향을 준다.
 - 개발은 Vite Proxy, 배포는 Nginx 등으로 동일 출처를 구성하고, Google 콜백 URL과 HTTPS 프록시 설정이 올바르게 동작하게 한다.
 
 ## 15. DB 정합성
@@ -381,8 +389,6 @@ Google 인증 성공과 MIRI 회원가입 완료를 구분한다.
 
 | 항목 | 시점 |
 |---|---|
-| CSRF 토큰 저장 방식. 쿠키를 쓰면 CSRF 쿠키만 HttpOnly 예외가 됨 | Task 2-6 |
-| 백엔드 경로 구성. SPA의 `/login`과 Spring 기본 경로의 충돌 | Task 2-6 |
 | 로그인·로그아웃 시 가입 대기 정보 삭제, 로그인 상태의 OAuth 시작 처리 | Task 3 |
 | Gmail·Workspace 이외 주소의 `email_verified` 저장 기준 | Task 3 |
 
@@ -434,3 +440,38 @@ v0.2 §23의 개발 순서는 [DB 논리 설계](../design/database/logical-mode
 | 2026.11.25 | v0.3 확정 항목과 승인된 설계를 기준으로 최초 문서화 |
 | 2026.11.25 | V1~V17, N1~N7을 확정하고 v0.2의 세부 정책을 복원 |
 | 2026.11.25 | 로그인의 72바이트 검증과 Form Login의 JSON 응답을 확정 |
+| 2026.11.25 | 구현된 로그인 실패 제한 알고리즘, CSRF 토큰 저장 방식(세션), 백엔드 경로(`/api` 아래), 쿠키 설정을 반영하고 21장 추가 (Task 2-6~2-10). 18장에서 결정된 항목 제거 |
+| 2026.11.26 | 로그인 성공 시 초기화 범위(다른 IP 기록 유지)와 카운터 상한 초과 시 429 거부를 확정 (GPT 검토 및 사용자 승인) |
+| 2026.11.26 | Task 2 독립 검증 보완: 로그인 요청 형식 제한(쿼리 400, Content-Type 415), 로그인 이메일의 제어 문자 처리를 가입과 일치, 회원가입 검증 순서 명시 |
+
+## 21. 회원 API
+
+변경 요청(POST, PATCH)에는 CSRF 헤더가 필요하다.
+
+| API | 접근 | 요청 | 성공 |
+|---|---|---|---|
+| `GET /api/auth/csrf` | 모두 | | 200 `{"headerName","token"}` |
+| `POST /api/auth/signup` | 비회원. 로그인한 회원은 403 | JSON `{"email","password","nickname"}` | 201 `{"memberId","email","nickname"}` |
+| `POST /api/auth/login` | 모두 | `application/x-www-form-urlencoded` 본문만. `email`, `password`. 쿼리 문자열 불가 | 200 `{"memberId"}` |
+| `POST /api/auth/logout` | 모두 | | 204 |
+| `GET /api/members/me` | `ROLE_USER` | | 200 `{"memberId","email","emailVerified","nickname"}` |
+| `PATCH /api/members/me/nickname` | `ROLE_USER` | JSON `{"nickname"}` | 200, `GET /api/members/me`와 같음 |
+
+그 밖의 `/api/**`는 `ROLE_USER`가 필요하고, 나머지 경로는 거부한다. 공개 API는 해당 기능을 구현할 때 추가한다.
+
+오류 응답은 `{"code","message"}`다. 회원가입은 필수값을 먼저 검증하고, 이후 이메일, 비밀번호, 닉네임 순으로 첫 오류만 반환한다.
+
+| 상태 | code | 상황 |
+|---|---|---|
+| 400 | `INVALID_INPUT` | 필수 값 누락, 잘못된 JSON, 로그인 URL의 쿼리 문자열 |
+| 400 | `INVALID_EMAIL`, `INVALID_PASSWORD`, `INVALID_NICKNAME` | 회원 정책 위반 |
+| 401 | `UNAUTHENTICATED` | 인증 필요 |
+| 401 | `LOGIN_FAILED` | 로그인 실패. 원인을 구분하지 않음 |
+| 403 | `ACCESS_DENIED` | 권한 없음 |
+| 403 | `INVALID_CSRF_TOKEN` | CSRF 토큰 누락, 불일치, 세션 만료. 토큰을 다시 발급받아야 함 |
+| 409 | `DUPLICATE_EMAIL`, `DUPLICATE_NICKNAME` | 중복 |
+| 429 | `TOO_MANY_LOGIN_ATTEMPTS` | 로그인 실패 제한. `Retry-After`(초) 포함 |
+| 500 | `INTERNAL_ERROR` | 예상하지 못한 오류 |
+| 503 | `SERVICE_UNAVAILABLE` | 가입 재시도 후에도 교착 |
+
+404, 405, 415 등 프레임워크 오류의 code는 HTTP 상태 이름(`NOT_FOUND` 등)이다. 로그인의 지원하지 않는 Content-Type도 415 `UNSUPPORTED_MEDIA_TYPE`이다.
