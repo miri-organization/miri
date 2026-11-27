@@ -1,6 +1,6 @@
 # MIRI 백엔드
 
-Spring Boot 기반 API 서버입니다. 현재 회원 기능(회원가입, 세션 로그인·로그아웃, 내 정보 조회, 닉네임 변경), 카페·메뉴 조회 API, 모집 API(작성, 목록, 상세, 수정, 마감, 취소)를 구현했습니다.
+Spring Boot 기반 API 서버입니다. 현재 회원 기능(회원가입, 세션 로그인·로그아웃, 내 정보 조회, 닉네임 변경), 카페·메뉴 조회 API, 모집 API(작성, 목록, 상세, 수정, 마감, 취소), 참여·주문 API(내 주문 저장·철회·조회, 담당자 주문 취합)를 구현했습니다.
 
 ## 기술 스택
 
@@ -158,7 +158,7 @@ Docker가 실행 중이어야 합니다. 로컬 MySQL(Compose)은 켜지 않아�
 ```text
 com.miri.backend
 ├── cafe            카페·메뉴 조회 (controller, domain, dto, repository, service)
-├── participation   참여와 주문 저장·철회 (controller, domain, dto, repository, service)
+├── participation   참여와 주문 저장·철회·조회 (controller, domain, dto, repository, service)
 ├── recruitment     모집 작성·조회·수정·마감·취소 (controller, domain, dto, repository, service)
 ├── global
 │   ├── config      JPA, Security 설정

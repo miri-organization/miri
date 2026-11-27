@@ -2,7 +2,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 상태 | **확정** (P1~P10 승인 2026.11.27). Task 5-2a에서 V5로 구현 |
+| 상태 | **확정** (P1~P10 승인 2026.11.27). Task 5-2a에서 V5와 저장·철회, Task 5-2b에서 조회를 구현 |
 | 대상 | `participation`, `order_item`, `order_item_option` |
 | 관련 문서 | [참여·주문 정책](../../policies/order-policy.md), [DB 논리 설계](logical-model.md), [ERD](erd.md), [카페·메뉴 DB 설계](cafe-menu-schema.md) 5장, [모집 DB 설계](recruitment-schema.md) |
 
@@ -49,8 +49,10 @@ order_item 1─N order_item_option N─1 menu_option
 | 내 참여 | `ParticipationRepository.findWithItems` (품목 `left join fetch`, 옵션은 배치 로딩) |
 | 주문 검증 | 늘어나는 줄의 메뉴를 모아 3개로 조회: 메뉴·카테고리(`findWithCategoryByIdIn`), 그룹(`MenuOptionGroupRepository.findByMenuIds`), 활성 옵션·그룹(`findActiveOptionsOfMenus`) |
 | 다른 참여자 | `existsByRecruitmentIdAndMemberIdNot` |
+| 내 주문 조회 | `existsById`(모집) + `findWithItems` + 옵션 배치 = 3개 [실측] |
+| 담당자 주문 조회 | `findById`(모집) + `findAllWithMemberAndItems`(참여·회원·품목 `join fetch`, 참여·품목 ID 순) + 옵션 배치 = 3개. 참여자 2명과 8명에서 같음 [실측] |
 
-## 5. Task 5-2a 확인 결과 [실측]
+## 5. Task 5-2a·5-2b 확인 결과 [실측]
 
 | 항목 | 결과 | 테스트 |
 |---|---|---|
@@ -60,3 +62,6 @@ order_item 1─N order_item_option N─1 menu_option
 | 동시 주문과 정원 | 정원 5에 8명 동시 주문 시 정확히 5명 성공, 주문 수량 = 품목 수량 합 | `ParticipationConcurrencyTests` |
 | 주문 ↔ 마감·취소·정원 축소, 중복 제출 | 어느 순서든 정책과 일치, 참여 하나, 수량 합 일치 | `ParticipationConcurrencyTests` |
 | 잠금 대기 중 마감 경과 | 주문·철회 모두 409, 저장 없음 | `ParticipationConcurrencyTests` |
+| 조회 권한과 공개 범위 | 미참여 404, 비담당자 취합 403, 응답에 회원 ID·이메일 없음, 모든 상태에서 조회 | `ParticipationQueryApiTests` |
+| 스냅샷 기준 조회와 조합 합계 | 카탈로그 변경 후에도 주문 시점 값. 가격이 다른 같은 조합을 한 줄로 합산하고 금액은 스냅샷 금액의 합 | `ParticipationQueryApiTests` |
+| 세션·CSRF를 거친 전체 흐름 | 실제 HTTP에서 모집 작성 → 주문 → 조회 → 마감 → 마감 후 주문 409 | `OrderFlowIntegrationTests` |
