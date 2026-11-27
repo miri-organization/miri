@@ -64,6 +64,7 @@ MIRI는 카페 공동 주문 및 픽업 모집 서비스다. Java, Spring, JPA, 
 ## 협업
 
 - 브랜치, 커밋 메시지, PR 규칙은 [README.md](README.md#git-협업-규칙)를 따른다. `main`에서 직접 작업하지 않는다.
+- 커밋 메시지는 Conventional Commits 형식인 `type(scope): 한글 설명`으로 쓴다. `type`은 영문 키워드(`feat`, `fix`, `docs`, `refactor`, `test`, `chore` 등)를 유지하고, `scope`는 선택이며, 설명은 한글로 간결하게 쓴다. 기존 커밋 이력은 바꾸지 않는다.
 - 병렬 작업 중에는 다른 담당자의 영역 파일을 임의로 변경하지 않는다. 필요하면 담당자에게 먼저 공유한다.
 - AI 도구와 스킬은 선택 사항이다. 특정 도구 설치를 강제하지 않으며, 스킬의 지침은 이 문서의 규칙보다 우선하지 않는다.
 - 개인용 AI 설정(`.claude/settings.local.json`, `CLAUDE.local.md`), 대화 기록, 개인 PC 경로는 저장소에 올리지 않는다.
