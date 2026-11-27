@@ -52,6 +52,7 @@ class OrderCatalog {
 		 * 1. 메뉴가 있고 메뉴와 카테고리가 판매 중이며 모집글의 카페에 속한다.
 		 * 2. 옵션이 모두 그 메뉴의 판매 중인 옵션이다(중복은 요청 단계에서 거부).
 		 * 3. 그룹마다 선택 개수가 최소·최대 사이다. 활성 옵션이 없는 필수 그룹은 만족할 수 없다.
+		 * 4. 한 잔 가격(기본 가격 + 옵션 추가 가격)이 저장 범위(INT) 안이다. 카탈로그 오류로 넘으면 500 대신 400으로 거부한다.
 		 */
 		void validate(Long cafeId, OrderLine line) {
 			Menu menu = menus.get(line.menuId());
@@ -70,6 +71,10 @@ class OrderCatalog {
 				if (count < group.getMinSelect() || count > group.getMaxSelect()) {
 					throw new BusinessException(ErrorCode.INVALID_OPTION_SELECTION);
 				}
+			}
+			long unitPrice = menu.getBasePrice() + selected.stream().mapToLong(MenuOption::getExtraPrice).sum();
+			if (unitPrice > Integer.MAX_VALUE) {
+				throw new BusinessException(ErrorCode.ORDER_PRICE_OUT_OF_RANGE);
 			}
 		}
 

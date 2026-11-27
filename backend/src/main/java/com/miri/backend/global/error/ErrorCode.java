@@ -25,6 +25,7 @@ public enum ErrorCode {
 	INVALID_MENU(HttpStatus.BAD_REQUEST, "주문할 수 없는 메뉴입니다."),
 	INVALID_MENU_OPTION(HttpStatus.BAD_REQUEST, "선택할 수 없는 옵션입니다."),
 	INVALID_OPTION_SELECTION(HttpStatus.BAD_REQUEST, "옵션 선택 개수를 확인해 주세요."),
+	ORDER_PRICE_OUT_OF_RANGE(HttpStatus.BAD_REQUEST, "주문 금액을 계산할 수 없는 메뉴 조합입니다."),
 	// 보안 필터의 403 응답(JsonAccessDeniedHandler)과 같은 코드와 문구다.
 	ACCESS_DENIED(HttpStatus.FORBIDDEN, "접근 권한이 없습니다."),
 	CAFE_NOT_FOUND(HttpStatus.NOT_FOUND, "카페를 찾을 수 없습니다."),

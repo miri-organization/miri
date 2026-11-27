@@ -41,6 +41,7 @@ import org.springframework.web.context.WebApplicationContext;
 
 import com.jayway.jsonpath.JsonPath;
 import com.miri.backend.TestcontainersConfiguration;
+import com.miri.backend.cafe.CafeMenuFixture;
 import com.miri.backend.global.security.MemberPrincipal;
 import com.miri.backend.recruitment.RecruitmentFixture;
 import com.miri.backend.recruitment.SharedClock;
@@ -234,6 +235,31 @@ class ParticipationApiTests {
 				jsonPath("$.items[1].basePrice").value(1800),
 				jsonPath("$.items[1].unitPrice").value(3000),
 				jsonPath("$.expectedAmount").value(7000));
+	}
+
+	// 한 잔 가격이 정확히 INT 최댓값이면 저장하고, 넘으면 500이 아니라 400으로 거부하며 기존 주문은 그대로다.
+	@Test
+	void rejectsUnitPriceBeyondStorageRange() throws Exception {
+		CafeMenuFixture cafes = new CafeMenuFixture(jdbcTemplate);
+		cafes.menu(104, 10, "비싼 메뉴", Integer.MAX_VALUE - 500, 4, true);
+		cafes.group(1040, 104, "추가", 0, 1, 0);
+		cafes.option(5040, 1040, "500원", 500, false, 0, true);
+		cafes.option(5041, 1040, "501원", 501, false, 1, true);
+
+		putOrder(leeId, order(item(104, 2, 5040))).andExpectAll(
+				status().isOk(),
+				jsonPath("$.items[0].unitPrice").value(Integer.MAX_VALUE),
+				jsonPath("$.items[0].lineAmount").value(2L * Integer.MAX_VALUE),
+				jsonPath("$.expectedAmount").value(2L * Integer.MAX_VALUE));
+		Map<String, Object> before = itemRow();
+
+		putOrder(leeId, order(item(104, 2, 5040), item(104, 1, 5041))).andExpectAll(error(400, "ORDER_PRICE_OUT_OF_RANGE"));
+		putOrder(parkId, order(item(104, 1, 5041))).andExpectAll(error(400, "ORDER_PRICE_OUT_OF_RANGE"));
+
+		assertThat(itemRow()).isEqualTo(before);
+		assertThat(count("participation")).isEqualTo(1);
+		assertThat(orderedQuantity()).isEqualTo(2);
+		assertConsistent();
 	}
 
 	// 한 줄이라도 거부되면 기존 주문은 그대로다.
