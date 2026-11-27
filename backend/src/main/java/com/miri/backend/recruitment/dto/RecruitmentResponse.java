@@ -1,0 +1,47 @@
+package com.miri.backend.recruitment.dto;
+
+import java.time.Instant;
+
+import org.jspecify.annotations.Nullable;
+
+import com.miri.backend.recruitment.domain.Recruitment;
+import com.miri.backend.recruitment.domain.RecruitmentStatus;
+
+/**
+ * 상세 응답. 담당자와 카페가 로딩되어 있어야 한다. 회원 ID와 이메일은 응답하지 않는다.
+ */
+public record RecruitmentResponse(
+		Long recruitmentId,
+		String title,
+		CafeSummary cafe,
+		String pickupPlace,
+		Instant deadlineAt,
+		Instant expectedReturnAt,
+		int maxQuantity,
+		int orderedQuantity,
+		int remainingQuantity,
+		RecruitmentStatus status,
+		String hostNickname,
+		ViewerRole viewerRole,
+		Instant createdAt,
+		@Nullable Instant closedAt,
+		@Nullable Instant cancelledAt,
+		@Nullable String cancelReason) {
+
+	public static RecruitmentResponse of(Recruitment recruitment, ViewerRole viewerRole, Instant now) {
+		// 취소 사유는 담당자에게만 보인다. 참여자 공개는 참여·주문 Task에서 추가한다.
+		String cancelReason = viewerRole == ViewerRole.HOST ? recruitment.getCancelReason() : null;
+		return new RecruitmentResponse(recruitment.getId(), recruitment.getTitle(),
+				CafeSummary.from(recruitment.getCafe()), recruitment.getPickupPlace(), recruitment.getDeadlineAt(),
+				recruitment.getExpectedReturnAt(), recruitment.getMaxQuantity(), recruitment.getOrderedQuantity(),
+				recruitment.getMaxQuantity() - recruitment.getOrderedQuantity(), recruitment.statusAt(now),
+				recruitment.getHost().getNickname(), viewerRole, recruitment.getCreatedAt(),
+				recruitment.closedAtView(now), recruitment.getCancelledAt(), cancelReason);
+	}
+
+	/** 참여·주문 Task에서 PARTICIPANT를 추가한다. 화면 표시용이며 서버는 요청마다 권한을 다시 검사한다. */
+	public enum ViewerRole {
+		GUEST, MEMBER, HOST
+	}
+
+}

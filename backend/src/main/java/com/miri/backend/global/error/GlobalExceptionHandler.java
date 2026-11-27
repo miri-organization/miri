@@ -1,6 +1,7 @@
 package com.miri.backend.global.error;
 
 import org.jspecify.annotations.Nullable;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -19,6 +20,13 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 	@ExceptionHandler
 	public ResponseEntity<ErrorResponse> handleBusinessException(BusinessException exception) {
 		return toResponse(exception.getErrorCode());
+	}
+
+	// 행 잠금 대기 초과와 교착만 503으로 바꾼다. 다른 DB 예외는 아래의 500으로 처리한다.
+	@ExceptionHandler
+	public ResponseEntity<ErrorResponse> handleLockFailure(PessimisticLockingFailureException exception) {
+		log.warn("모집글 행 잠금을 얻지 못했다.", exception);
+		return toResponse(ErrorCode.SERVICE_UNAVAILABLE);
 	}
 
 	@ExceptionHandler

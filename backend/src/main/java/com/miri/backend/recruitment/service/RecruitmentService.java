@@ -1,0 +1,167 @@
+package com.miri.backend.recruitment.service;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Slice;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.miri.backend.cafe.domain.Cafe;
+import com.miri.backend.cafe.repository.CafeRepository;
+import com.miri.backend.global.error.BusinessException;
+import com.miri.backend.global.error.ErrorCode;
+import com.miri.backend.member.domain.Member;
+import com.miri.backend.member.repository.MemberRepository;
+import com.miri.backend.recruitment.domain.Recruitment;
+import com.miri.backend.recruitment.domain.RecruitmentContent;
+import com.miri.backend.recruitment.domain.RecruitmentPolicy;
+import com.miri.backend.recruitment.domain.RecruitmentStatus;
+import com.miri.backend.recruitment.dto.CancelRequest;
+import com.miri.backend.recruitment.dto.RecruitmentListResponse;
+import com.miri.backend.recruitment.dto.RecruitmentRequest;
+import com.miri.backend.recruitment.dto.RecruitmentResponse;
+import com.miri.backend.recruitment.dto.RecruitmentResponse.ViewerRole;
+import com.miri.backend.recruitment.repository.RecruitmentRepository;
+
+import lombok.RequiredArgsConstructor;
+
+/**
+ * 모집 정책 12.4의 검증 순서를 따른다. 수정·마감·취소는 모집글 행을 먼저 잠그고, 그 뒤에 현재 시각을 읽는다.
+ * 거부되는 요청은 예외로 롤백되므로 상태를 저장하지 않는다. 조회는 상태를 저장하지 않는다.
+ */
+@Service
+@RequiredArgsConstructor
+public class RecruitmentService {
+
+	private static final int MAX_PAGE_SIZE = 50;
+
+	private static final List<RecruitmentStatus> PROGRESSING = List.of(RecruitmentStatus.CLOSED,
+			RecruitmentStatus.PURCHASING, RecruitmentStatus.PURCHASE_CONFIRMED);
+
+	private final RecruitmentRepository recruitmentRepository;
+
+	private final CafeRepository cafeRepository;
+
+	private final MemberRepository memberRepository;
+
+	private final Clock clock;
+
+	@Transactional
+	public RecruitmentResponse create(Long memberId, RecruitmentRequest request) {
+		RecruitmentContent content = content(request);
+		Instant now = now();
+		RecruitmentPolicy.deadline(content.deadlineAt(), now);
+		Cafe cafe = activeCafe(request.cafeId());
+		// 세션의 회원은 삭제되지 않으므로(회원 탈퇴 제외) 조회 없이 참조만 둔다.
+		Member host = memberRepository.getReferenceById(memberId);
+		Recruitment recruitment = recruitmentRepository.save(Recruitment.create(host, cafe, content));
+		return RecruitmentResponse.of(recruitment, ViewerRole.HOST, now);
+	}
+
+	@Transactional(readOnly = true)
+	public RecruitmentListResponse list(String scope, int page, int size) {
+		if (page < 0 || size < 1 || size > MAX_PAGE_SIZE || (long) page * size > Integer.MAX_VALUE) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT);
+		}
+		Instant now = now();
+		PageRequest pageable = PageRequest.of(page, size);
+		Slice<Recruitment> slice = switch (scope) {
+			case "open" -> recruitmentRepository.findOpen(RecruitmentStatus.OPEN, now, pageable);
+			case "ongoing" -> recruitmentRepository.findOngoing(PROGRESSING, RecruitmentStatus.OPEN, now, pageable);
+			default -> throw new BusinessException(ErrorCode.INVALID_INPUT);
+		};
+		return RecruitmentListResponse.of(slice, now);
+	}
+
+	@Transactional(readOnly = true)
+	public RecruitmentResponse get(Long recruitmentId, @Nullable Long viewerId) {
+		Recruitment recruitment = recruitmentRepository.findDetail(recruitmentId)
+				.orElseThrow(() -> new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
+		return RecruitmentResponse.of(recruitment, viewerRole(recruitment, viewerId), now());
+	}
+
+	@Transactional
+	public RecruitmentResponse update(Long memberId, Long recruitmentId, RecruitmentRequest request) {
+		RecruitmentContent content = content(request);
+		Recruitment recruitment = lockHostedBy(recruitmentId, memberId);
+		Instant now = now();
+		recruitment.requireOpen(now);
+		RecruitmentPolicy.deadline(content.deadlineAt(), now);
+		Cafe cafe = recruitment.getCafe();
+		boolean cafeChanged = !cafe.getId().equals(request.cafeId());
+		if (cafeChanged) {
+			cafe = activeCafe(request.cafeId());
+			// M7: 주문이 하나라도 있으면 기존 주문이 이전 카페의 메뉴를 가리키게 된다.
+			// 참여·주문 Task 전까지 ordered_quantity는 항상 0이다.
+			if (recruitment.getOrderedQuantity() > 0) {
+				throw new BusinessException(ErrorCode.CAFE_CANNOT_BE_CHANGED);
+			}
+		}
+		if (content.maxQuantity() < recruitment.getOrderedQuantity()) {
+			throw new BusinessException(ErrorCode.MAX_QUANTITY_BELOW_ORDERED);
+		}
+		// 다른 참여자가 있을 때의 장소 변경·마감 단축 제한은 참여·주문 Task에서 추가한다.
+		recruitment.update(cafe, content);
+		return RecruitmentResponse.of(recruitment, ViewerRole.HOST, now);
+	}
+
+	@Transactional
+	public RecruitmentResponse close(Long memberId, Long recruitmentId) {
+		Recruitment recruitment = lockHostedBy(recruitmentId, memberId);
+		Instant now = now();
+		recruitment.close(now);
+		return RecruitmentResponse.of(recruitment, ViewerRole.HOST, now);
+	}
+
+	@Transactional
+	public RecruitmentResponse cancel(Long memberId, Long recruitmentId, CancelRequest request) {
+		String reason = RecruitmentPolicy.cancelReason(request.reason());
+		Recruitment recruitment = lockHostedBy(recruitmentId, memberId);
+		Instant now = now();
+		recruitment.cancel(reason, now);
+		return RecruitmentResponse.of(recruitment, ViewerRole.HOST, now);
+	}
+
+	/** 정책 12.4의 3단계. 현재 시각과 무관한 규칙만 검사한다. */
+	private static RecruitmentContent content(RecruitmentRequest request) {
+		String title = RecruitmentPolicy.title(request.title());
+		String pickupPlace = RecruitmentPolicy.pickupPlace(request.pickupPlace());
+		Instant deadlineAt = RecruitmentPolicy.truncate(request.deadlineAt().toInstant());
+		Instant expectedReturnAt = RecruitmentPolicy.truncate(request.expectedReturnAt().toInstant());
+		RecruitmentPolicy.expectedReturn(deadlineAt, expectedReturnAt);
+		int maxQuantity = RecruitmentPolicy.maxQuantity(request.maxQuantity());
+		return new RecruitmentContent(title, pickupPlace, deadlineAt, expectedReturnAt, maxQuantity);
+	}
+
+	private Recruitment lockHostedBy(Long recruitmentId, Long memberId) {
+		Recruitment recruitment = recruitmentRepository.findByIdForUpdate(recruitmentId)
+				.orElseThrow(() -> new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
+		if (!recruitment.isHostedBy(memberId)) {
+			throw new BusinessException(ErrorCode.ACCESS_DENIED);
+		}
+		return recruitment;
+	}
+
+	private Cafe activeCafe(Long cafeId) {
+		return cafeRepository.findByIdAndActiveTrue(cafeId)
+				.orElseThrow(() -> new BusinessException(ErrorCode.INVALID_CAFE));
+	}
+
+	private static ViewerRole viewerRole(Recruitment recruitment, @Nullable Long viewerId) {
+		if (viewerId == null) {
+			return ViewerRole.GUEST;
+		}
+		return recruitment.isHostedBy(viewerId) ? ViewerRole.HOST : ViewerRole.MEMBER;
+	}
+
+	/** DATETIME(6)에 맞춰 마이크로초로 자른다. Auditing과 같은 정밀도다. */
+	private Instant now() {
+		return Instant.now(clock).truncatedTo(ChronoUnit.MICROS);
+	}
+
+}
