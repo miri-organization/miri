@@ -36,8 +36,11 @@ public record RecruitmentFixture(JdbcTemplate jdbcTemplate) {
 		jdbcTemplate.update("UPDATE cafe SET is_active = ? WHERE id = ?", active, cafeId);
 	}
 
-	/** FK가 RESTRICT이므로 모집, 카탈로그, 회원 순으로 지운다. */
+	/** FK가 RESTRICT이므로 주문, 참여, 모집, 카탈로그, 회원 순으로 지운다. */
 	public void deleteAll() {
+		jdbcTemplate.update("DELETE FROM order_item_option");
+		jdbcTemplate.update("DELETE FROM order_item");
+		jdbcTemplate.update("DELETE FROM participation");
 		jdbcTemplate.update("DELETE FROM recruitment");
 		cafes().deleteAll();
 		jdbcTemplate.update("DELETE FROM local_credential");
