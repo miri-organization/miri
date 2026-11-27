@@ -14,6 +14,8 @@ public enum ErrorCode {
 	INVALID_PASSWORD(HttpStatus.BAD_REQUEST, "비밀번호는 8~64자이며 UTF-8 기준 72바이트 이하여야 합니다."),
 	INVALID_NICKNAME(HttpStatus.BAD_REQUEST, "닉네임은 2~20자의 한글, 영문, 숫자만 사용할 수 있습니다."),
 	LOGIN_FAILED(HttpStatus.UNAUTHORIZED, "이메일 또는 비밀번호를 확인해 주세요."),
+	CAFE_NOT_FOUND(HttpStatus.NOT_FOUND, "카페를 찾을 수 없습니다."),
+	MENU_NOT_FOUND(HttpStatus.NOT_FOUND, "메뉴를 찾을 수 없습니다."),
 	DUPLICATE_EMAIL(HttpStatus.CONFLICT, "이미 사용 중인 이메일입니다."),
 	DUPLICATE_NICKNAME(HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다."),
 	// Spring MVC의 415 응답(GlobalExceptionHandler)과 같은 형식이다.

@@ -40,6 +40,8 @@ public class SecurityConfig {
 						// 서버 내부의 오류 처리만 허용한다. /error를 직접 요청하면 아래 규칙에서 거부된다.
 						.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
 						.requestMatchers(HttpMethod.GET, "/api/auth/csrf").permitAll()
+						// 카페·메뉴 카탈로그 조회는 비로그인 사용자에게도 공개한다.
+						.requestMatchers(HttpMethod.GET, "/api/cafes", "/api/cafes/*/menus", "/api/menus/*").permitAll()
 						// 회원가입은 비회원에게만 허용한다.
 						.requestMatchers(HttpMethod.POST, "/api/auth/signup").anonymous()
 						.requestMatchers("/api/**").hasRole("USER")
