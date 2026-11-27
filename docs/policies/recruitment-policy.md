@@ -51,7 +51,8 @@
 
 **시각 (신규)**
 
-- 요청은 오프셋이 있는 ISO-8601(`2026-12-01T14:20:00+09:00`)만 받는다. 오프셋이 없으면 시간대를 알 수 없으므로 거부한다.
+- 요청은 오프셋이 있는 ISO-8601 문자열(`2026-12-01T14:20:00+09:00`, `2026-12-01T05:20:00Z`)만 받는다. 오프셋이 없으면 시간대를 알 수 없으므로 거부한다. 숫자 타임스탬프도 거부한다.
+- `cafeId`와 `maxQuantity`는 JSON 정수만 받는다. `30.9`, `30.0`, `"30"`, `true`처럼 형식이 다른 값은 변환하지 않고 400 `INVALID_INPUT`이다(Task 4-3).
 - 서버는 UTC `Instant`로 저장하고 응답은 UTC(`...Z`)로 보낸다. 표시 시간대(KST)는 프론트엔드가 변환한다.
 - "현재 시각"은 서버의 `Clock`(UTC) 값이다 **(기존, BP-05, 논리 설계 5.2)**. 수정·마감·취소는 모집글 행을 잠근 뒤 읽는다.
 - 마감 시각이 현재 시각과 같으면 이미 마감된 것이다(`현재 시각 >= 마감 시각`이면 CLOSED).
@@ -198,7 +199,9 @@
 | 마감 ↔ 주문 | 먼저 잠근 쪽이 처리된다. 마감이 먼저면 주문은 409 |
 | 최대 수량 축소 ↔ 주문 | 어느 순서든 최종 `ordered_quantity <= max_quantity` |
 | 마감 연장 ↔ 시간 마감 | 잠금 후 시각이 마감 이후면 연장 거부. 재활성화 없음 |
-| 취소 ↔ 마감, 취소 ↔ 취소 | 뒤의 요청은 409 |
+| 마감 → 취소 (마감이 먼저 잠금) | 둘 다 성공한다. CLOSED에서도 취소할 수 있으므로 최종 상태는 CANCELLED이고 `closed_at`이 남는다 |
+| 취소 → 마감 (취소가 먼저 잠금) | 마감은 409 `RECRUITMENT_NOT_OPEN`이다. 최종 상태는 CANCELLED이고 `closed_at`은 NULL이다 |
+| 취소 ↔ 취소 | 뒤의 요청은 409 `RECRUITMENT_CANNOT_BE_CANCELLED` |
 | 수정 ↔ 수정 | 순서대로 적용. 뒤의 요청이 최종값 |
 
 - 격리 수준은 기본값 REPEATABLE READ, `@Version`은 사용하지 않는다 **(기존)**.
@@ -315,7 +318,7 @@
 
 | 상태 | code | 상황 |
 |---|---|---|
-| 400 | `INVALID_INPUT` | 필수값 누락, 잘못된 JSON, 오프셋 없는 시각, 잘못된 `scope`·`page`·`size` |
+| 400 | `INVALID_INPUT` | 필수값 누락, 잘못된 JSON, 정수가 아닌 숫자 필드, 오프셋 없는 시각이나 숫자 타임스탬프, 잘못된 `scope`·`page`·`size` |
 | 400 | `INVALID_RECRUITMENT_TITLE` | 제목 규칙 위반 |
 | 400 | `INVALID_CAFE` | 없거나 비활성인 카페 지점 |
 | 400 | `INVALID_PICKUP_PLACE` | 장소 규칙 위반 |
@@ -390,6 +393,7 @@ Task 4-1의 권장안을 R1~R13 모두 승인했다. 승인 시 다음을 명확
 | 2026.11.26 | Task 3-1 설계 초안 작성 (잠정) |
 | 2026.11.27 | 팀 회의 반영: 방문 카페를 카페 지점 선택(`cafeId`)으로 변경, 카페 변경 조건(M7), `INVALID_CAFE`·`CAFE_CANNOT_BE_CHANGED`. 구현 Task를 카페·메뉴 다음으로 조정, 마이그레이션 번호 V4 (잠정) |
 | 2026.11.27 | Task 4-1 검토: 14장을 결정 항목 형식(선택지·권장 이유·구현 영향)으로 재정리, 판매 중단 카페 관련 R11~R13 추가, 해결된 사항 분리 (잠정) |
+| 2026.11.27 | Task 4-3: 동시성 표를 잠금 획득 순서별로 수정(마감 → 취소는 둘 다 성공), JSON 입력 형식 검증 추가(17장) |
 | 2026.11.27 | R1~R13 승인으로 확정. R2·R3·R12·R13 정의 명확화, Task 4-2 구현 결과(잠금 예외 변환, 목록 범위, `cafe.active`) 반영, 16장 후속 연결 사항 추가 |
 
 ## 16. 후속 Task에서 연결할 정책
@@ -405,3 +409,16 @@ Task 4-1의 권장안을 R1~R13 모두 승인했다. 승인 시 다음을 명확
 | 구매 | 구매 시작(CLOSED → PURCHASING, 시간 마감이면 `closed_at = deadline_at` 기록), PURCHASING 취소, 구매 확정, 픽업 완료. 구매 시각 컬럼은 `ALTER TABLE`로 추가 | 상태 enum과 CHECK에만 존재 |
 | 공지·픽업 | 마감 이후 예상 복귀 시각 변경(R9, Q3), 담당자 공지 컬럼 | 미구현 |
 | 내 활동 | 작성한 모집 조회(`idx_recruitment_host` 사용) | 인덱스만 있음 |
+
+## 17. JSON 입력 형식 검증 (Task 4-3)
+
+Jackson의 기본 설정은 형식이 다른 값을 조용히 바꾼다. `maxQuantity: 30.9`는 30이 되고, `"30"`은 30이 되며, 숫자 타임스탬프는 시각이 된다. 정책 검증(1~30, 시각 범위)은 바뀐 값으로 통과하므로 형식 자체를 막아야 한다.
+
+| 필드 | 허용 | 거부 (400 `INVALID_INPUT`) |
+|---|---|---|
+| `cafeId`, `maxQuantity` | JSON 정수 토큰 | 실수(`30.9`, `30.0`), 숫자 문자열(`"30"`), boolean, 범위 초과 |
+| `deadlineAt`, `expectedReturnAt` | 오프셋이 있는 ISO-8601 문자열 | 숫자 타임스탬프, 오프셋 없는 문자열, 날짜만 있는 문자열 |
+
+**구현:** 전역 Jackson 설정을 바꾸지 않고 `RecruitmentRequest`의 해당 필드에만 `@JsonDeserialize(using = ...)`를 붙였다. 역직렬화기는 `recruitment.dto.StrictJsonDeserializers`에 있다. 토큰 종류(`VALUE_NUMBER_INT`, `VALUE_STRING`)를 먼저 확인하고, 맞지 않으면 `DeserializationContext.handleUnexpectedToken`으로 Jackson 예외를 낸다. 이 예외는 `HttpMessageNotReadableException`이 되어 기존 공통 오류 처리에서 400 `INVALID_INPUT`이 된다. null은 역직렬화기를 거치지 않으므로 필수 여부는 `@NotNull`이 검사한다.
+
+**Task 5에서 적용:** 참여·주문 요청의 `menuId`, `optionIds`의 각 원소, `quantity`도 같은 문제가 있다. 이 클래스를 공통 패키지로 옮기지 말고, 주문 DTO에 필요한 역직렬화기를 같은 방식(토큰 확인 → `handleUnexpectedToken`)으로 두고 위와 같은 회귀 테스트(`30.9`, `30.0`, `"30"`, `true`)를 함께 작성한다. 두 도메인에서 같은 코드가 반복되어 관리 비용이 생기면 그때 공통화를 검토한다.
