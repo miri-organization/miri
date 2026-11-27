@@ -226,7 +226,8 @@ erDiagram
 |---|---|---|---|---|
 | `menu_id` | BIGINT | X | 추가 | `menu.id` FK RESTRICT. 취합과 이후 영수증 매칭 |
 | `menu_name` | VARCHAR(60) | X | 의미 변경 | 자유 입력 → 주문 시점 메뉴명 스냅샷 |
-| `unit_price` | INT | X | 추가 | 주문 시점 한 잔 가격 스냅샷. `>= 0` CHECK |
+| `base_price` | INT | X | 추가 | 주문 시점 기본 가격 스냅샷(P7) |
+| `unit_price` | INT | X | 추가 | 주문 시점 한 잔 가격 스냅샷. `unit_price >= base_price` CHECK |
 | `option_text` | – | – | 삭제 | `order_item_option`으로 대체 |
 | `quantity`, `actual_quantity`, `shortage_reason` | | | 유지 | **(기존)** |
 
@@ -241,8 +242,8 @@ erDiagram
 | `option_name` | VARCHAR(40) | X | 스냅샷 |
 | `extra_price` | INT | X | 스냅샷. `>= 0` CHECK |
 
-- UNIQUE(`order_item_id`, `menu_option_id`): 한 품목에서 같은 옵션을 두 번 고를 수 없다.
-- `order_item_id`의 삭제 동작(`CASCADE` 또는 애플리케이션 삭제)은 품목 수정 방식(논리 설계 Q1, Q2)과 함께 참여 Task에서 정한다.
+- PK(`order_item_id`, `menu_option_id`): 한 품목에서 같은 옵션을 두 번 고를 수 없다. 별도 `id` 컬럼은 두지 않는다(값 객체, `@ElementCollection`).
+- FK는 RESTRICT이며 철회와 품목 삭제는 JPA가 자식부터 지운다. 최종 구조는 [참여·주문 DB 설계](order-schema.md)를 따른다(Task 5-2a).
 - `unit_price`는 `menu.base_price`와 옵션 `extra_price`의 합으로 저장 시점에 계산한다. 옵션 행의 합과 같다는 조건은 DB가 보장하지 않으며 같은 트랜잭션의 서비스 로직과 테스트가 보장한다. `recruitment.ordered_quantity`와 같은 통제된 중복이다.
 
 ### 5.4 같은 지점 메뉴만 주문 (참여·주문 Task)

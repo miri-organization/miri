@@ -73,6 +73,7 @@ MySQL 중지는 `docker compose stop`입니다. `docker compose down -v`는 로�
 | V2 | `local_credential` |
 | V3 | `cafe`, `menu_category`, `menu`, `menu_option_group`, `menu_option` |
 | V4 | `recruitment` |
+| V5 | `participation`, `order_item`, `order_item_option` |
 
 ## 개발용 카페·메뉴 샘플 데이터
 
@@ -157,6 +158,7 @@ Docker가 실행 중이어야 합니다. 로컬 MySQL(Compose)은 켜지 않아�
 ```text
 com.miri.backend
 ├── cafe            카페·메뉴 조회 (controller, domain, dto, repository, service)
+├── participation   참여와 주문 저장·철회 (controller, domain, dto, repository, service)
 ├── recruitment     모집 작성·조회·수정·마감·취소 (controller, domain, dto, repository, service)
 ├── global
 │   ├── config      JPA, Security 설정
