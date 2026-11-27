@@ -1,6 +1,6 @@
 # MIRI 백엔드
 
-Spring Boot 기반 API 서버입니다. 현재 회원 기능(회원가입, 세션 로그인·로그아웃, 내 정보 조회, 닉네임 변경)을 구현했습니다.
+Spring Boot 기반 API 서버입니다. 현재 회원 기능(회원가입, 세션 로그인·로그아웃, 내 정보 조회, 닉네임 변경)과 카페·메뉴 조회 API를 구현했습니다.
 
 ## 기술 스택
 
@@ -71,6 +71,45 @@ MySQL 중지는 `docker compose stop`입니다. `docker compose down -v`는 로�
 |---|---|
 | V1 | `member` |
 | V2 | `local_credential` |
+| V3 | `cafe`, `menu_category`, `menu`, `menu_option_group`, `menu_option` |
+
+## 개발용 카페·메뉴 샘플 데이터
+
+카페·메뉴 데이터는 Flyway가 넣지 않습니다. 로컬 개발과 프론트 연동에 필요하면 샘플 SQL을 직접 적재합니다. 샘플은 가상 지점 2곳이며 실제 브랜드나 가격이 아닙니다.
+
+| 파일 | 용도 |
+|---|---|
+| `sql/sample-cafe-menu.sql` | 샘플 데이터 적재. ID 900000 이상 사용 |
+| `sql/check-cafe-menu.sql` | 데이터 정합성 점검. 모든 쿼리가 0행이어야 정상 |
+
+**적재 (로컬 개발 DB만)**
+
+1. `bootRun`을 한 번 실행해 V3 마이그레이션을 적용합니다.
+2. 파일을 MySQL 컨테이너에 복사하고 컨테이너 안의 `mysql` 클라이언트로 실행합니다. PowerShell과 Git Bash 모두 같은 명령입니다.
+
+```bash
+cd backend
+docker compose cp sql/sample-cafe-menu.sql mysql:/tmp/sample-cafe-menu.sql
+docker compose exec mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql --default-character-set=utf8mb4 -u miri miri < /tmp/sample-cafe-menu.sql'
+```
+
+3. 점검 SQL을 같은 방식으로 실행합니다. 아무 행도 출력되지 않으면 정상입니다.
+
+```bash
+docker compose cp sql/check-cafe-menu.sql mysql:/tmp/check-cafe-menu.sql
+docker compose exec mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql --default-character-set=utf8mb4 -u miri miri < /tmp/check-cafe-menu.sql'
+```
+
+4. `http://localhost:8080/api/cafes`에서 지점 2곳이 보이는지 확인합니다.
+
+**동작과 주의사항**
+
+- 샘플 전체가 하나의 트랜잭션입니다. 중간에 오류가 나면 아무것도 반영되지 않습니다.
+- 같은 샘플이 이미 있으면 다시 실행해도 바뀌는 것이 없습니다.
+- 같은 ID나 같은 이름을 가진 다른 데이터가 있으면 `Duplicate entry` 오류로 중단하고 기존 데이터를 수정하지 않습니다. 샘플 행을 직접 고쳤다면 로컬 DB를 초기화한 뒤 다시 실행합니다.
+- `mysql`의 `--force` 옵션을 쓰지 않습니다. IDE의 DB 도구로 실행할 때는 "오류 시 중단"으로 실행합니다. 오류 뒤에도 계속 실행하면 마지막 `COMMIT`이 실행되어 일부만 반영됩니다.
+- 샘플 ID 때문에 `AUTO_INCREMENT`가 900000대로 올라갑니다. 로컬 DB에서만 생기는 일입니다.
+- 실제 메뉴 데이터의 수집 양식과 SQL 작성 방법은 [카페·메뉴 DB 설계](../docs/design/database/cafe-menu-schema.md) 8장에 있습니다.
 
 ## 테스트
 
@@ -98,6 +137,8 @@ Docker가 실행 중이어야 합니다. 로컬 MySQL(Compose)은 켜지 않아�
 |---|---|
 | [회원 정책](../docs/policies/member-policy.md) | 회원 정책, 회원 API와 오류 코드(21장) |
 | [회원 DB 설계](../docs/design/database/member-schema.md) | 테이블, 제약 조건, 실측 결과 |
+| [카페·메뉴 정책](../docs/policies/cafe-menu-policy.md) | 카페·메뉴 정책, 조회 API와 오류 코드(9장) |
+| [카페·메뉴 DB 설계](../docs/design/database/cafe-menu-schema.md) | 테이블, 제약 조건, 데이터 적재 방법, 실측 결과 |
 | [DB 논리 설계](../docs/design/database/logical-model.md), [ERD](../docs/design/database/erd.md) | 전체 도메인 모델 |
 
 모든 API는 `/api` 아래에 있고, 변경 요청에는 CSRF 토큰이 필요합니다. 프론트엔드 연동 시 주의사항은 [frontend/README.md](../frontend/README.md#백엔드-연동-예정)에 있습니다.
@@ -106,6 +147,7 @@ Docker가 실행 중이어야 합니다. 로컬 MySQL(Compose)은 켜지 않아�
 
 ```text
 com.miri.backend
+├── cafe            카페·메뉴 조회 (controller, domain, dto, repository, service)
 ├── global
 │   ├── config      JPA, Security 설정
 │   ├── entity      공통 엔티티 (생성·수정 시각)

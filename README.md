@@ -118,7 +118,16 @@ git switch -c feat/<작업명>
 
 ### 커밋 메시지
 
-[Conventional Commits](https://www.conventionalcommits.org/)를 따르고 영문으로 씁니다. 한 커밋에는 하나의 논리적 변경만 담습니다.
+[Conventional Commits](https://www.conventionalcommits.org/) 형식을 따르되 설명은 한글로 씁니다. 한 커밋에는 하나의 논리적 변경만 담습니다.
+
+```text
+type(scope): 한글 설명
+```
+
+- `type`은 아래의 영문 키워드를 그대로 씁니다.
+- `scope`는 선택입니다. 쓰면 변경 영역을 짧게 적습니다(예: `backend`, `frontend`, `cafe`).
+- 설명은 무엇을 바꿨는지 간결하고 명확하게 씁니다.
+- 이 규칙 이전의 영문 커밋 이력은 바꾸지 않습니다.
 
 | 타입 | 용도 |
 |---|---|
@@ -134,10 +143,13 @@ git switch -c feat/<작업명>
 | `ci` | CI/CD 설정 변경 |
 
 ```text
-feat: add cafe menu API
-fix: resolve login session issue
-docs: update API specifications
-test: add recruitment service tests
+feat: 카페 및 메뉴 조회 API 구현
+fix: 비활성 메뉴 조회 오류 수정
+test: 카페 메뉴 통합 테스트 추가
+docs: 카페 메뉴 정책 및 DB 설계 문서 갱신
+refactor: 회원가입 서비스 구조 개선
+chore: 개발 환경 설정 변경
+feat(frontend): 모집글 작성 화면 추가
 ```
 
 ### PR

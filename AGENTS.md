@@ -35,6 +35,10 @@ MIRI는 카페 공동 주문 및 픽업 모집 서비스다. Java, Spring, JPA, 
 | [docs/design/database/logical-model.md](docs/design/database/logical-model.md) | 전체 DB 논리 설계 |
 | [docs/design/database/erd.md](docs/design/database/erd.md) | 전체 ERD |
 | [docs/design/database/member-schema.md](docs/design/database/member-schema.md) | 회원 DB 상세 설계 |
+| [docs/policies/recruitment-policy.md](docs/policies/recruitment-policy.md) | 모집 정책과 API (잠정) |
+| [docs/design/database/recruitment-schema.md](docs/design/database/recruitment-schema.md) | 모집 DB 상세 설계 (잠정) |
+| [docs/policies/cafe-menu-policy.md](docs/policies/cafe-menu-policy.md) | 카페·메뉴 정책, 변경된 MVP 요구사항, 읽기 API |
+| [docs/design/database/cafe-menu-schema.md](docs/design/database/cafe-menu-schema.md) | 카페·메뉴 DB 상세 설계, 데이터 적재 방법 |
 
 - 회원 정책의 확정 사항이 기존 명세와 충돌하면 회원 정책을 우선한다.
 - 문서의 **확정, 잠정, 확인 필요, 미결정** 구분을 지킨다. 확정 이외의 내용을 확정 정책처럼 구현하지 않는다.
@@ -60,6 +64,7 @@ MIRI는 카페 공동 주문 및 픽업 모집 서비스다. Java, Spring, JPA, 
 ## 협업
 
 - 브랜치, 커밋 메시지, PR 규칙은 [README.md](README.md#git-협업-규칙)를 따른다. `main`에서 직접 작업하지 않는다.
+- 커밋 메시지는 Conventional Commits 형식인 `type(scope): 한글 설명`으로 쓴다. `type`은 영문 키워드(`feat`, `fix`, `docs`, `refactor`, `test`, `chore` 등)를 유지하고, `scope`는 선택이며, 설명은 한글로 간결하게 쓴다. 기존 커밋 이력은 바꾸지 않는다.
 - 병렬 작업 중에는 다른 담당자의 영역 파일을 임의로 변경하지 않는다. 필요하면 담당자에게 먼저 공유한다.
 - AI 도구와 스킬은 선택 사항이다. 특정 도구 설치를 강제하지 않으며, 스킬의 지침은 이 문서의 규칙보다 우선하지 않는다.
 - 개인용 AI 설정(`.claude/settings.local.json`, `CLAUDE.local.md`), 대화 기록, 개인 PC 경로는 저장소에 올리지 않는다.
