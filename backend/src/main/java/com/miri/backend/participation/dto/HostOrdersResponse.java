@@ -1,6 +1,7 @@
 package com.miri.backend.participation.dto;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,8 +24,11 @@ public record HostOrdersResponse(Long recruitmentId, List<ParticipantOrder> part
 		List<ParticipantOrder> participants = participations.stream()
 				.map(participation -> ParticipantOrder.of(participation, participation.getMember().getId().equals(hostId)))
 				.toList();
+		// 참여 순서와 품목 주문 순서는 다를 수 있다(먼저 참여한 회원이 나중에 품목을 추가). 조합 합계는 전체 품목을
+		// 주문 순(ID 순)으로 모아 "처음 주문된 순서"와 "가장 먼저 주문한 품목의 스냅샷"을 정한다.
 		Map<OrderCombination, MenuTotalBuilder> totals = new LinkedHashMap<>();
 		participations.stream().flatMap(participation -> participation.getItems().stream())
+				.sorted(Comparator.comparing(OrderItem::getId))
 				.forEach(item -> totals.computeIfAbsent(item.combination(), key -> new MenuTotalBuilder(item)).add(item));
 		List<MenuTotal> menuTotals = totals.values().stream().map(MenuTotalBuilder::build).toList();
 		return new HostOrdersResponse(recruitment.getId(), participants, menuTotals,

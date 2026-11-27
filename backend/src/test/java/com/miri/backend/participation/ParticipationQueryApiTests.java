@@ -224,6 +224,39 @@ class ParticipationQueryApiTests {
 				jsonPath("$.expectedAmount").value(6500));
 	}
 
+	// 먼저 참여한 lee가 나중에 같은 조합을 추가하면, 그 조합의 최초 주문은 park의 품목이다(참여 순서 ≠ 품목 주문 순서).
+	@Test
+	void usesEarliestOrderedItemAcrossParticipants() throws Exception {
+		putOrder(leeId, order(item(101, 1)));
+		putOrder(parkId, order(item(100, 1, 5000, 5010)));
+		changeCatalog();
+		putOrder(leeId, order(item(101, 1), item(100, 2, 5010, 5000)));
+
+		getHostOrders(kimId).andExpectAll(
+				// 참여자 순서는 참여 순 그대로다.
+				jsonPath("$.participants[*].nickname").value(contains("lee", "park")),
+				jsonPath("$.participants[0].items[1].menuName").value("바뀐 이름"),
+				jsonPath("$.participants[0].items[1].unitPrice").value(2500),
+				// 조합 순서와 표시 스냅샷은 품목 주문 순: 크로플(lee) → 아메리카노 HOT+1샷(park, 변경 전)
+				jsonPath("$.menuTotals[*].menuId").value(contains(101, 100)),
+				jsonPath("$.menuTotals[1].menuName").value("아메리카노"),
+				jsonPath("$.menuTotals[1].options[1].optionName").value("1샷"),
+				jsonPath("$.menuTotals[1].totalQuantity").value(3),
+				jsonPath("$.menuTotals[1].expectedAmount").value(7000));
+	}
+
+	// lee가 먼저 참여했지만 나중에 주문을 ICE로 바꿨다. 품목 주문 순은 HOT(park) → ICE(lee)이므로 조합도 그 순서다.
+	@Test
+	void ordersMenuTotalsByFirstOrderedItem() throws Exception {
+		putOrder(leeId, order(item(101, 1)));
+		putOrder(parkId, order(item(100, 1, 5000)));
+		putOrder(leeId, order(item(100, 1, 5001)));
+
+		getHostOrders(kimId).andExpectAll(
+				jsonPath("$.participants[0].items[0].menuId").value(100),
+				jsonPath("$.menuTotals[*].options[0].optionName").value(contains("HOT", "ICE")));
+	}
+
 	@Test
 	void showsEmptyOrdersToHost() throws Exception {
 		getHostOrders(kimId).andExpectAll(
