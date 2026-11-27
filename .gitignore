@@ -32,6 +32,16 @@ application-secret.properties
 .project
 .classpath
 
+### 개인 AI 에이전트 설정 ###
+# 공통 규칙(AGENTS.md, CLAUDE.md)과 팀 공용 .claude/ 설정은 포함한다.
+.claude/settings.local.json
+CLAUDE.local.md
+
+### 로컬 DB 백업 ###
+*.dump
+*.sql.gz
+*.bak
+
 ### 로그 및 임시 파일 ###
 *.log
 *.tmp

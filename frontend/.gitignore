@@ -3,3 +3,5 @@ node_modules
 dist
 .vite
 *.tsbuildinfo
+# Cloudflare Wrangler 로컬 캐시
+.wrangler
