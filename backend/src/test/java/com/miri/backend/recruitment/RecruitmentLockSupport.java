@@ -26,18 +26,45 @@ public final class RecruitmentLockSupport {
 	private RecruitmentLockSupport() {
 	}
 
-	/** 별도 스레드에서 행을 잠그고, 반환된 래치를 열 때까지 트랜잭션을 유지한다. */
-	public static CountDownLatch holdLock(ExecutorService executor, TransactionTemplate transactionTemplate,
+	/**
+	 * 별도 스레드에서 행을 잠그고, {@link HeldLock#release()}를 부를 때까지 트랜잭션을 유지한다.
+	 * 잠금을 쥔 스레드는 최대 {@link #HOLD_LIMIT} 동안만 기다리며, 그 안에 해제하지 않으면 예외로 롤백한다.
+	 * 이 실패는 {@link HeldLock#release()}에서 드러난다.
+	 */
+	public static HeldLock holdLock(ExecutorService executor, TransactionTemplate transactionTemplate,
 			RecruitmentRepository repository, long recruitmentId) throws InterruptedException {
 		CountDownLatch locked = new CountDownLatch(1);
 		CountDownLatch release = new CountDownLatch(1);
-		executor.submit(() -> transactionTemplate.executeWithoutResult(status -> {
+		Future<?> holder = executor.submit(() -> transactionTemplate.executeWithoutResult(status -> {
 			repository.findByIdForUpdate(recruitmentId).orElseThrow();
 			locked.countDown();
 			await(release);
 		}));
-		assertThat(locked.await(WAIT_LIMIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
-		return release;
+		assertThat(locked.await(WAIT_LIMIT.toSeconds(), TimeUnit.SECONDS)).as("행 잠금 획득").isTrue();
+		return new HeldLock(release, holder);
+	}
+
+	public static final Duration HOLD_LIMIT = WAIT_LIMIT.multipliedBy(3);
+
+	/** 잠금을 쥔 트랜잭션. 테스트는 결과를 반드시 {@link #release()}로 확인한다. */
+	public record HeldLock(CountDownLatch releaseSignal, Future<?> holder) {
+
+		/** 아직 잠금을 쥐고 있는지. 쥔 스레드가 먼저 끝났다면 잠금도 이미 풀렸다. */
+		public void assertHolding() {
+			assertThat(holder.isDone()).as("잠금을 쥔 트랜잭션이 해제 전에 끝났다").isFalse();
+		}
+
+		/** 잠금을 풀고, 쥐고 있던 트랜잭션이 예외 없이 끝났는지 확인한다. */
+		public void release() throws Exception {
+			releaseSignal.countDown();
+			holder.get(WAIT_LIMIT.toSeconds(), TimeUnit.SECONDS);
+		}
+
+		/** 테스트가 이미 실패했을 때 결과 확인 없이 잠금만 푼다. */
+		public void signalRelease() {
+			releaseSignal.countDown();
+		}
+
 	}
 
 	/** 다른 트랜잭션이 행 잠금을 기다리기 시작할 때까지 기다린다. 진행 중인 요청이 끝나면 즉시 실패한다. */
@@ -67,9 +94,28 @@ public final class RecruitmentLockSupport {
 		}
 	}
 
+	/**
+	 * Testcontainers DB의 테스트 계정 연결 전체(커넥션 풀 포함)에서 세션의 innodb_lock_wait_timeout 값을 읽는다.
+	 * performance_schema는 root로만 읽을 수 있다.
+	 */
+	public static java.util.List<Integer> sessionLockWaitTimeouts(MySQLContainer mysql) {
+		SingleConnectionDataSource dataSource = new SingleConnectionDataSource(mysql.getJdbcUrl(), "root",
+				mysql.getPassword(), true);
+		try {
+			return new JdbcTemplate(dataSource).queryForList("""
+					SELECT CAST(v.VARIABLE_VALUE AS SIGNED) FROM performance_schema.variables_by_thread v
+					JOIN performance_schema.threads t ON t.THREAD_ID = v.THREAD_ID
+					WHERE v.VARIABLE_NAME = 'innodb_lock_wait_timeout' AND t.PROCESSLIST_USER = ?
+					""", Integer.class, mysql.getUsername());
+		}
+		finally {
+			dataSource.destroy();
+		}
+	}
+
 	private static void await(CountDownLatch latch) {
 		try {
-			assertThat(latch.await(WAIT_LIMIT.toSeconds() * 3, TimeUnit.SECONDS)).isTrue();
+			assertThat(latch.await(HOLD_LIMIT.toSeconds(), TimeUnit.SECONDS)).as("해제 신호 대기").isTrue();
 		}
 		catch (InterruptedException exception) {
 			Thread.currentThread().interrupt();

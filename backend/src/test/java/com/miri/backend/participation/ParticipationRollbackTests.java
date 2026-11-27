@@ -9,6 +9,9 @@ import static org.mockito.Mockito.doAnswer;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -92,6 +95,28 @@ class ParticipationRollbackTests {
 		fixture.deleteAll();
 	}
 
+	// 기존 주문 교체: 수량 변경(UPDATE), 품목 삭제(DELETE), 새 품목(INSERT)을 flush한 뒤 실패하면 모두 원래대로다.
+	@Test
+	void restoresPreviousOrderWhenReplaceFailsAfterFlush() {
+		participationService.replaceMyOrder(memberId, recruitmentId,
+				request(order(item(100, 2, 5000, 5010), item(101, 1))));
+		jdbcTemplate.update("UPDATE menu SET base_price = 1800 WHERE id = 100");
+		List<Map<String, Object>> before = snapshot();
+		doAnswer(invocation -> {
+			entityManager.flush();
+			assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM order_item", Integer.class))
+					.as("flush 후 품목 행").isEqualTo(2);
+			assertThat(jdbcTemplate.queryForObject("SELECT ordered_quantity FROM recruitment WHERE id = ?",
+					Integer.class, recruitmentId)).as("flush 후 주문 수량").isEqualTo(4);
+			throw new IllegalStateException("flush 이후 실패");
+		}).when(participationRepository).flush();
+
+		assertThatThrownBy(() -> participationService.replaceMyOrder(memberId, recruitmentId,
+				request(order(item(100, 3, 5010, 5000), item(100, 1, 5001))))).isInstanceOf(IllegalStateException.class);
+
+		assertThat(snapshot()).isEqualTo(before);
+	}
+
 	@Test
 	void rollsBackExecutedInsertsAndQuantityOnFailure() {
 		// flush로 참여·품목·옵션 INSERT와 주문 수량 UPDATE를 실제로 실행한 뒤 실패시킨다.
@@ -115,6 +140,20 @@ class ParticipationRollbackTests {
 		assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM order_item_option", Integer.class)).isZero();
 		assertThat(jdbcTemplate.queryForObject("SELECT ordered_quantity FROM recruitment WHERE id = ?", Integer.class,
 				recruitmentId)).isZero();
+	}
+
+	private OrderRequest request(String json) {
+		return jsonMapper.readValue(json, OrderRequest.class);
+	}
+
+	/** 참여·품목(스냅샷과 수정 시각 포함)·옵션 스냅샷·모집 주문 수량 전체. */
+	private List<Map<String, Object>> snapshot() {
+		List<Map<String, Object>> rows = new ArrayList<>();
+		rows.addAll(jdbcTemplate.queryForList("SELECT * FROM participation ORDER BY id"));
+		rows.addAll(jdbcTemplate.queryForList("SELECT * FROM order_item ORDER BY id"));
+		rows.addAll(jdbcTemplate.queryForList("SELECT * FROM order_item_option ORDER BY order_item_id, menu_option_id"));
+		rows.addAll(jdbcTemplate.queryForList("SELECT id, ordered_quantity, updated_at FROM recruitment"));
+		return rows;
 	}
 
 }
