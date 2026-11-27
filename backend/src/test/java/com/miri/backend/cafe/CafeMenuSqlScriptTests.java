@@ -78,12 +78,32 @@ class CafeMenuSqlScriptTests {
 
 	@Test
 	void stopsWhenExistingCafeHasSameNameWithDifferentId() throws Exception {
-		fixture.cafe(1, "미리커피 샘플역점", "실제 주소", 0, true);
+		// 실제 데이터로 같은 지점이 이미 등록된 경우
+		fixture.cafe(1, "메가커피 가천대역점", null, 0, true);
 		Map<String, List<Map<String, Object>>> before = snapshot();
 
 		assertFailedWithDuplicate(runSample());
 
 		assertThat(snapshot()).isEqualTo(before);
+	}
+
+	// 지점명을 바꾸기 전의 샘플을 적재한 로컬 DB에서 다시 실행하는 경우
+	@Test
+	void stopsWhenPreviousSampleVersionIsLoaded() throws Exception {
+		fixture.cafe(900001, "미리커피 샘플역점", "샘플 주소 1 (가상)", 1, true);
+		fixture.cafe(900002, "테스트다방 샘플관점", null, 2, true);
+		Map<String, List<Map<String, Object>>> before = snapshot();
+
+		assertFailedWithDuplicate(runSample());
+
+		assertThat(snapshot()).isEqualTo(before);
+
+		// backend/README.md에 안내한 지점명 변경 SQL을 실행하면 다시 적재할 수 있다.
+		jdbcTemplate.update("UPDATE cafe SET name = '메가커피 가천대역점', address = NULL "
+				+ "WHERE id = 900001 AND name = '미리커피 샘플역점'");
+		jdbcTemplate.update("UPDATE cafe SET name = '스타벅스 가천대점' WHERE id = 900002 AND name = '테스트다방 샘플관점'");
+		assertSucceeded(runSample());
+		assertThat(snapshot().get("menu_option")).hasSize(41);
 	}
 
 	@Test
