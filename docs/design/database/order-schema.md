@@ -65,3 +65,6 @@ order_item 1─N order_item_option N─1 menu_option
 | 조회 권한과 공개 범위 | 미참여 404, 비담당자 취합 403, 응답에 회원 ID·이메일 없음, 모든 상태에서 조회 | `ParticipationQueryApiTests` |
 | 스냅샷 기준 조회와 조합 합계 | 카탈로그 변경 후에도 주문 시점 값. 가격이 다른 같은 조합을 한 줄로 합산하고 금액은 스냅샷 금액의 합 | `ParticipationQueryApiTests` |
 | 세션·CSRF를 거친 전체 흐름 | 실제 HTTP에서 모집 작성 → 주문 → 조회 → 마감 → 마감 후 주문 409 | `OrderFlowIntegrationTests` |
+| 참여 순서와 품목 주문 순서가 다른 조합 합계 (Task 5-3) | 전체 품목을 ID 순으로 모아 최초 주문 스냅샷과 나열 순서를 정함 | `ParticipationQueryApiTests` |
+| 한 잔 가격 범위 (Task 5-3) | 정확히 INT 최댓값은 저장, 1원 초과는 400이며 기존 주문 유지 | `ParticipationApiTests` |
+| 기존 주문 교체 중 flush 이후 실패 (Task 5-3) | 수량 UPDATE·품목 DELETE·새 품목 INSERT 후 실패해도 품목·옵션·스냅샷·주문 수량 전부 복원 | `ParticipationRollbackTests` |
