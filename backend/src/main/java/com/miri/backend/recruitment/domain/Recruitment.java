@@ -138,6 +138,18 @@ public class Recruitment extends BaseTimeEntity {
 		apply(cafe, content);
 	}
 
+	/**
+	 * 주문 변경 후의 전체 주문 수량을 반영한다. 모집글 행을 잠근 트랜잭션에서 품목 변경과 함께 호출한다(I3).
+	 * 정원을 넘으면 거부하며, DB CHECK는 이 검사가 누락됐을 때의 최종 방어선이다.
+	 */
+	public void changeOrderedQuantity(int orderedQuantity) {
+		Assert.isTrue(orderedQuantity >= 0, "orderedQuantity must not be negative");
+		if (orderedQuantity > maxQuantity) {
+			throw new BusinessException(ErrorCode.ORDER_QUANTITY_EXCEEDED);
+		}
+		this.orderedQuantity = orderedQuantity;
+	}
+
 	public void close(Instant now) {
 		requireOpen(now);
 		this.status = RecruitmentStatus.CLOSED;

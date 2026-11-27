@@ -19,7 +19,7 @@ import com.miri.backend.recruitment.repository.RecruitmentRepository;
 /**
  * 다른 트랜잭션이 모집글 행을 잠근 상황을 만든다. 시간 대신 MySQL의 잠금 대기 상태로 진행 순서를 맞춘다.
  */
-final class RecruitmentLockSupport {
+public final class RecruitmentLockSupport {
 
 	private static final Duration WAIT_LIMIT = Duration.ofSeconds(10);
 
@@ -27,7 +27,7 @@ final class RecruitmentLockSupport {
 	}
 
 	/** 별도 스레드에서 행을 잠그고, 반환된 래치를 열 때까지 트랜잭션을 유지한다. */
-	static CountDownLatch holdLock(ExecutorService executor, TransactionTemplate transactionTemplate,
+	public static CountDownLatch holdLock(ExecutorService executor, TransactionTemplate transactionTemplate,
 			RecruitmentRepository repository, long recruitmentId) throws InterruptedException {
 		CountDownLatch locked = new CountDownLatch(1);
 		CountDownLatch release = new CountDownLatch(1);
@@ -43,7 +43,7 @@ final class RecruitmentLockSupport {
 	/** 다른 트랜잭션이 행 잠금을 기다리기 시작할 때까지 기다린다. 진행 중인 요청이 끝나면 즉시 실패한다. */
 	// information_schema.innodb_trx에는 PROCESS 권한이 필요해 테스트 계정 대신 Testcontainers DB의 root로 연결한다.
 	// Testcontainers는 root 비밀번호를 테스트 계정 비밀번호와 같게 설정한다.
-	static void awaitLockWait(MySQLContainer mysql, Future<?> waiting) throws InterruptedException {
+	public static void awaitLockWait(MySQLContainer mysql, Future<?> waiting) throws InterruptedException {
 		SingleConnectionDataSource dataSource = new SingleConnectionDataSource(mysql.getJdbcUrl(), "root",
 				mysql.getPassword(), true);
 		try {
