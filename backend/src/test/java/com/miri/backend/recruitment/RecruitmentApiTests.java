@@ -166,6 +166,49 @@ class RecruitmentApiTests {
 		assertThat(count()).isZero();
 	}
 
+	// 숫자는 JSON 정수만, 시각은 오프셋이 있는 ISO-8601 문자열만 받는다. 형식 변환으로 다른 값이 되지 않아야 한다.
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', value = {
+			"maxQuantity | 30.9", "maxQuantity | 30.0", "maxQuantity | \"30\"", "maxQuantity | true",
+			"maxQuantity | 99999999999", "cafeId | 1.0", "cafeId | \"1\"", "cafeId | true",
+			"deadlineAt | 1796103000", "deadlineAt | 1796103000.5", "deadlineAt | \"2026-12-01T14:30:00\"",
+			"deadlineAt | \"2026-12-01\"", "expectedReturnAt | 1796104800", "expectedReturnAt | \"2026-12-01T15:00:00\"" })
+	void rejectsMalformedJsonValuesOnCreate(String field, String rawValue) throws Exception {
+		mockMvc.perform(post(BASE).with(as(kimId)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(rawBody(field, rawValue))).andExpectAll(error(400, "INVALID_INPUT"));
+
+		assertThat(count()).isZero();
+	}
+
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', value = {
+			"maxQuantity | 30.9", "maxQuantity | 30.0", "maxQuantity | \"30\"", "maxQuantity | true",
+			"cafeId | \"3\"", "deadlineAt | 1796103000", "deadlineAt | \"2026-12-01T14:30:00\"",
+			"expectedReturnAt | \"2026-12-01T15:00:00\"" })
+	void rejectsMalformedJsonValuesOnUpdateWithoutChanges(String field, String rawValue) throws Exception {
+		long id = create(kimId, 1);
+
+		mockMvc.perform(update(id, rawBody(field, rawValue)).with(as(kimId))).andExpectAll(error(400, "INVALID_INPUT"));
+
+		assertThat(jdbcTemplate.queryForMap("SELECT title, cafe_id, max_quantity, CAST(deadline_at AS CHAR) AS deadline "
+				+ "FROM recruitment WHERE id = ?", id)).containsEntry("title", "제목").containsEntry("cafe_id", 1L)
+				.containsEntry("max_quantity", 6).containsEntry("deadline", "2026-12-01 05:30:00.000000");
+	}
+
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', value = {
+			"2026-12-01T05:30:00Z | 2026-12-01T06:00:00Z",
+			"2026-12-01T14:30:00+09:00 | 2026-12-01T15:00:00+09:00",
+			"2026-12-01T05:30:00.000Z | 2026-12-01T06:00:00+00:00" })
+	void acceptsJsonIntegersAndOffsetDateTimes(String deadline, String expectedReturn) throws Exception {
+		mockMvc.perform(post(BASE).with(as(kimId)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(body("제목", 1, "장소", deadline, expectedReturn, 30))).andExpectAll(
+						status().isCreated(),
+						jsonPath("$.maxQuantity").value(30),
+						jsonPath("$.deadlineAt").value("2026-12-01T05:30:00Z"),
+						jsonPath("$.expectedReturnAt").value("2026-12-01T06:00:00Z"));
+	}
+
 	// 정책 12.4: 현재 시각과 무관한 입력 → 마감 시각 → 카페 순으로 첫 오류만 반환한다.
 	@Test
 	void reportsFirstErrorInValidationOrder() throws Exception {
@@ -468,6 +511,22 @@ class RecruitmentApiTests {
 			int maxQuantity) {
 		return "{\"title\":\"%s\",\"cafeId\":%d,\"pickupPlace\":\"%s\",\"deadlineAt\":\"%s\",\"expectedReturnAt\":\"%s\",\"maxQuantity\":%d}"
 				.formatted(title, cafeId, place, deadline, expectedReturn, maxQuantity);
+	}
+
+	/** 정상 요청에서 한 필드만 원시 JSON 값으로 바꾼다. */
+	private static String rawBody(String field, String rawValue) {
+		java.util.Map<String, String> values = new java.util.LinkedHashMap<>();
+		values.put("title", "\"제목\"");
+		values.put("cafeId", "1");
+		values.put("pickupPlace", "\"장소\"");
+		values.put("deadlineAt", "\"" + DEADLINE + "\"");
+		values.put("expectedReturnAt", "\"" + RETURN + "\"");
+		values.put("maxQuantity", "6");
+		values.put(field, rawValue);
+		StringBuilder json = new StringBuilder("{");
+		values.forEach((key, value) -> json.append(json.length() > 1 ? "," : "").append('"').append(key).append("\":")
+				.append(value));
+		return json.append('}').toString();
 	}
 
 	private long latestId() {
