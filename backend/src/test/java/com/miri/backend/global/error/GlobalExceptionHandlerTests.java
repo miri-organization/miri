@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultMatcher;
@@ -29,6 +30,13 @@ class GlobalExceptionHandlerTests {
 	void hidesDetailsOfUnexpectedException() throws Exception {
 		mockMvc.perform(get("/unexpected"))
 				.andExpectAll(error(500, "INTERNAL_ERROR", "요청을 처리하지 못했습니다."));
+	}
+
+	// 잠금 실패만 503이다. 다른 DB 예외는 위의 500으로 남는다.
+	@Test
+	void convertsLockFailureToServiceUnavailable() throws Exception {
+		mockMvc.perform(get("/lock"))
+				.andExpectAll(error(503, "SERVICE_UNAVAILABLE", "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요."));
 	}
 
 	@Test
@@ -57,6 +65,11 @@ class GlobalExceptionHandlerTests {
 		@GetMapping("/unexpected")
 		void unexpected() {
 			throw new DataIntegrityViolationException("could not execute statement [insert into member ...]");
+		}
+
+		@GetMapping("/lock")
+		void lock() {
+			throw new CannotAcquireLockException("Lock wait timeout exceeded");
 		}
 
 	}

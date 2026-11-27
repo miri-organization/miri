@@ -1,6 +1,6 @@
 # MIRI 백엔드
 
-Spring Boot 기반 API 서버입니다. 현재 회원 기능(회원가입, 세션 로그인·로그아웃, 내 정보 조회, 닉네임 변경)과 카페·메뉴 조회 API를 구현했습니다.
+Spring Boot 기반 API 서버입니다. 현재 회원 기능(회원가입, 세션 로그인·로그아웃, 내 정보 조회, 닉네임 변경), 카페·메뉴 조회 API, 모집 API(작성, 목록, 상세, 수정, 마감, 취소)를 구현했습니다.
 
 ## 기술 스택
 
@@ -72,10 +72,11 @@ MySQL 중지는 `docker compose stop`입니다. `docker compose down -v`는 로�
 | V1 | `member` |
 | V2 | `local_credential` |
 | V3 | `cafe`, `menu_category`, `menu`, `menu_option_group`, `menu_option` |
+| V4 | `recruitment` |
 
 ## 개발용 카페·메뉴 샘플 데이터
 
-카페·메뉴 데이터는 Flyway가 넣지 않습니다. 로컬 개발과 프론트 연동에 필요하면 샘플 SQL을 직접 적재합니다. 샘플은 가상 지점 2곳이며 실제 브랜드나 가격이 아닙니다.
+카페·메뉴 데이터는 Flyway가 넣지 않습니다. 로컬 개발과 프론트 연동에 필요하면 샘플 SQL을 직접 적재합니다. 샘플은 지점 2곳(메가커피 가천대역점, 스타벅스 가천대점)입니다. **지점명만 실제 이름이고 메뉴, 가격, 옵션은 개발용 가상 데이터**이며 주소는 넣지 않았습니다. 실제 메뉴 데이터를 확보하면 별도 SQL로 등록합니다.
 
 | 파일 | 용도 |
 |---|---|
@@ -109,6 +110,14 @@ docker compose exec mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql --default-cha
 - 같은 ID나 같은 이름을 가진 다른 데이터가 있으면 `Duplicate entry` 오류로 중단하고 기존 데이터를 수정하지 않습니다. 샘플 행을 직접 고쳤다면 로컬 DB를 초기화한 뒤 다시 실행합니다.
 - `mysql`의 `--force` 옵션을 쓰지 않습니다. IDE의 DB 도구로 실행할 때는 "오류 시 중단"으로 실행합니다. 오류 뒤에도 계속 실행하면 마지막 `COMMIT`이 실행되어 일부만 반영됩니다.
 - 샘플 ID 때문에 `AUTO_INCREMENT`가 900000대로 올라갑니다. 로컬 DB에서만 생기는 일입니다.
+- 2026.11.27에 샘플 지점명을 바꿨습니다(`미리커피 샘플역점` → `메가커피 가천대역점`, `테스트다방 샘플관점` → `스타벅스 가천대점`). 이전 샘플을 적재한 로컬 DB에서 새 샘플을 실행하면 충돌로 중단되고 아무것도 바뀌지 않습니다. 다음 중 하나를 직접 선택해 실행합니다.
+  - 로컬 DB를 초기화합니다(`docker compose down -v`). 로컬 DB의 모든 데이터가 지워집니다.
+  - 아래 SQL로 이전 샘플 지점명만 바꾼 뒤 샘플을 다시 실행합니다. 이전 샘플 이름일 때만 바뀌며 모집 데이터는 그대로 둡니다.
+
+    ```sql
+    UPDATE cafe SET name = '메가커피 가천대역점', address = NULL WHERE id = 900001 AND name = '미리커피 샘플역점';
+    UPDATE cafe SET name = '스타벅스 가천대점' WHERE id = 900002 AND name = '테스트다방 샘플관점';
+    ```
 - 실제 메뉴 데이터의 수집 양식과 SQL 작성 방법은 [카페·메뉴 DB 설계](../docs/design/database/cafe-menu-schema.md) 8장에 있습니다.
 
 ## 테스트
@@ -148,6 +157,7 @@ Docker가 실행 중이어야 합니다. 로컬 MySQL(Compose)은 켜지 않아�
 ```text
 com.miri.backend
 ├── cafe            카페·메뉴 조회 (controller, domain, dto, repository, service)
+├── recruitment     모집 작성·조회·수정·마감·취소 (controller, domain, dto, repository, service)
 ├── global
 │   ├── config      JPA, Security 설정
 │   ├── entity      공통 엔티티 (생성·수정 시각)

@@ -3,7 +3,7 @@
 | 항목 | 내용 |
 |---|---|
 | 상태 | 논리 ERD. 기준 모델 확정, 카페·메뉴 반영(2026.11.27), 영수증·AI 4개 잠정(2차 마일스톤) |
-| 승인 | 2026.11.25 (Task 2-2a), 2026.11.27 카페·메뉴 (Task 3-1) |
+| 승인 | 2026.11.25 (Task 2-2a), 2026.11.27 카페·메뉴 (Task 3-1), 2026.11.27 모집 (Task 4-2) |
 | 관련 문서 | [DB 논리 설계](logical-model.md), [회원 DB 설계](member-schema.md), [카페·메뉴 DB 설계](cafe-menu-schema.md) |
 
 | 구분 | 테이블 |
@@ -12,7 +12,7 @@
 | 카페·메뉴 (2026.11.27) | `cafe`, `menu_category`, `menu`, `menu_option_group`, `menu_option`, `order_item_option` |
 | 잠정 모델 (2차 마일스톤) | `receipt`, `receipt_analysis`, `analysis_line`, `comparison_item` |
 
-`member`, `local_credential`, 카페·메뉴 5개 테이블을 제외한 테이블의 타입, 길이, 인덱스는 도메인별 구현 직전에 확정한다. 공개 여부와 초대 코드(P1)는 포함하지 않았다. `social_account`의 "Task 3" 표기는 회원 설계 당시의 번호이며, 현재 Task 3은 카페·메뉴와 모집이다.
+`member`, `local_credential`, 카페·메뉴 5개 테이블, `recruitment`(V4, [모집 DB 설계](recruitment-schema.md))를 제외한 테이블의 타입, 길이, 인덱스는 도메인별 구현 직전에 확정한다. 공개 여부와 초대 코드(P1)는 포함하지 않았다. `social_account`의 "Task 3" 표기는 회원 설계 당시의 번호이며, 현재 Task 3은 카페·메뉴와 모집이다.
 
 ```mermaid
 erDiagram

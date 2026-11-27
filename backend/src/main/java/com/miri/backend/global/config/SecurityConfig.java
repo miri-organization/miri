@@ -42,6 +42,8 @@ public class SecurityConfig {
 						.requestMatchers(HttpMethod.GET, "/api/auth/csrf").permitAll()
 						// 카페·메뉴 카탈로그 조회는 비로그인 사용자에게도 공개한다.
 						.requestMatchers(HttpMethod.GET, "/api/cafes", "/api/cafes/*/menus", "/api/menus/*").permitAll()
+						// 모집 목록과 상세는 비로그인 사용자에게도 공개한다. 작성·수정·마감·취소는 아래 규칙으로 인증한다.
+						.requestMatchers(HttpMethod.GET, "/api/recruitments", "/api/recruitments/*").permitAll()
 						// 회원가입은 비회원에게만 허용한다.
 						.requestMatchers(HttpMethod.POST, "/api/auth/signup").anonymous()
 						.requestMatchers("/api/**").hasRole("USER")

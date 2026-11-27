@@ -1,7 +1,14 @@
--- 개발용 카페·메뉴 샘플 데이터 (가상 지점 2곳)
+-- 개발용 카페·메뉴 샘플 데이터 (지점 2곳)
 --
 -- 운영 DB에 자동 적재하지 않는다. Flyway 위치(db/migration) 밖에 두어 애플리케이션이 실행하지 않는다.
--- 실제 브랜드, 지점, 가격이 아니다. 사용법: backend/README.md, docs/design/database/cafe-menu-schema.md 8장
+-- 사용법: backend/README.md, docs/design/database/cafe-menu-schema.md 8장
+--
+-- 샘플 데이터다. 지점명(메가커피 가천대역점, 스타벅스 가천대점)만 실제 이름을 쓴다.
+-- 메뉴, 가격, 옵션은 실제 매장 데이터가 아닌 개발용 가상 데이터이며, 주소는 넣지 않는다(NULL).
+-- 실제 메뉴 데이터를 확보하면 별도 SQL로 등록한다. 이 파일의 값을 실제 데이터로 쓰지 않는다.
+--
+-- 이전 버전(지점명 '미리커피 샘플역점', '테스트다방 샘플관점')을 적재한 로컬 DB에서는
+-- 같은 ID의 다른 데이터로 판단해 충돌로 중단되고 아무것도 바뀌지 않는다. 방법은 backend/README.md를 따른다.
 --
 -- 동작
 --   - 전체를 하나의 트랜잭션으로 적재한다. 마지막 COMMIT 전에 오류가 나면 아무것도 반영되지 않는다.
@@ -21,8 +28,8 @@ START TRANSACTION;
 INSERT INTO cafe (id, name, address, display_order, is_active)
 SELECT v.id, v.name, v.address, v.display_order, v.is_active
 FROM (VALUES
-  ROW(900001, '미리커피 샘플역점', '샘플 주소 1 (가상)', 1, TRUE),
-  ROW(900002, '테스트다방 샘플관점', NULL, 2, TRUE)
+  ROW(900001, '메가커피 가천대역점', NULL, 1, TRUE),
+  ROW(900002, '스타벅스 가천대점', NULL, 2, TRUE)
 ) AS v (id, name, address, display_order, is_active)
 WHERE NOT EXISTS (
   SELECT 1 FROM cafe t

@@ -46,7 +46,8 @@ class CafeMenuSchemaTests {
 		List<String> versions = jdbcTemplate.queryForList(
 				"SELECT version FROM flyway_schema_history WHERE success = TRUE ORDER BY installed_rank", String.class);
 
-		assertThat(versions).containsExactly("1", "2", "3");
+		// 이후 마이그레이션이 추가되어도 깨지지 않도록 V3까지의 적용 순서만 확인한다.
+		assertThat(versions).startsWith("1", "2", "3");
 	}
 
 	// MySQL의 CHECK 위반(3819, SQLSTATE HY000)은 Spring이 DataIntegrityViolationException으로 분류하지 않는다.
