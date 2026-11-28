@@ -259,6 +259,6 @@ CREATE TABLE recruitment (
 | 공지 CHECK와 길이 | 본문·시각 중 하나만 있으면 거부, 코드 포인트 500자 허용, 501자 거부 | `ActivitySchemaTests` |
 | 잠금 순서 | 공지·복귀 시각 변경의 첫 SQL이 조인 없는 `for update`, 참여·품목은 읽지 않음 | `NoticeAndReturnApiTests` |
 | 내 활동 쿼리 수 | 4개(목록, 개수, 내 주문 수량, 전달할 음료 없음). 확정·완료 모집이 없으면 3개 | `MyActivityApiTests` |
-| 동시 요청 | 공지 ↔ 픽업 완료, 복귀 시각 변경 ↔ 취소를 양쪽 잠금 순서로 재현. 잠금 대기 중 마감·변경 기한 경과는 잠금 뒤의 시각으로 판정 | `NoticeAndReturnConcurrencyTests` |
+| 동시 요청 | 공지 ↔ 픽업 완료, 복귀 시각 변경 ↔ 취소, 복귀 시각 변경 ↔ OPEN 전체 수정(마감 연장으로 후행 변경이 400인 경우 포함, Task 7-3)을 양쪽 잠금 순서로 재현. 잠금 대기 중 마감·변경 기한 경과는 잠금 뒤의 시각으로 판정 | `NoticeAndReturnConcurrencyTests` |
 | 세션·CSRF를 거친 흐름 | 작성 → 주문 → 공지 → 마감 → 복귀 시각 변경 → 내 활동 → 취소 후 내 활동 | `ActivityFlowIntegrationTests` |
 | 전체 빌드 | `./gradlew clean build` 성공, 57개 클래스 870개 테스트 통과. 테스트 컨텍스트 캐시 상한 8로 MySQL 컨테이너 최대 8개, 메모리 최대 약 3.6GiB | 전체 |
