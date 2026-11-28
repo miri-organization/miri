@@ -24,7 +24,7 @@
 | Task 4-2 (구현 완료) | 생성, 목록, 상세, 수정, 수동 마감, 시간 마감(지연 반영), OPEN·CLOSED에서의 취소 |
 | 참여·주문 Task에서 구현 | 다른 참여자 존재 시 수정 제한, 참여자의 취소 사유 조회, 주문 수량 변경 |
 | 구매 Task에서 구현 | 구매 시작, PURCHASING에서의 취소, 구매 확정, 픽업 완료 |
-| 공지·픽업 Task에서 구현 | 마감 이후 예상 복귀 시각 변경(D-13, Q3), 담당자 공지 |
+| 공지·내 활동 Task(7-2)에서 구현 | 마감 이후 예상 복귀 시각 변경(D-13, Q3), 담당자 공지, 내 활동. [공지·내 활동 정책](activity-policy.md) |
 | MVP 제외 | 비공개 모집과 공개 여부(REC-12, P1), 모집글 삭제, 관리자 기능 |
 
 - 모집글 삭제 API는 제공하지 않는다. 취소로 종료한다. **(신규)**
@@ -45,7 +45,7 @@
 **문자열 (신규)**
 
 - 앞뒤 공백을 제거한 뒤 검증하고 제거한 값을 저장한다. 중간 공백은 그대로 둔다.
-- 제어 문자(U+0000~U+001F, U+007F~U+009F)가 있으면 거부한다. 취소 사유만 줄바꿈(LF)을 허용하고, CRLF는 LF로 바꿔 저장한다.
+- 제어 문자(U+0000~U+001F, U+007F~U+009F)와 유니코드 줄 구분자(U+2028, U+2029)가 있으면 거부한다. 취소 사유만 줄바꿈(LF)을 허용하고, CRLF는 LF로 바꿔 저장한다. 줄 구분자는 앞뒤 공백 제거에서 지워지므로 제거 전에 검사한다(Task 7-2, [공지·내 활동 정책](activity-policy.md) K4).
 - 길이는 코드 포인트 수로 센다. MySQL `VARCHAR(n)`의 문자 수와 같은 기준이다. Java의 `String.length()`는 이모지를 2자로 센다.
 - 픽업 장소는 자유 입력이다 **(기존, BP-01)**. 카페는 등록된 지점 중에서 고른다 **(회의 확정)**.
 
@@ -77,7 +77,7 @@
 
 - 프로토타입 게시판의 "지금 모집 중"과 "마감 후 진행 중"을 따른다. COMPLETED와 CANCELLED는 목록에 노출하지 않고 상세 직접 접근만 허용한다.
 - 판매 중단 카페의 모집은 주문할 수 없으므로 `open`에서 뺀다(R12). 상세 조회와 진행·취소는 막지 않고, `ongoing`은 카페 판매 여부와 무관하다.
-- 작성한 모집과 참여한 모집의 조회는 내 활동(ACT) Task에서 다룬다.
+- 작성한 모집과 참여한 모집의 조회는 내 활동 API(`GET /api/members/me/recruitments`)다([공지·내 활동 정책](activity-policy.md) 4장).
 
 ## 4. 모집 상태
 
@@ -220,6 +220,8 @@
 | `PUT /api/recruitments/{id}` | HOST | 12.1과 같음 | 200 상세 응답 |
 | `POST /api/recruitments/{id}/close` | HOST | 본문 없음 | 200 상세 응답 |
 | `POST /api/recruitments/{id}/cancel` | HOST | `{"reason", "confirmNoPurchase"}`. `confirmNoPurchase`는 PURCHASING 취소에만 필요(Task 6-2a) | 200 상세 응답 |
+| `PUT /api/recruitments/{id}/notice` | HOST | `{"body"}`. OPEN~PURCHASE_CONFIRMED (Task 7-2) | 200 상세 응답 |
+| `PATCH /api/recruitments/{id}/expected-return` | HOST | `{"expectedReturnAt"}`. OPEN~PURCHASE_CONFIRMED (Task 7-2) | 200 상세 응답 |
 
 - 목록·상세 GET은 비로그인에게도 허용한다. `SecurityConfig`의 `/api/**` 인증 규칙 앞에 `GET /api/recruitments`, `GET /api/recruitments/*`만 허용했다.
 - 마감과 취소는 상태 전이이므로 `PATCH status` 대신 행위별 POST를 사용한다. 행위마다 조건과 오류가 다르기 때문이다. **(신규)**
@@ -259,7 +261,8 @@
   "confirmedAt": null,
   "completedAt": null,
   "cancelledAt": null,
-  "cancelReason": null
+  "cancelReason": null,
+  "notice": null
 }
 ```
 
@@ -267,6 +270,7 @@
 - `viewerRole`은 `GUEST`, `MEMBER`, `PARTICIPANT`, `HOST` 중 하나다. 담당자는 본인 주문이 있어도 `HOST`다. 프론트엔드의 버튼 표시용이며 서버는 매 요청에서 권한을 다시 검사한다. **(신규, `PARTICIPANT`는 Task 5-2a)**
 - `cancelReason`은 볼 수 없는 사용자에게 null이다.
 - `purchaseStartedAt`, `confirmedAt`, `completedAt`은 구매 시작·확정·완료 시각이며 해당 전이 전에는 null이다(Task 6-2a, [구매 정책](purchase-policy.md)).
+- `notice`는 담당자 공지(`{body, updatedAt}`)다. HOST와 PARTICIPANT에게만 값이 있고, 공지가 없거나 볼 수 없는 사용자에게는 null이다(Task 7-2, [공지·내 활동 정책](activity-policy.md) 2.2).
 - `cafe.active`는 카페의 판매 여부다. 모집 참여 가능 여부 전체를 뜻하지 않는다. 상태, 정원, 참여 여부는 따로 판단한다 **(확정 R13)**.
 
 ### 12.3 목록
@@ -339,6 +343,8 @@
 | 409 | `RECRUITMENT_HAS_PARTICIPANTS` | 담당자 외 참여자가 있어 장소 변경 불가 (Task 5-2a) |
 | 409 | `DEADLINE_CANNOT_BE_SHORTENED` | 담당자 외 참여자가 있어 마감 단축 불가 (Task 5-2a) |
 | 409 | `MAX_QUANTITY_BELOW_ORDERED` | 현재 주문 수량보다 작은 최대 수량 |
+| 400 | `INVALID_NOTICE` | 공지 규칙 위반 (Task 7-2) |
+| 409 | `RECRUITMENT_ENDED` | 종료된 모집의 공지·복귀 시각 변경 (Task 7-2) |
 | 503 | `SERVICE_UNAVAILABLE` | 잠금 대기 초과, 교착 |
 
 - 메시지는 `ErrorCode`에 있다. 권한표 18장의 안내 문구를 기준으로 했다.
@@ -401,6 +407,7 @@ Task 4-1의 권장안을 R1~R13 모두 승인했다. 승인 시 다음을 명확
 | 2026.11.27 | R1~R13 승인으로 확정. R2·R3·R12·R13 정의 명확화, Task 4-2 구현 결과(잠금 예외 변환, 목록 범위, `cafe.active`) 반영, 16장 후속 연결 사항 추가 |
 | 2026.11.28 | Task 6-2a: PURCHASING 취소(`confirmNoPurchase`), 상세 응답의 구매 시각 3개, 구매 관련 오류 코드는 [구매 정책](purchase-policy.md)으로 연결 |
 | 2026.11.28 | Task 6-2b: 구매 확정과 픽업 완료 구현으로 16장 구매 항목 완료 |
+| 2026.11.28 | Task 7-2: R9 해소(마감 이후 복귀 시각 변경), 공지·복귀 시각 API와 오류 코드 연결, 문자열의 유니코드 줄 구분자 거부(2장), 상세 응답의 `notice` |
 
 ## 16. 후속 Task에서 연결할 정책
 
@@ -413,8 +420,8 @@ Task 4-1의 권장안을 R1~R13 모두 승인했다. 승인 시 다음을 명확
 | 참여·주문 | 판매 중단 카페의 기존 모집에서 신규 주문·수량 증가 금지, 철회·감소 허용([카페·메뉴 정책](cafe-menu-policy.md) 4.5) | 완료: [참여·주문 정책](order-policy.md) 5장 (Task 5-2a) |
 | 참여·주문 | `viewerRole`에 `PARTICIPANT` 추가, 참여자에게 취소 사유 공개 | 완료 (Task 5-2a). 로그인한 비담당자의 상세 조회는 참여 여부 확인 쿼리가 1개 늘어난다 |
 | 구매 | 구매 시작(CLOSED → PURCHASING, 시간 마감이면 `closed_at = deadline_at` 기록), PURCHASING 취소, 구매 확정, 픽업 완료. 구매 시각 컬럼은 `ALTER TABLE`로 추가 | 완료: 구매 시작, PURCHASING 취소, 구매 시각 컬럼(V6)은 Task 6-2a, 구매 확정과 픽업 완료(`POST /api/recruitments/{id}/complete`)는 Task 6-2b. [구매 정책](purchase-policy.md) |
-| 공지·픽업 | 마감 이후 예상 복귀 시각 변경(R9, Q3), 담당자 공지 컬럼 | 미구현 |
-| 내 활동 | 작성한 모집 조회(`idx_recruitment_host` 사용) | 인덱스만 있음 |
+| 공지·픽업 | 마감 이후 예상 복귀 시각 변경(R9, Q3), 담당자 공지 컬럼 | 완료 (Task 7-2, V7). [공지·내 활동 정책](activity-policy.md) 2·3장 |
+| 내 활동 | 작성한 모집 조회(`idx_recruitment_host` 사용) | 완료 (Task 7-2). 참여한 모집은 `idx_participation_member`. [공지·내 활동 정책](activity-policy.md) 4장 |
 
 ## 17. JSON 입력 형식 검증 (Task 4-3)
 

@@ -17,7 +17,7 @@ V4는 [V4__create_recruitment.sql](../../../backend/src/main/resources/db/migrat
 | 구분 | 컬럼 |
 |---|---|
 | V4에서 생성 | 모집 정보, 정원, 상태, 마감·취소 기록 (2장) |
-| 이후 Task에서 추가 | 공지(`notice_body`, `notice_updated_at`). 구매(`purchase_started_at`, `confirmed_at`, `completed_at`)는 V6에서 추가([구매 DB 설계](purchase-schema.md)) |
+| 이후 Task에서 추가 | 구매(`purchase_started_at`, `confirmed_at`, `completed_at`)는 V6([구매 DB 설계](purchase-schema.md)), 공지(`notice_body`, `notice_updated_at`)는 V7(12장) |
 | 2차 마일스톤 | 영수증·AI 관련(`confirm_path`, `analysis_usage`). 1차 MVP는 수동 확인만 있다 |
 
 **확정 (S1, 모집 정책 R10):** 이번 Task에 필요한 컬럼만 만든다. 공지와 구매 컬럼의 타입과 값(Q7, Q8)이 아직 정해지지 않았기 때문이다. 논리 모델의 컬럼 구성은 바꾸지 않고 해당 Task에서 `ALTER TABLE ... ADD COLUMN`으로 추가한다. 대안은 논리 모델의 컬럼을 지금 모두 만드는 것이다. 마이그레이션이 하나로 끝나지만 미정인 타입을 지금 정해야 한다.
@@ -222,3 +222,20 @@ CREATE TABLE recruitment (
 | 잠금 대기 중 마감 시각 경과 | 잠금 뒤의 시각으로 판정해 409, 상태 저장 없음. 시각을 잠금 전에 읽도록 바꾸면 이 테스트가 실패함을 확인 | `RecruitmentConcurrencyTests` |
 | 잠금 대기 초과 | `CannotAcquireLockException` → 503 `SERVICE_UNAVAILABLE` | `RecruitmentLockTimeoutTests` |
 | `open` 목록의 실행 계획 | 확인하지 않음 | – |
+
+## 12. V7 공지 컬럼과 내 활동 쿼리 (Task 7-2)
+
+[V7__add_recruitment_notice.sql](../../../backend/src/main/resources/db/migration/V7__add_recruitment_notice.sql)에서 공지 컬럼을 `ALTER TABLE`로 추가한다. 정책은 [공지·내 활동 정책](../../policies/activity-policy.md)이다.
+
+| 컬럼 | 타입 | NULL | 근거 |
+|---|---|---|---|
+| `notice_body` | VARCHAR(500) | O | 현재 공지 하나(NTC-05). 1~500자(H3) |
+| `notice_updated_at` | DATETIME(6) | O | 마지막 등록·수정 시각(NTC-06). 잠금 뒤의 현재 시각을 마이크로초로 자른 값 |
+
+| 제약 | 내용 |
+|---|---|
+| `ck_recruitment_notice` | 공지 본문과 수정 시각이 함께 있거나 함께 없다 |
+
+- 기존 행은 둘 다 NULL이므로 그대로 적용된다. 복귀 시각 변경은 기존 `expected_return_at`을 갱신한다.
+- 일찍 마감한 모집 때문에 "복귀 > 마감" CHECK는 계속 두지 않는다(논리 설계 4장, Q3). 복귀 시각 범위는 서버가 검증한다.
+- 새 인덱스는 만들지 않는다. 내 활동은 `idx_recruitment_host`와 `idx_participation_member`를 쓴다. 실행 계획은 아래 확인 결과에 둔다.

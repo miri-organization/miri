@@ -69,8 +69,8 @@ erDiagram
         int max_quantity
         int ordered_quantity "통제된 중복"
         string status
-        string notice_body "NULL 허용"
-        datetime notice_updated_at "NULL 허용"
+        string notice_body "NULL 허용 (V7)"
+        datetime notice_updated_at "NULL 허용 (V7)"
         string confirm_path "2차 마일스톤"
         string analysis_usage "2차 마일스톤"
         string cancel_reason "NULL 허용"
