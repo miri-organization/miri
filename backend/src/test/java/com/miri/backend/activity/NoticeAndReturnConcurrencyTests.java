@@ -153,6 +153,35 @@ class NoticeAndReturnConcurrencyTests {
 		assertThat(returnAtInDb()).isEqualTo(changeFirst ? "2026-12-01 06:10:00.000000" : "2026-12-01 06:00:00.000000");
 	}
 
+	// 전체 수정이 마감을 05:30Z에서 06:20Z로 늦춘다. 복귀 06:10Z는 원래 마감에서는 유효하지만 늦춘 마감보다 이르다.
+	// 변경이 먼저면 둘 다 성공하고 수정의 값이 남는다. 수정이 먼저면 후행 변경은 최신 마감으로 판정해 400이다.
+	@ParameterizedTest
+	@ValueSource(booleans = { true, false })
+	void rejectsTrailingReturnChangeInvalidAfterDeadlineExtension(boolean changeFirst) throws Exception {
+		List<Optional<ErrorCode>> results = race(changeFirst,
+				() -> recruitmentService.changeExpectedReturn(hostId, recruitmentId, returnAt("2026-12-01T15:10:00+09:00")),
+				() -> recruitmentService.update(hostId, recruitmentId, extendDeadline()));
+
+		assertThat(results.get(1)).isEmpty();
+		assertThat(results.get(0))
+				.isEqualTo(changeFirst ? Optional.empty() : Optional.of(ErrorCode.INVALID_EXPECTED_RETURN));
+		assertThat(deadlineInDb()).isEqualTo("2026-12-01 06:20:00.000000");
+		assertThat(returnAtInDb()).isEqualTo("2026-12-01 06:50:00.000000");
+	}
+
+	// 후행 요청이 최신 상태에서도 유효하면 둘 다 성공하고, 뒤의 요청이 최종값이다.
+	@ParameterizedTest
+	@ValueSource(booleans = { true, false })
+	void appliesReturnChangeAndOpenUpdateInLockOrder(boolean changeFirst) throws Exception {
+		List<Optional<ErrorCode>> results = race(changeFirst,
+				() -> recruitmentService.changeExpectedReturn(hostId, recruitmentId, returnAt("2026-12-01T16:30:00+09:00")),
+				() -> recruitmentService.update(hostId, recruitmentId, extendDeadline()));
+
+		assertThat(results).containsExactly(Optional.empty(), Optional.empty());
+		assertThat(deadlineInDb()).isEqualTo("2026-12-01 06:20:00.000000");
+		assertThat(returnAtInDb()).isEqualTo(changeFirst ? "2026-12-01 06:50:00.000000" : "2026-12-01 07:30:00.000000");
+	}
+
 	// 잠금을 기다리는 동안 마감 시각이 지나면 잠금 뒤의 시각으로 마감 이후 규칙을 쓴다.
 	// OPEN 규칙으로는 유효한 값(마감 + 1분)이 잠금 뒤에는 현재 시각 이전이라 거부된다.
 	@Test
@@ -228,6 +257,17 @@ class NoticeAndReturnConcurrencyTests {
 
 	private String status() {
 		return jdbcTemplate.queryForObject("SELECT status FROM recruitment WHERE id = ?", String.class, recruitmentId);
+	}
+
+	/** 마감 06:20Z, 복귀 06:50Z로 바꾸는 OPEN 전체 수정. 마감을 늦추므로 참여자가 있어도 된다. */
+	private static RecruitmentRequest extendDeadline() {
+		return new RecruitmentRequest("제목", OrderTestData.CAFE, "장소", OffsetDateTime.parse("2026-12-01T15:20:00+09:00"),
+				OffsetDateTime.parse("2026-12-01T15:50:00+09:00"), 6);
+	}
+
+	private String deadlineInDb() {
+		return jdbcTemplate.queryForObject("SELECT CAST(deadline_at AS CHAR) FROM recruitment WHERE id = ?", String.class,
+				recruitmentId);
 	}
 
 	private String returnAtInDb() {
