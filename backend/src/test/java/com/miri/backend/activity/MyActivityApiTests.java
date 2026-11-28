@@ -15,12 +15,15 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -317,6 +320,33 @@ class MyActivityApiTests {
 	void rejectsInvalidParameters(String name, String value) throws Exception {
 		mockMvc.perform(get("/api/members/me/recruitments").with(as(leeId)).param(name, value))
 				.andExpectAll(error(400, "INVALID_INPUT"));
+	}
+
+	// 기본값은 파라미터를 생략했을 때만 쓴다. 명시한 빈 값과 공백만 있는 값은 400이다.
+	@ParameterizedTest
+	@MethodSource("blankParameters")
+	void rejectsBlankParameters(String name, String value) throws Exception {
+		mockMvc.perform(get("/api/members/me/recruitments").with(as(leeId)).param(name, value))
+				.andExpectAll(error(400, "INVALID_INPUT"));
+	}
+
+	static Stream<Arguments> blankParameters() {
+		return Stream.of("relation", "bucket", "page", "size")
+				.flatMap(name -> Stream.of("", " ", " \t ").map(value -> Arguments.of(name, value)));
+	}
+
+	// 일부만 생략하면 생략한 파라미터에만 기본값을 쓴다.
+	@Test
+	void defaultsOnlyOmittedParameters() throws Exception {
+		mockMvc.perform(get("/api/members/me/recruitments").with(as(leeId)).param("size", "2")).andExpectAll(
+				jsonPath("$.relation").value("joined"),
+				jsonPath("$.bucket").value("ongoing"),
+				jsonPath("$.page").value(0),
+				jsonPath("$.size").value(2),
+				jsonPath("$.items.length()").value(2));
+		mockMvc.perform(get("/api/members/me/recruitments").with(as(kimId)).param("relation", "hosted"))
+				.andExpectAll(jsonPath("$.relation").value("hosted"), jsonPath("$.bucket").value("ongoing"),
+						jsonPath("$.size").value(20));
 	}
 
 	@Test
