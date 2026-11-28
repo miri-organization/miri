@@ -239,3 +239,26 @@ CREATE TABLE recruitment (
 - 기존 행은 둘 다 NULL이므로 그대로 적용된다. 복귀 시각 변경은 기존 `expected_return_at`을 갱신한다.
 - 일찍 마감한 모집 때문에 "복귀 > 마감" CHECK는 계속 두지 않는다(논리 설계 4장, Q3). 복귀 시각 범위는 서버가 검증한다.
 - 새 인덱스는 만들지 않는다. 내 활동은 `idx_recruitment_host`와 `idx_participation_member`를 쓴다. 실행 계획은 아래 확인 결과에 둔다.
+
+### 12.1 Task 7-2 확인 결과 [실측]
+
+**실행 계획.** 담당자 20명 × 모집 30개(600개), 회원 40명 × 참여 10개(400개)를 커밋하고 `ANALYZE TABLE`로 통계를 갱신한 뒤 JPQL과 같은 모양의 SQL을 `EXPLAIN`했다(`ActivityQueryPlanTests`). 롤백되는 테스트 안에서는 통계가 빈 테이블 기준이라 카페·회원 인덱스를 거치는 다른 계획이 나왔다.
+
+| 쿼리 | 모집(`r`) | 참여(`p`) | 비고 |
+|---|---|---|---|
+| 작성한 모집 목록 | `ref` `idx_recruitment_host`, 30행 | – | 담당자 행 안에서 정렬(filesort). 회원은 `const`, 카페는 PK |
+| 작성한 모집 개수 | `ref` `idx_recruitment_host`, 30행 | – | 상태별 그룹은 임시 테이블 |
+| 참여한 모집 목록 | `eq_ref` `PRIMARY` | `ref` `idx_participation_member`, 10행 | 내 참여 → 모집 PK → 회원 PK |
+| 참여한 모집 개수 | `eq_ref` `PRIMARY` | `ref` `idx_participation_member`, 10행 | 같음 |
+
+- 모집·참여 테이블 모두 전체 스캔(`ALL`)이 없다. 정렬은 회원 한 명의 행(수십 개) 안에서만 일어나므로 새 인덱스를 만들지 않았다.
+
+| 항목 | 결과 | 테스트 |
+|---|---|---|
+| V7 적용과 스키마 검증 | Flyway 이력 1~7, `ddl-auto: validate` 통과, 인덱스 변화 없음 | `ActivitySchemaTests` |
+| 공지 CHECK와 길이 | 본문·시각 중 하나만 있으면 거부, 코드 포인트 500자 허용, 501자 거부 | `ActivitySchemaTests` |
+| 잠금 순서 | 공지·복귀 시각 변경의 첫 SQL이 조인 없는 `for update`, 참여·품목은 읽지 않음 | `NoticeAndReturnApiTests` |
+| 내 활동 쿼리 수 | 4개(목록, 개수, 내 주문 수량, 전달할 음료 없음). 확정·완료 모집이 없으면 3개 | `MyActivityApiTests` |
+| 동시 요청 | 공지 ↔ 픽업 완료, 복귀 시각 변경 ↔ 취소를 양쪽 잠금 순서로 재현. 잠금 대기 중 마감·변경 기한 경과는 잠금 뒤의 시각으로 판정 | `NoticeAndReturnConcurrencyTests` |
+| 세션·CSRF를 거친 흐름 | 작성 → 주문 → 공지 → 마감 → 복귀 시각 변경 → 내 활동 → 취소 후 내 활동 | `ActivityFlowIntegrationTests` |
+| 전체 빌드 | `./gradlew clean build` 성공, 57개 클래스 870개 테스트 통과. 테스트 컨텍스트 캐시 상한 8로 MySQL 컨테이너 최대 8개, 메모리 최대 약 3.6GiB | 전체 |
