@@ -35,6 +35,7 @@ import com.miri.backend.participation.OrderTestData;
 import com.miri.backend.participation.dto.OrderRequest;
 import com.miri.backend.participation.service.ParticipationService;
 import com.miri.backend.purchase.dto.ApplyAllRequest;
+import com.miri.backend.purchase.dto.PurchaseAmountsRequest;
 import com.miri.backend.purchase.dto.PurchaseItemsRequest;
 import com.miri.backend.purchase.service.PurchaseService;
 import com.miri.backend.recruitment.RecruitmentFixture;
@@ -48,7 +49,7 @@ import com.miri.backend.recruitment.service.RecruitmentService;
 /**
  * 구매 요청이 모집글 행 잠금으로 직렬화되는지 확인한다(구매 정책 10장). 뒤의 요청은 앞의 결과를 보고 조건을 다시 검사하므로,
  * 처리 순서에 따라 둘 다 성공하거나 하나만 성공한다. 어느 순서든 결과가 정책과 맞아야 한다.
- * 고정 sleep 없이 배리어와 MySQL 잠금 대기 상태로 순서를 맞춘다. Task 6-3에서 추가로 집중 검증한다.
+ * 고정 sleep 없이 배리어와 MySQL 잠금 대기 상태로 순서를 맞춘다. 처리 순서별 집중 검증은 Task 6-3에서 한다.
  */
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)
@@ -226,6 +227,98 @@ class PurchaseConcurrencyTests {
 		assertThat(status()).isEqualTo("PURCHASING");
 		assertThat(jdbcTemplate.queryForObject("SELECT closed_at = deadline_at FROM recruitment WHERE id = ?",
 				Boolean.class, recruitmentId)).isTrue();
+	}
+
+	// ── 구매 확정·픽업 완료 (Task 6-2b 기본 검증) ──
+
+	// 확정이 먼저면 수량 저장은 409다. 저장이 먼저면 금액 재확인이 생겨 확정은 409다. 하나만 성공한다.
+	@RepeatedTest(3)
+	void serializesConfirmAndPurchaseRecord() throws Exception {
+		readyToConfirm();
+
+		List<Optional<ErrorCode>> results = runTogether(() -> purchaseService.confirm(hostId, recruitmentId),
+				() -> purchaseService.recordItems(hostId, recruitmentId, items(leeItem, 1, "품절")));
+
+		assertThat(results).filteredOn(Optional::isEmpty).hasSize(1);
+		if (results.get(0).isEmpty()) {
+			assertThat(results.get(1)).contains(ErrorCode.PURCHASE_NOT_IN_PROGRESS);
+			assertThat(status()).isEqualTo("PURCHASE_CONFIRMED");
+			assertThat(actual(leeItem)).isEqualTo(2);
+		}
+		else {
+			assertThat(results.get(0)).contains(ErrorCode.AMOUNT_RECHECK_REQUIRED);
+			assertThat(status()).isEqualTo("PURCHASING");
+			assertThat(actual(leeItem)).isEqualTo(1);
+		}
+	}
+
+	// 금액 저장이 먼저면 확정은 바뀐 상태로 조건을 다시 검사해 성공한다. 확정이 먼저면 금액 누락으로 409이고 금액 저장은 성공한다.
+	@RepeatedTest(3)
+	void rechecksConfirmationAfterConcurrentAmountSave() throws Exception {
+		startPurchase();
+		purchaseService.applyAll(hostId, recruitmentId, new ApplyAllRequest(false));
+		purchaseService.saveAmounts(hostId, recruitmentId, amounts(participationOf(leeItem), 6000));
+
+		List<Optional<ErrorCode>> results = runTogether(() -> purchaseService.confirm(hostId, recruitmentId),
+				() -> purchaseService.saveAmounts(hostId, recruitmentId, amounts(participationOf(parkItem), 6000)));
+
+		if (results.get(0).isEmpty()) {
+			assertThat(results.get(1)).isEmpty();
+			assertThat(status()).isEqualTo("PURCHASE_CONFIRMED");
+		}
+		else {
+			assertThat(results.get(0)).contains(ErrorCode.REQUESTED_AMOUNT_MISSING);
+			assertThat(results.get(1)).isEmpty();
+			assertThat(status()).isEqualTo("PURCHASING");
+		}
+		assertThat(amountState(parkItem)).isEqualTo("6000/0");
+	}
+
+	// 확정 조건(실제 구매 1 이상)과 취소 조건(기록된 구매 없음)은 함께 성립하지 않으므로 확정만 성공한다.
+	@RepeatedTest(3)
+	void confirmsOnlyOneOfConfirmAndCancel() throws Exception {
+		readyToConfirm();
+
+		List<Optional<ErrorCode>> results = runTogether(() -> purchaseService.confirm(hostId, recruitmentId),
+				() -> recruitmentService.cancel(hostId, recruitmentId, new CancelRequest("사유", true)));
+
+		assertThat(results.get(0)).isEmpty();
+		assertThat(results.get(1).orElseThrow()).isIn(ErrorCode.PURCHASE_RECORDED, ErrorCode.RECRUITMENT_CANNOT_BE_CANCELLED);
+		assertThat(status()).isEqualTo("PURCHASE_CONFIRMED");
+	}
+
+	@RepeatedTest(3)
+	void confirmsAndCompletesOnceForDoubleSubmit() throws Exception {
+		readyToConfirm();
+
+		List<Optional<ErrorCode>> confirms = runTogether(() -> purchaseService.confirm(hostId, recruitmentId),
+				() -> purchaseService.confirm(hostId, recruitmentId));
+		assertThat(confirms).filteredOn(Optional::isEmpty).hasSize(1);
+		assertThat(confirms).filteredOn(Optional::isPresent).containsExactly(Optional.of(ErrorCode.PURCHASE_NOT_IN_PROGRESS));
+
+		List<Optional<ErrorCode>> completes = runTogether(() -> purchaseService.complete(hostId, recruitmentId),
+				() -> purchaseService.complete(hostId, recruitmentId));
+		assertThat(completes).filteredOn(Optional::isEmpty).hasSize(1);
+		assertThat(completes).filteredOn(Optional::isPresent).containsExactly(Optional.of(ErrorCode.PURCHASE_NOT_CONFIRMED));
+		assertThat(status()).isEqualTo("COMPLETED");
+		assertThat(jdbcTemplate.queryForObject("SELECT purchase_started_at <= confirmed_at AND confirmed_at <= completed_at "
+				+ "FROM recruitment WHERE id = ?", Boolean.class, recruitmentId)).isTrue();
+	}
+
+	private void readyToConfirm() {
+		startPurchase();
+		purchaseService.applyAll(hostId, recruitmentId, new ApplyAllRequest(false));
+		purchaseService.saveAmounts(hostId, recruitmentId,
+				new PurchaseAmountsRequest(List.of(new PurchaseAmountsRequest.Item(participationOf(leeItem), 6000),
+						new PurchaseAmountsRequest.Item(participationOf(parkItem), 6000))));
+	}
+
+	private static PurchaseAmountsRequest amounts(long participationId, int amount) {
+		return new PurchaseAmountsRequest(List.of(new PurchaseAmountsRequest.Item(participationId, amount)));
+	}
+
+	private long participationOf(long itemId) {
+		return jdbcTemplate.queryForObject("SELECT participation_id FROM order_item WHERE id = ?", Long.class, itemId);
 	}
 
 	private void startPurchase() {
