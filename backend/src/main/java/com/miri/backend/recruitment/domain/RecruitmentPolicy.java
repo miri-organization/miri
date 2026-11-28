@@ -26,9 +26,14 @@ public final class RecruitmentPolicy {
 
 	public static final Duration RETURN_WINDOW = Duration.ofHours(24);
 
-	private static final Pattern CONTROL = Pattern.compile("[\\x00-\\x1F\\x7F-\\x9F]");
+	/**
+	 * C0·C1 제어 문자와 유니코드 줄 구분자(U+2028 LINE SEPARATOR, U+2029 PARAGRAPH SEPARATOR).
+	 * 줄 구분자도 줄바꿈이므로 줄바꿈을 받지 않는 필드에서 거부한다(모집 정책 2장, Task 7-2).
+	 */
+	private static final Pattern CONTROL = Pattern.compile("[\\x00-\\x1F\\x7F-\\x9F\\u2028\\u2029]");
 
-	private static final Pattern CONTROL_EXCEPT_LF = Pattern.compile("[\\x00-\\x09\\x0B-\\x1F\\x7F-\\x9F]");
+	/** 줄바꿈 중 LF만 허용하는 필드(취소 사유)용. 유니코드 줄 구분자는 LF로 바꾸지 않고 거부한다. */
+	private static final Pattern CONTROL_EXCEPT_LF = Pattern.compile("[\\x00-\\x09\\x0B-\\x1F\\x7F-\\x9F\\u2028\\u2029]");
 
 	private RecruitmentPolicy() {
 	}
@@ -79,7 +84,7 @@ public final class RecruitmentPolicy {
 	}
 
 	private static String singleLine(String value, int maxLength, ErrorCode errorCode) {
-		// strip()은 U+001C~U+001F를 공백으로 보고 지우므로, 지우기 전에 제어 문자를 거부한다.
+		// strip()은 U+001C~U+001F와 U+2028·U+2029를 공백으로 보고 지우므로, 지우기 전에 거부한다.
 		if (CONTROL.matcher(value).find()) {
 			throw new BusinessException(errorCode);
 		}

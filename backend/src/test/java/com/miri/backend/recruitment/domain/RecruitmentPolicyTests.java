@@ -51,6 +51,21 @@ class RecruitmentPolicyTests {
 		assertRejected(() -> RecruitmentPolicy.cancelReason("사유\r"), ErrorCode.INVALID_CANCEL_REASON);
 	}
 
+	// Task 7-2: U+2028·U+2029도 줄바꿈이다. 앞뒤에 있으면 strip()이 지우므로 공백 제거 전에 거부한다.
+	@ParameterizedTest
+	@ValueSource(strings = { "제목\u2028줄", "제목\u2029문단", "\u2028제목", "제목\u2029" })
+	void rejectsUnicodeLineSeparatorsInSingleLineFields(String value) {
+		assertRejected(() -> RecruitmentPolicy.title(value), ErrorCode.INVALID_RECRUITMENT_TITLE);
+		assertRejected(() -> RecruitmentPolicy.pickupPlace(value), ErrorCode.INVALID_PICKUP_PLACE);
+	}
+
+	// 취소 사유는 줄바꿈 중 LF만 허용한다(R7). 유니코드 줄 구분자는 LF로 바꾸지 않고 거부한다.
+	@ParameterizedTest
+	@ValueSource(strings = { "사유\u2028줄", "사유\u2029문단", "\u2028사유", "사유\u2029" })
+	void rejectsUnicodeLineSeparatorsInCancelReason(String value) {
+		assertRejected(() -> RecruitmentPolicy.cancelReason(value), ErrorCode.INVALID_CANCEL_REASON);
+	}
+
 	@Test
 	void appliesMaxQuantityBoundaries() {
 		assertThat(RecruitmentPolicy.maxQuantity(1)).isEqualTo(1);
