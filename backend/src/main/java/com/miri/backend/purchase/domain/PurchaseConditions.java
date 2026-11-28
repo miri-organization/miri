@@ -8,7 +8,7 @@ import com.miri.backend.participation.domain.Participation;
 import com.miri.backend.participation.domain.PurchaseResult;
 
 /**
- * 구매 확정 조건 평가(구매 정책 8장). 구매 시트가 남은 조건을 안내하는 데 쓴다.
+ * 구매 확정 조건 평가(구매 정책 8장). 구매 시트의 남은 조건 안내와 확정 검사가 같은 평가를 쓴다.
  */
 public final class PurchaseConditions {
 
@@ -41,6 +41,13 @@ public final class PurchaseConditions {
 			blockers.add(ConfirmBlocker.AMOUNT_RECHECK_REQUIRED);
 		}
 		return blockers;
+	}
+
+	/** 확정 이후 담당자 외 참여자의 실제 수량 합이 0이면 전달할 음료가 없다(BP-16, 논리 설계 3장). */
+	public static boolean nothingToDeliver(Long hostId, List<Participation> participations) {
+		return participations.stream().filter(participation -> !isHost(participation, hostId))
+				.flatMap(participation -> participation.getItems().stream())
+				.mapToLong(item -> item.getActualQuantity() == null ? 0 : item.getActualQuantity()).sum() == 0;
 	}
 
 	public static boolean isHost(Participation participation, Long hostId) {

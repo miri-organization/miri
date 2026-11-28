@@ -28,7 +28,8 @@ public enum ErrorCode {
 	ORDER_PRICE_OUT_OF_RANGE(HttpStatus.BAD_REQUEST, "주문 금액을 계산할 수 없는 메뉴 조합입니다."),
 	INVALID_ACTUAL_QUANTITY(HttpStatus.BAD_REQUEST, "주문 수량 이하의 유효한 구매 수량을 입력해 주세요."),
 	INVALID_SHORTAGE_REASON(HttpStatus.BAD_REQUEST, "미구매 사유는 줄바꿈 없이 1~100자로 입력해 주세요."),
-	INVALID_PURCHASE_TARGET(HttpStatus.BAD_REQUEST, "이 모집의 주문 품목이 아닙니다."),
+	INVALID_PURCHASE_TARGET(HttpStatus.BAD_REQUEST, "이 모집의 주문 품목이나 참여자가 아닙니다."),
+	INVALID_REQUESTED_AMOUNT(HttpStatus.BAD_REQUEST, "요청 금액은 0~1,000,000원의 정수로 입력해 주세요."),
 	// 보안 필터의 403 응답(JsonAccessDeniedHandler)과 같은 코드와 문구다.
 	ACCESS_DENIED(HttpStatus.FORBIDDEN, "접근 권한이 없습니다."),
 	CAFE_NOT_FOUND(HttpStatus.NOT_FOUND, "카페를 찾을 수 없습니다."),
@@ -49,6 +50,13 @@ public enum ErrorCode {
 	PURCHASE_EXCEPTIONS_EXIST(HttpStatus.CONFLICT, "일부 구매 또는 미구매로 기록된 품목이 있습니다. 덮어쓰려면 확인이 필요합니다."),
 	PURCHASE_RECORDED(HttpStatus.CONFLICT, "실제 구매 결과가 있어 취소할 수 없습니다."),
 	NO_PURCHASE_NOT_CONFIRMED(HttpStatus.CONFLICT, "실제로 구매하지 않았음을 확인해 주세요."),
+	AMOUNT_NOT_EDITABLE(HttpStatus.CONFLICT, "요청 금액을 설정할 수 없는 참여자입니다. 담당자 본인과 전량 미구매 참여자는 금액을 입력하지 않습니다."),
+	PURCHASE_NOT_CONFIRMED(HttpStatus.CONFLICT, "구매가 확정된 모집만 픽업을 완료할 수 있습니다."),
+	ACTUAL_QUANTITY_UNCONFIRMED(HttpStatus.CONFLICT, "모든 품목의 구매 결과를 확인해 주세요."),
+	SHORTAGE_REASON_MISSING(HttpStatus.CONFLICT, "미구매 사유를 입력해 주세요."),
+	NOTHING_PURCHASED(HttpStatus.CONFLICT, "실제 구매가 없어 구매를 확정할 수 없습니다. 모집을 취소해 주세요."),
+	REQUESTED_AMOUNT_MISSING(HttpStatus.CONFLICT, "참여자별 요청 금액을 입력해 주세요."),
+	AMOUNT_RECHECK_REQUIRED(HttpStatus.CONFLICT, "구매 수량이 바뀌어 요청 금액을 다시 확인해야 합니다."),
 	DUPLICATE_EMAIL(HttpStatus.CONFLICT, "이미 사용 중인 이메일입니다."),
 	DUPLICATE_NICKNAME(HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다."),
 	// Spring MVC의 415 응답(GlobalExceptionHandler)과 같은 형식이다.

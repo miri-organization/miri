@@ -1,0 +1,27 @@
+package com.miri.backend.purchase.dto;
+
+import java.util.List;
+
+import com.miri.backend.purchase.domain.AmountLine;
+import com.miri.backend.purchase.dto.PurchaseJsonDeserializers.IntegerOnly;
+import com.miri.backend.purchase.dto.PurchaseJsonDeserializers.LongOnly;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import tools.jackson.databind.annotation.JsonDeserialize;
+
+/**
+ * 참여자별 요청 금액의 부분 저장(구매 정책 6.2). 요청에 담긴 참여만 바꾼다. 금액은 필수이며 미입력으로 되돌리지 않는다(J1).
+ */
+public record PurchaseAmountsRequest(@NotNull List<@NotNull @Valid Item> amounts) {
+
+	public List<AmountLine> toLines() {
+		return amounts.stream().map(item -> new AmountLine(item.participationId(), item.requestedAmount())).toList();
+	}
+
+	public record Item(
+			@NotNull @JsonDeserialize(using = LongOnly.class) Long participationId,
+			@NotNull @JsonDeserialize(using = IntegerOnly.class) Integer requestedAmount) {
+	}
+
+}

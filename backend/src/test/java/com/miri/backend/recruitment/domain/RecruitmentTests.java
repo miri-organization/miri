@@ -185,6 +185,69 @@ class RecruitmentTests {
 	}
 
 	@Test
+	void confirmsAndCompletesInTimeOrder() {
+		recruitment.startPurchase(DEADLINE, true);
+		Instant confirmed = DEADLINE.plusSeconds(600);
+		Instant completed = confirmed.plusSeconds(600);
+
+		recruitment.confirmPurchase(confirmed);
+		assertThat(recruitment.getStatus()).isEqualTo(RecruitmentStatus.PURCHASE_CONFIRMED);
+		assertThat(recruitment.getConfirmedAt()).isEqualTo(confirmed);
+		assertThat(recruitment.isPurchaseConfirmed()).isTrue();
+
+		recruitment.complete(completed);
+		assertThat(recruitment.getStatus()).isEqualTo(RecruitmentStatus.COMPLETED);
+		assertThat(recruitment.getCompletedAt()).isEqualTo(completed);
+		assertThat(recruitment.isPurchaseConfirmed()).isTrue();
+	}
+
+	// 같은 시각은 순서를 어기지 않는다(V6 CHECK와 같음).
+	@Test
+	void allowsSameTimeForConsecutiveTransitions() {
+		recruitment.startPurchase(DEADLINE, true);
+
+		recruitment.confirmPurchase(DEADLINE);
+		recruitment.complete(DEADLINE);
+
+		assertThat(recruitment.getCompletedAt()).isEqualTo(DEADLINE);
+	}
+
+	// 보완 5, J5: 잠금 뒤의 서버 시각이 앞선 시각보다 이르면 불변식 위반이다. 상태를 바꾸지 않는다.
+	@Test
+	void rejectsTransitionsBeforePreviousTimes() {
+		Instant started = DEADLINE.plusSeconds(600);
+		recruitment.startPurchase(started, true);
+
+		assertThatThrownBy(() -> recruitment.confirmPurchase(started.minusNanos(1000)))
+				.isInstanceOf(IllegalStateException.class);
+		assertThat(recruitment.getStatus()).isEqualTo(RecruitmentStatus.PURCHASING);
+		assertThat(recruitment.getConfirmedAt()).isNull();
+
+		recruitment.confirmPurchase(started.plusSeconds(60));
+		assertThatThrownBy(() -> recruitment.complete(started)).isInstanceOf(IllegalStateException.class);
+		assertThat(recruitment.getStatus()).isEqualTo(RecruitmentStatus.PURCHASE_CONFIRMED);
+		assertThat(recruitment.getCompletedAt()).isNull();
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = RecruitmentStatus.class, names = { "OPEN", "CLOSED", "PURCHASING", "COMPLETED", "CANCELLED" })
+	void requiresConfirmedPurchaseForCompletion(RecruitmentStatus status) {
+		ReflectionTestUtils.setField(recruitment, "status", status);
+
+		assertRejected(() -> recruitment.complete(CREATED), ErrorCode.PURCHASE_NOT_CONFIRMED);
+		assertThat(recruitment.getStatus()).isEqualTo(status);
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = RecruitmentStatus.class, names = { "OPEN", "CLOSED", "PURCHASE_CONFIRMED", "COMPLETED", "CANCELLED" })
+	void requiresPurchasingForConfirmation(RecruitmentStatus status) {
+		ReflectionTestUtils.setField(recruitment, "status", status);
+
+		assertRejected(() -> recruitment.confirmPurchase(CREATED), ErrorCode.PURCHASE_NOT_IN_PROGRESS);
+		assertThat(recruitment.getStatus()).isEqualTo(status);
+	}
+
+	@Test
 	void requiresOpenStateForUpdate() {
 		recruitment.requireOpen(DEADLINE.minusSeconds(1));
 

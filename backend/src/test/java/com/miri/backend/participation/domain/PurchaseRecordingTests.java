@@ -192,7 +192,63 @@ class PurchaseRecordingTests {
 		assertThat(participation.hasPurchaseExceptions()).isTrue();
 	}
 
-	// 금액 입력 API는 6-2b이므로 테스트에서 직접 넣는다.
+	// 금액을 저장하면 재확인을 해제한다. 같은 금액이어도 다시 확인한 것이다(J2).
+	@Test
+	void entersAmountAndClearsRecheck() {
+		participation.applyNormalPurchase();
+		participation.enterRequestedAmount(7500);
+		participation.recordPurchase(coffee, 2, "품절");
+		assertThat(participation.isAmountRecheckRequired()).isTrue();
+
+		participation.enterRequestedAmount(7500);
+
+		assertThat(participation.getRequestedAmount()).isEqualTo(7500);
+		assertThat(participation.isAmountRecheckRequired()).isFalse();
+	}
+
+	// 일부라도 구매했으면 0원을 직접 입력할 수 있다. 미확인 품목이 있어도 입력할 수 있다.
+	@Test
+	void acceptsEnteredZeroUnlessFullyUnpurchased() {
+		participation.recordPurchase(coffee, 0, "품절");
+
+		participation.enterRequestedAmount(0);
+
+		assertThat(participation.getRequestedAmount()).isZero();
+	}
+
+	@Test
+	void rejectsAmountForFullyUnpurchased() {
+		participation.recordPurchase(coffee, 0, "품절");
+		participation.recordPurchase(croffle, 0, "품절");
+
+		assertThatThrownBy(() -> participation.enterRequestedAmount(0)).isInstanceOf(BusinessException.class)
+				.extracting("errorCode").isEqualTo(ErrorCode.AMOUNT_NOT_EDITABLE);
+		assertThat(participation.getRequestedAmount()).isNull();
+	}
+
+	@Test
+	void settlesAutoZeroOnlyForFullyUnpurchased() {
+		participation.recordPurchase(coffee, 0, "품절");
+		participation.settleAutoZeroAmount();
+		assertThat(participation.getRequestedAmount()).isNull();
+
+		participation.recordPurchase(croffle, 0, "품절");
+		participation.settleAutoZeroAmount();
+		assertThat(participation.getRequestedAmount()).isZero();
+	}
+
+	// 참고 금액은 long이다. 한 잔 가격이 INT 최댓값인 2잔도 넘치지 않는다.
+	@Test
+	void calculatesPurchasedAmountBeyondIntRange() {
+		OrderItem expensive = OrderItem.create(menu("비싼 메뉴", Integer.MAX_VALUE), List.of(), 2);
+		participation.replaceItems(Map.of(), List.of(expensive));
+
+		participation.recordPurchase(expensive, 2, null);
+
+		assertThat(expensive.purchasedAmount()).isEqualTo(2L * Integer.MAX_VALUE);
+	}
+
+	// 금액 상태를 직접 만든다.
 	private void setAmount(int amount) {
 		ReflectionTestUtils.setField(participation, "requestedAmount", amount);
 	}

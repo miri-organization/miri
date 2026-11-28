@@ -22,6 +22,9 @@ public final class PurchaseRequestPolicy {
 
 	public static final int SHORTAGE_REASON_MAX_LENGTH = 100;
 
+	/** 요청 금액 상한(G9). V6의 ck_participation_requested_amount와 같다. */
+	public static final int MAX_REQUESTED_AMOUNT = 1_000_000;
+
 	private static final Pattern CONTROL = Pattern.compile("[\\x00-\\x1F\\x7F-\\x9F]");
 
 	private PurchaseRequestPolicy() {
@@ -39,6 +42,25 @@ public final class PurchaseRequestPolicy {
 			}
 		}
 		return lines.stream().map(PurchaseRequestPolicy::normalized).toList();
+	}
+
+	/** 참여 수 1~30, 같은 참여 두 번 불가(J1), 금액 0~1,000,000(G9). 참여는 담당자 외 최대 29명이다. */
+	public static List<AmountLine> validateAmounts(List<AmountLine> lines) {
+		if (lines.isEmpty() || lines.size() > MAX_LINES) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT);
+		}
+		Set<Long> ids = new HashSet<>();
+		for (AmountLine line : lines) {
+			if (!ids.add(line.participationId())) {
+				throw new BusinessException(ErrorCode.INVALID_INPUT);
+			}
+		}
+		for (AmountLine line : lines) {
+			if (line.requestedAmount() < 0 || line.requestedAmount() > MAX_REQUESTED_AMOUNT) {
+				throw new BusinessException(ErrorCode.INVALID_REQUESTED_AMOUNT);
+			}
+		}
+		return lines;
 	}
 
 	/** 앞뒤 공백 제거 후 1~100자, 줄바꿈과 제어 문자 불가(G7). null은 사유 없음이다. 빈 문자열은 거부한다(I3). */

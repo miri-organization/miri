@@ -19,7 +19,7 @@ import com.miri.backend.recruitment.domain.RecruitmentStatus;
  * 이름과 가격은 주문 시점 스냅샷이다.
  */
 public record PurchaseSheetResponse(Long recruitmentId, RecruitmentStatus status, List<Participant> participants,
-		int totalQuantity, int totalActualQuantity, List<ConfirmBlocker> blockers) {
+		int totalQuantity, int totalActualQuantity, List<ConfirmBlocker> blockers, boolean nothingToDeliver) {
 
 	/** 참여는 참여 순, 품목은 주문 순으로 정렬되어 있어야 한다. 회원과 품목이 로딩되어 있어야 한다. */
 	public static PurchaseSheetResponse of(Recruitment recruitment, List<Participation> participations) {
@@ -35,8 +35,11 @@ public record PurchaseSheetResponse(Long recruitmentId, RecruitmentStatus status
 		List<ConfirmBlocker> blockers = recruitment.getStatus() == RecruitmentStatus.PURCHASING
 				? PurchaseConditions.unmet(hostId, participations)
 				: List.of();
+		// 전달할 음료 없음은 확정 이후에만 의미가 있다(J3).
+		boolean nothingToDeliver = recruitment.isPurchaseConfirmed()
+				&& PurchaseConditions.nothingToDeliver(hostId, participations);
 		return new PurchaseSheetResponse(recruitment.getId(), recruitment.getStatus(), participants,
-				items.stream().mapToInt(OrderItem::getQuantity).sum(), totalActualQuantity, blockers);
+				items.stream().mapToInt(OrderItem::getQuantity).sum(), totalActualQuantity, blockers, nothingToDeliver);
 	}
 
 	/**

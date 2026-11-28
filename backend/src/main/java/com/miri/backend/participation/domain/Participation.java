@@ -10,6 +10,8 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.util.Assert;
 
 import com.miri.backend.global.entity.BaseTimeEntity;
+import com.miri.backend.global.error.BusinessException;
+import com.miri.backend.global.error.ErrorCode;
 import com.miri.backend.member.domain.Member;
 import com.miri.backend.recruitment.domain.Recruitment;
 
@@ -114,6 +116,25 @@ public class Participation extends BaseTimeEntity {
 			changed |= item.recordPurchase(item.getQuantity(), null);
 		}
 		afterPurchaseChange(changed);
+	}
+
+	/**
+	 * 담당자가 요청 금액을 입력한다(G2). 담당자 본인인지와 금액 범위는 호출 전에 검사해야 한다.
+	 * 자동 0원 대상은 수정할 수 없다(PAY-09). 저장하면 재확인을 해제한다. 같은 금액이어도 해제한다(J2).
+	 */
+	public void enterRequestedAmount(int requestedAmount) {
+		if (isFullyUnpurchased()) {
+			throw new BusinessException(ErrorCode.AMOUNT_NOT_EDITABLE);
+		}
+		this.requestedAmount = requestedAmount;
+		this.amountRecheckRequired = false;
+	}
+
+	/** 구매 확정 시 자동 0원을 저장한다(G3). 담당자 본인에게는 호출하지 않는다. */
+	public void settleAutoZeroAmount() {
+		if (isFullyUnpurchased()) {
+			this.requestedAmount = 0;
+		}
 	}
 
 	/**

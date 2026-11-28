@@ -26,14 +26,16 @@ public class ParticipationQueryService {
 
 	private final ParticipationRepository participationRepository;
 
-	/** 담당자 본인 주문도 이 API로 본다. 참여하지 않았으면 404(P8). */
+	/**
+	 * 담당자 본인 주문도 이 API로 본다. 참여하지 않았으면 404(P8). 구매 확정 이후에는 본인의 구매 결과와 금액을 함께 준다
+	 * (구매 정책 8.3). 모집은 상태를 보기 위해 읽으며 쿼리 수는 존재 확인과 같다.
+	 */
 	public MyOrderResponse getMyOrder(Long memberId, Long recruitmentId) {
-		if (!recruitmentRepository.existsById(recruitmentId)) {
-			throw new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND);
-		}
+		Recruitment recruitment = recruitmentRepository.findById(recruitmentId)
+				.orElseThrow(() -> new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
 		Participation participation = participationRepository.findWithItems(recruitmentId, memberId)
 				.orElseThrow(() -> new BusinessException(ErrorCode.PARTICIPATION_NOT_FOUND));
-		return MyOrderResponse.of(recruitmentId, participation);
+		return MyOrderResponse.of(recruitment, participation);
 	}
 
 	/** 담당자만 본다. 다른 참여자의 주문은 담당자 외에게 공개하지 않는다(권한표 5장). */

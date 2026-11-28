@@ -219,6 +219,33 @@ public class Recruitment extends BaseTimeEntity {
 		this.cancelledAt = now;
 	}
 
+	/**
+	 * PURCHASING → PURCHASE_CONFIRMED. 확정 조건은 호출 전에 검사해야 한다(구매 정책 8장).
+	 * 확정 시각은 구매 시작 시각 이후여야 한다(보완 5). 잠금 뒤의 서버 시각이라 어기면 불변식 위반이다(J5).
+	 */
+	public void confirmPurchase(Instant now) {
+		requirePurchasing(now);
+		Assert.state(purchaseStartedAt != null && !now.isBefore(purchaseStartedAt),
+				"confirmedAt must not precede purchaseStartedAt");
+		this.status = RecruitmentStatus.PURCHASE_CONFIRMED;
+		this.confirmedAt = now;
+	}
+
+	/** PURCHASE_CONFIRMED → COMPLETED(구매 정책 8.1). 완료 시각은 확정 시각 이후여야 한다(보완 5, J5). */
+	public void complete(Instant now) {
+		if (statusAt(now) != RecruitmentStatus.PURCHASE_CONFIRMED) {
+			throw new BusinessException(ErrorCode.PURCHASE_NOT_CONFIRMED);
+		}
+		Assert.state(confirmedAt != null && !now.isBefore(confirmedAt), "completedAt must not precede confirmedAt");
+		this.status = RecruitmentStatus.COMPLETED;
+		this.completedAt = now;
+	}
+
+	/** 구매 결과와 금액이 확정된 상태. 참여자에게 구매 결과를 공개한다(권한표 5장). */
+	public boolean isPurchaseConfirmed() {
+		return status == RecruitmentStatus.PURCHASE_CONFIRMED || status == RecruitmentStatus.COMPLETED;
+	}
+
 	private void apply(Cafe cafe, RecruitmentContent content) {
 		Assert.notNull(cafe, "cafe must not be null");
 		Assert.notNull(content, "content must not be null");

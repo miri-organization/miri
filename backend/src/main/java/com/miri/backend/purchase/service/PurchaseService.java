@@ -17,9 +17,13 @@ import com.miri.backend.global.error.ErrorCode;
 import com.miri.backend.participation.domain.OrderItem;
 import com.miri.backend.participation.domain.Participation;
 import com.miri.backend.participation.repository.ParticipationRepository;
+import com.miri.backend.purchase.domain.AmountLine;
+import com.miri.backend.purchase.domain.ConfirmBlocker;
+import com.miri.backend.purchase.domain.PurchaseConditions;
 import com.miri.backend.purchase.domain.PurchaseLine;
 import com.miri.backend.purchase.domain.PurchaseRequestPolicy;
 import com.miri.backend.purchase.dto.ApplyAllRequest;
+import com.miri.backend.purchase.dto.PurchaseAmountsRequest;
 import com.miri.backend.purchase.dto.PurchaseItemsRequest;
 import com.miri.backend.purchase.dto.PurchaseSheetResponse;
 import com.miri.backend.recruitment.domain.Recruitment;
@@ -96,6 +100,57 @@ public class PurchaseService {
 		}
 		participations.forEach(Participation::applyNormalPurchase);
 		return PurchaseSheetResponse.of(recruitment, participations);
+	}
+
+	/**
+	 * 검증 순서: 요청 규칙(400) → 잠금·존재(404) → 담당자(403) → 논리 상태 PURCHASING(409) → 참여 소속(400)
+	 * → 담당자 본인·자동 0원 대상 아님(409). 한 줄이라도 거부되면 전체가 롤백된다.
+	 */
+	@Transactional
+	public PurchaseSheetResponse saveAmounts(Long memberId, Long recruitmentId, PurchaseAmountsRequest request) {
+		List<AmountLine> lines = PurchaseRequestPolicy.validateAmounts(request.toLines());
+		Recruitment recruitment = lockPurchasing(recruitmentId, memberId);
+		List<Participation> participations = participationRepository.findAllWithMemberAndItems(recruitmentId);
+		Map<Long, Participation> byId = new HashMap<>();
+		participations.forEach(participation -> byId.put(participation.getId(), participation));
+		if (lines.stream().anyMatch(line -> !byId.containsKey(line.participationId()))) {
+			throw new BusinessException(ErrorCode.INVALID_PURCHASE_TARGET);
+		}
+		for (AmountLine line : lines) {
+			Participation participation = byId.get(line.participationId());
+			// PAY-10: 담당자 본인에게는 금액을 설정하지 않는다(I7).
+			if (PurchaseConditions.isHost(participation, memberId)) {
+				throw new BusinessException(ErrorCode.AMOUNT_NOT_EDITABLE);
+			}
+			participation.enterRequestedAmount(line.requestedAmount());
+		}
+		return PurchaseSheetResponse.of(recruitment, participations);
+	}
+
+	/**
+	 * 구매 시트와 같은 평가로 확정 조건을 고정 순서로 검사하고 첫 조건의 오류를 반환한다(G11). 통과하면 자동 0원 참여자의
+	 * 금액에 0을 저장하고 확정한다. 확정 후에는 구매 API와 주문 API가 상태 검사로 모든 변경을 막는다.
+	 */
+	@Transactional
+	public PurchaseSheetResponse confirm(Long memberId, Long recruitmentId) {
+		Recruitment recruitment = lockPurchasing(recruitmentId, memberId);
+		List<Participation> participations = participationRepository.findAllWithMemberAndItems(recruitmentId);
+		List<ConfirmBlocker> blockers = PurchaseConditions.unmet(memberId, participations);
+		if (!blockers.isEmpty()) {
+			throw new BusinessException(blockers.getFirst().getErrorCode());
+		}
+		participations.stream().filter(participation -> !PurchaseConditions.isHost(participation, memberId))
+				.forEach(Participation::settleAutoZeroAmount);
+		recruitment.confirmPurchase(now());
+		return PurchaseSheetResponse.of(recruitment, participations);
+	}
+
+	/** 일반 픽업 완료와 전달할 음료 없는 종료는 같은 행위다(보완 2). 구분은 응답의 nothingToDeliver로 계산한다. */
+	@Transactional
+	public PurchaseSheetResponse complete(Long memberId, Long recruitmentId) {
+		Recruitment recruitment = lockHostedBy(recruitmentId, memberId);
+		recruitment.complete(now());
+		return PurchaseSheetResponse.of(recruitment, participationRepository.findAllWithMemberAndItems(recruitmentId));
 	}
 
 	/** 담당자만 본다. 잠그지 않는다. 쿼리는 모집, 참여·회원·품목, 옵션 배치의 3개다. */
