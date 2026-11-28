@@ -149,6 +149,38 @@ class PurchaseRecordingTests {
 		assertThat(participation.isAmountRecheckRequired()).isFalse();
 	}
 
+	// Task 6-3: 한 번에 기록하면 도중의 전량 미구매 상태로 금액을 지우지 않는다. 품목 순서와 관계없이 최종 상태가 같다.
+	@ParameterizedTest
+	@CsvSource({ "true", "false" })
+	void judgesAmountOnceByFinalQuantities(boolean coffeeFirst) {
+		participation.recordPurchase(coffee, 3, null);
+		participation.recordPurchase(croffle, 0, "품절");
+		setAmount(4500);
+		Participation.ItemPurchase toZero = new Participation.ItemPurchase(coffee, 0, "품절");
+		Participation.ItemPurchase toOne = new Participation.ItemPurchase(croffle, 1, null);
+
+		participation.recordPurchases(coffeeFirst ? List.of(toZero, toOne) : List.of(toOne, toZero));
+
+		assertThat(participation.getRequestedAmount()).isEqualTo(4500);
+		assertThat(participation.isAmountRecheckRequired()).isTrue();
+		assertThat(coffee.getActualQuantity()).isZero();
+		assertThat(croffle.getActualQuantity()).isEqualTo(1);
+	}
+
+	// 변경 여부는 참여의 품목 전체를 변경 전과 비교한다. 같은 값으로만 다시 기록하면 재확인이 필요 없다.
+	@Test
+	void doesNotMarkRecheckWhenBatchChangesNothing() {
+		participation.recordPurchase(coffee, 2, "품절");
+		participation.recordPurchase(croffle, 1, null);
+		setAmount(4500);
+
+		participation.recordPurchases(List.of(new Participation.ItemPurchase(croffle, 1, null),
+				new Participation.ItemPurchase(coffee, 2, "다른 사유")));
+
+		assertThat(participation.isAmountRecheckRequired()).isFalse();
+		assertThat(coffee.getShortageReason()).isEqualTo("다른 사유");
+	}
+
 	// 미확인 품목이 남아 있으면 전량 미구매가 아니다.
 	@Test
 	void isNotFullyUnpurchasedWhileAnyItemUnconfirmed() {

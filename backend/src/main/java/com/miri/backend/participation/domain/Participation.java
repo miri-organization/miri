@@ -2,8 +2,10 @@ package com.miri.backend.participation.domain;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
@@ -100,22 +102,31 @@ public class Participation extends BaseTimeEntity {
 		return items.stream().anyMatch(item -> item.purchaseResult().isException());
 	}
 
+	/** 한 품목의 실제 구매 수량과 사유. */
+	public record ItemPurchase(OrderItem item, int actualQuantity, @Nullable String shortageReason) {
+	}
+
 	/**
-	 * 이 참여의 품목에 실제 구매 수량과 사유를 기록하고 금액 상태를 갱신한다. 모집이 구매 진행 중인지는 호출 전에 검사해야 한다.
+	 * 이 참여의 품목들에 실제 구매 수량과 사유를 기록하고 금액 상태를 갱신한다. 모집이 구매 진행 중인지는 호출 전에 검사해야 한다.
+	 * 요청의 품목 변경을 모두 적용한 뒤 최종 수량으로 금액 상태를 한 번만 판단하므로, 품목 순서가 달라도 결과가 같다(Task 6-3).
 	 */
+	public void recordPurchases(List<ItemPurchase> purchases) {
+		purchases.forEach(purchase -> Assert.isTrue(items.contains(purchase.item()),
+				"item must belong to this participation"));
+		Map<OrderItem, @Nullable Integer> before = actualQuantities();
+		purchases.forEach(purchase -> purchase.item().recordPurchase(purchase.actualQuantity(), purchase.shortageReason()));
+		afterPurchaseChange(before);
+	}
+
 	public void recordPurchase(OrderItem item, int actualQuantity, @Nullable String shortageReason) {
-		Assert.isTrue(items.contains(item), "item must belong to this participation");
-		boolean changed = item.recordPurchase(actualQuantity, shortageReason);
-		afterPurchaseChange(changed);
+		recordPurchases(List.of(new ItemPurchase(item, actualQuantity, shortageReason)));
 	}
 
 	/** 모든 품목을 정상 구매로 기록한다(BP-11). 예외 결과를 덮어써도 되는지는 호출 전에 확인해야 한다. */
 	public void applyNormalPurchase() {
-		boolean changed = false;
-		for (OrderItem item : items) {
-			changed |= item.recordPurchase(item.getQuantity(), null);
-		}
-		afterPurchaseChange(changed);
+		Map<OrderItem, @Nullable Integer> before = actualQuantities();
+		items.forEach(item -> item.recordPurchase(item.getQuantity(), null));
+		afterPurchaseChange(before);
 	}
 
 	/**
@@ -138,10 +149,14 @@ public class Participation extends BaseTimeEntity {
 	}
 
 	/**
-	 * 전량 미구매가 되면 입력 금액과 재확인 표시를 지운다(보완 1). 다시 구매가 생기면 금액이 비어 있으므로 재입력이 필요하다(PAY-11).
-	 * 그 밖에는 금액이 입력된 상태에서 수량이 바뀌면 재확인을 표시한다(G4). 담당자는 금액이 없으므로 바뀌지 않는다.
+	 * 변경을 모두 적용한 뒤의 최종 상태로 한 번 판단한다. 수량이 바뀌었는지는 참여의 품목 전체를 변경 전과 비교한다.
+	 * 최종적으로 전량 미구매이면 입력 금액과 재확인 표시를 지운다(보완 1). 다시 구매가 생기면 금액이 비어 있으므로 재입력이
+	 * 필요하다(PAY-11). 그 밖에는 금액이 입력된 상태에서 수량이 바뀌었으면 금액을 유지하고 재확인을 표시한다(G4).
+	 * 담당자는 금액이 없으므로 바뀌지 않는다.
 	 */
-	private void afterPurchaseChange(boolean quantityChanged) {
+	private void afterPurchaseChange(Map<OrderItem, @Nullable Integer> before) {
+		boolean quantityChanged = items.stream()
+				.anyMatch(item -> !Objects.equals(before.get(item), item.getActualQuantity()));
 		if (isFullyUnpurchased()) {
 			this.requestedAmount = null;
 			this.amountRecheckRequired = false;
@@ -149,6 +164,12 @@ public class Participation extends BaseTimeEntity {
 		else if (quantityChanged && requestedAmount != null) {
 			this.amountRecheckRequired = true;
 		}
+	}
+
+	private Map<OrderItem, @Nullable Integer> actualQuantities() {
+		Map<OrderItem, @Nullable Integer> quantities = new IdentityHashMap<>();
+		items.forEach(item -> quantities.put(item, item.getActualQuantity()));
+		return quantities;
 	}
 
 	/**

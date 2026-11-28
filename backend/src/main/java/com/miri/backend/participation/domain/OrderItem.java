@@ -119,17 +119,14 @@ public class OrderItem extends BaseTimeEntity {
 
 	/**
 	 * 실제 구매 수량과 사유를 기록한다. 정상 구매이면 사유를 지운다(G7). 사유 형식은 호출 전에 검사해야 한다.
-	 *
-	 * @return 실제 수량이 바뀌었는지(미확인에서 기록한 경우 포함). 금액 재확인 판단에 쓴다(G4)
+	 * 금액 상태는 참여가 요청의 변경을 모두 적용한 뒤 한 번 판단한다({@link Participation#recordPurchases}).
 	 */
-	boolean recordPurchase(int actualQuantity, @Nullable String shortageReason) {
+	void recordPurchase(int actualQuantity, @Nullable String shortageReason) {
 		if (actualQuantity < 0 || actualQuantity > quantity) {
 			throw new BusinessException(ErrorCode.INVALID_ACTUAL_QUANTITY);
 		}
-		boolean changed = this.actualQuantity == null || this.actualQuantity != actualQuantity;
 		this.actualQuantity = actualQuantity;
 		this.shortageReason = actualQuantity == quantity ? null : shortageReason;
-		return changed;
 	}
 
 	void assignTo(Participation participation) {

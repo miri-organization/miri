@@ -447,6 +447,48 @@ class PurchaseApiTests {
 				jsonPath("$.blockers", contains("REQUESTED_AMOUNT_MISSING")));
 	}
 
+	// Task 6-3: 한 요청의 품목 변경을 모두 적용한 뒤 참여자별 최종 수량으로 금액 상태를 한 번 판단한다.
+	// 도중에 잠깐 전량 미구매가 되는 순서(아메리카노 먼저)여도 금액을 지우지 않고 재확인을 표시한다.
+	@ParameterizedTest
+	@ValueSource(booleans = { true, false })
+	void judgesAmountByFinalQuantitiesRegardlessOfItemOrder(boolean coffeeFirst) throws Exception {
+		closeAndStart();
+		patchItems(kimId, items(line(leeCoffee, 2, null), line(leeCroffle, 0, "품절"))).andExpect(status().isOk());
+		setAmount(leeId, 6000);
+		String coffee = line(leeCoffee, 0, "품절");
+		String croffle = line(leeCroffle, 1, null);
+
+		patchItems(kimId, coffeeFirst ? items(coffee, croffle) : items(croffle, coffee)).andExpectAll(
+				status().isOk(),
+				jsonPath("$.participants[0].requestedAmount").value(6000),
+				jsonPath("$.participants[0].autoZeroAmount").value(false),
+				jsonPath("$.participants[0].amountRecheckRequired").value(true));
+
+		assertThat(amountRow(leeId)).containsEntry("requested_amount", 6000)
+				.containsEntry("amount_recheck_required", true);
+		assertThat(actual(leeCoffee)).isZero();
+		assertThat(actual(leeCroffle)).isEqualTo(1);
+	}
+
+	// 최종적으로 전량 미구매이면 순서와 관계없이 금액과 재확인 표시를 초기화한다(보완 1).
+	@ParameterizedTest
+	@ValueSource(booleans = { true, false })
+	void resetsAmountWhenFinallyFullyUnpurchasedRegardlessOfItemOrder(boolean coffeeFirst) throws Exception {
+		closeAndStart();
+		applyAll(kimId, "{\"overwrite\":false}").andExpect(status().isOk());
+		setAmount(leeId, 6000);
+		String coffee = line(leeCoffee, 0, "품절");
+		String croffle = line(leeCroffle, 0, "품절");
+
+		patchItems(kimId, coffeeFirst ? items(coffee, croffle) : items(croffle, coffee)).andExpectAll(
+				status().isOk(),
+				jsonPath("$.participants[0].requestedAmount").value(0),
+				jsonPath("$.participants[0].autoZeroAmount").value(true));
+
+		assertThat(amountRow(leeId)).containsEntry("requested_amount", null)
+				.containsEntry("amount_recheck_required", false);
+	}
+
 	// PAY-10: 담당자 본인은 금액이 없고 자동 0원 대상도 아니다.
 	@Test
 	void neverAssignsAmountToHost() throws Exception {

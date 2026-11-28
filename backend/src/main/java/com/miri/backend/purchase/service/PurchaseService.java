@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -83,10 +84,14 @@ public class PurchaseService {
 		if (lines.stream().anyMatch(line -> !items.containsKey(line.orderItemId()))) {
 			throw new BusinessException(ErrorCode.INVALID_PURCHASE_TARGET);
 		}
+		// 참여별로 요청의 품목 변경을 모은 뒤 한 번에 적용한다. 금액 상태는 참여의 최종 수량으로 한 번 판단한다(Task 6-3).
+		Map<Participation, List<Participation.ItemPurchase>> byOwner = new LinkedHashMap<>();
 		for (PurchaseLine line : lines) {
-			owners.get(line.orderItemId()).recordPurchase(items.get(line.orderItemId()), line.actualQuantity(),
-					line.shortageReason());
+			byOwner.computeIfAbsent(owners.get(line.orderItemId()), owner -> new java.util.ArrayList<>())
+					.add(new Participation.ItemPurchase(items.get(line.orderItemId()), line.actualQuantity(),
+							line.shortageReason()));
 		}
+		byOwner.forEach(Participation::recordPurchases);
 		return PurchaseSheetResponse.of(recruitment, participations);
 	}
 
