@@ -49,7 +49,7 @@ order_item 1─N order_item_option N─1 menu_option
 | 내 참여 | `ParticipationRepository.findWithItems` (품목 `left join fetch`, 옵션은 배치 로딩) |
 | 주문 검증 | 늘어나는 줄의 메뉴를 모아 3개로 조회: 메뉴·카테고리(`findWithCategoryByIdIn`), 그룹(`MenuOptionGroupRepository.findByMenuIds`), 활성 옵션·그룹(`findActiveOptionsOfMenus`) |
 | 다른 참여자 | `existsByRecruitmentIdAndMemberIdNot` |
-| 내 주문 조회 | `existsById`(모집) + `findWithItems` + 옵션 배치 = 3개 [실측] |
+| 내 주문 조회 | `findById`(모집, 확정 여부 판단) + `findWithItems` + 옵션 배치 = 3개 [실측]. Task 5의 `existsById`를 Task 6-2b에서 바꿨다 |
 | 담당자 주문 조회 | `findById`(모집) + `findAllWithMemberAndItems`(참여·회원·품목 `join fetch`, 참여·품목 ID 순) + 옵션 배치 = 3개. 참여자 2명과 8명에서 같음 [실측] |
 
 ## 5. Task 5-2a·5-2b 확인 결과 [실측]

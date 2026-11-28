@@ -400,6 +400,7 @@ Task 4-1의 권장안을 R1~R13 모두 승인했다. 승인 시 다음을 명확
 | 2026.11.27 | Task 4-3: 동시성 표를 잠금 획득 순서별로 수정(마감 → 취소는 둘 다 성공), JSON 입력 형식 검증 추가(17장) |
 | 2026.11.27 | R1~R13 승인으로 확정. R2·R3·R12·R13 정의 명확화, Task 4-2 구현 결과(잠금 예외 변환, 목록 범위, `cafe.active`) 반영, 16장 후속 연결 사항 추가 |
 | 2026.11.28 | Task 6-2a: PURCHASING 취소(`confirmNoPurchase`), 상세 응답의 구매 시각 3개, 구매 관련 오류 코드는 [구매 정책](purchase-policy.md)으로 연결 |
+| 2026.11.28 | Task 6-2b: 구매 확정과 픽업 완료 구현으로 16장 구매 항목 완료 |
 
 ## 16. 후속 Task에서 연결할 정책
 
@@ -411,7 +412,7 @@ Task 4-1의 권장안을 R1~R13 모두 승인했다. 승인 시 다음을 명확
 | 참여·주문 | 다른 참여자가 있으면 장소 변경 금지, 마감 단축 금지(`RECRUITMENT_HAS_PARTICIPANTS`, `DEADLINE_CANNOT_BE_SHORTENED`) | 완료 (Task 5-2a) |
 | 참여·주문 | 판매 중단 카페의 기존 모집에서 신규 주문·수량 증가 금지, 철회·감소 허용([카페·메뉴 정책](cafe-menu-policy.md) 4.5) | 완료: [참여·주문 정책](order-policy.md) 5장 (Task 5-2a) |
 | 참여·주문 | `viewerRole`에 `PARTICIPANT` 추가, 참여자에게 취소 사유 공개 | 완료 (Task 5-2a). 로그인한 비담당자의 상세 조회는 참여 여부 확인 쿼리가 1개 늘어난다 |
-| 구매 | 구매 시작(CLOSED → PURCHASING, 시간 마감이면 `closed_at = deadline_at` 기록), PURCHASING 취소, 구매 확정, 픽업 완료. 구매 시각 컬럼은 `ALTER TABLE`로 추가 | 구매 시작, PURCHASING 취소, 구매 시각 컬럼(V6) 완료 (Task 6-2a). 확정과 픽업 완료는 Task 6-2b. [구매 정책](purchase-policy.md) |
+| 구매 | 구매 시작(CLOSED → PURCHASING, 시간 마감이면 `closed_at = deadline_at` 기록), PURCHASING 취소, 구매 확정, 픽업 완료. 구매 시각 컬럼은 `ALTER TABLE`로 추가 | 완료: 구매 시작, PURCHASING 취소, 구매 시각 컬럼(V6)은 Task 6-2a, 구매 확정과 픽업 완료(`POST /api/recruitments/{id}/complete`)는 Task 6-2b. [구매 정책](purchase-policy.md) |
 | 공지·픽업 | 마감 이후 예상 복귀 시각 변경(R9, Q3), 담당자 공지 컬럼 | 미구현 |
 | 내 활동 | 작성한 모집 조회(`idx_recruitment_host` 사용) | 인덱스만 있음 |
 

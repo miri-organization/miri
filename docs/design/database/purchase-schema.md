@@ -2,7 +2,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 상태 | **확정** (G1~G11, 보완 사항 승인 2026.11.28). Task 6-2a에서 V6과 엔티티 확장을 구현 |
+| 상태 | **확정** (G1~G11, 보완 사항, `ck_participation_amount_recheck` 승인 2026.11.28). Task 6-2a에서 V6과 엔티티 확장, Task 6-2b에서 금액·확정·완료를 구현 |
 | 대상 | `recruitment`, `participation`, `order_item`에 추가하는 구매 컬럼과 CHECK |
 | 관련 문서 | [구매 정책](../../policies/purchase-policy.md), [DB 논리 설계](logical-model.md), [ERD](erd.md), [모집 DB 설계](recruitment-schema.md), [참여·주문 DB 설계](order-schema.md) |
 
@@ -13,8 +13,8 @@ V6은 [V6__add_purchase_columns.sql](../../../backend/src/main/resources/db/migr
 | 테이블 | 컬럼 | 타입 | 의미 |
 |---|---|---|---|
 | `recruitment` | `purchase_started_at` | DATETIME(6) NULL | 구매 시작 시각 |
-| `recruitment` | `confirmed_at` | DATETIME(6) NULL | 구매 확정 시각 (6-2b에서 기록) |
-| `recruitment` | `completed_at` | DATETIME(6) NULL | 픽업 완료 시각 (6-2b에서 기록) |
+| `recruitment` | `confirmed_at` | DATETIME(6) NULL | 구매 확정 시각 |
+| `recruitment` | `completed_at` | DATETIME(6) NULL | 픽업 완료 시각 |
 | `participation` | `requested_amount` | INT NULL | 요청 금액(원). NULL은 미입력. 담당자는 항상 NULL |
 | `participation` | `amount_recheck_required` | BOOLEAN NOT NULL DEFAULT FALSE | 수량 변경으로 금액 재확인이 필요한지 |
 | `order_item` | `actual_quantity` | INT NULL | 실제 구매 수량. NULL은 미확인 |
@@ -44,9 +44,9 @@ V6은 [V6__add_purchase_columns.sql](../../../backend/src/main/resources/db/migr
 
 | 엔티티 | 추가 | 메서드 |
 |---|---|---|
-| `Recruitment` | `purchaseStartedAt`, `confirmedAt`, `completedAt` | `startPurchase`, `requirePurchasing`, `cancelPurchasing` |
-| `Participation` | `requestedAmount`(Integer), `amountRecheckRequired` | `recordPurchase`, `applyNormalPurchase`, `hasPurchaseExceptions`, `isFullyUnpurchased` |
-| `OrderItem` | `actualQuantity`(Integer), `shortageReason` | `recordPurchase`(패키지 범위, 참여를 통해서만), `purchaseResult` |
+| `Recruitment` | `purchaseStartedAt`, `confirmedAt`, `completedAt` | `startPurchase`, `requirePurchasing`, `cancelPurchasing`, `confirmPurchase`, `complete`(앞선 시각 이후인지 검사, J5), `isPurchaseConfirmed` |
+| `Participation` | `requestedAmount`(Integer), `amountRecheckRequired` | `recordPurchase`, `applyNormalPurchase`, `hasPurchaseExceptions`, `isFullyUnpurchased`, `enterRequestedAmount`(자동 0원 대상 거부, 재확인 해제), `settleAutoZeroAmount`(확정 시 0 저장) |
+| `OrderItem` | `actualQuantity`(Integer), `shortageReason` | `recordPurchase`(패키지 범위, 참여를 통해서만), `purchaseResult`, `purchasedAmount`(`long`) |
 
 - 품목의 구매 결과도 주문처럼 `Participation`을 통해서만 바꾼다. 수량 변경과 금액 상태 갱신(초기화, 재확인)이 한곳에서 함께 일어난다.
 
@@ -56,7 +56,7 @@ V6은 [V6__add_purchase_columns.sql](../../../backend/src/main/resources/db/migr
 |---|---|
 | 잠금 | `RecruitmentRepository.findByIdForUpdate` (트랜잭션 첫 SQL, 조인 없음) |
 | 구매 시작의 다른 참여자 | `existsByRecruitmentIdAndMemberIdNot` |
-| 수량 저장, 일괄 반영, 구매 시트 | `findAllWithMemberAndItems`(참여·회원·품목 `join fetch`) + 옵션 배치 |
+| 수량·금액 저장, 일괄 반영, 확정, 완료, 구매 시트 | `findAllWithMemberAndItems`(참여·회원·품목 `join fetch`) + 옵션 배치 |
 | PURCHASING 취소의 기록된 구매 | `ParticipationRepository.existsPurchasedItem` (`actual_quantity >= 1`인 품목 존재) |
 
 ## 5. Task 6-2a 확인 결과 [실측]
@@ -70,3 +70,17 @@ V6은 [V6__add_purchase_columns.sql](../../../backend/src/main/resources/db/migr
 | 잠금 순서 | 구매 시작, 수량 저장, 일괄 반영의 첫 SQL이 조인 없는 `for update` | `PurchaseApiTests` |
 | 구매 시트 쿼리 수 | 3개(모집, 참여·회원·품목, 옵션 배치) | `PurchaseApiTests` |
 | 동시 요청 | 시작 ↔ 취소, 시작 중복, 수량 저장 ↔ 취소, 일괄 반영 ↔ 예외 저장, 서로 다른 품목 저장, 잠금 대기 중 마감 경과가 어느 순서든 정책과 일치 | `PurchaseConcurrencyTests` |
+
+## 6. Task 6-2b 확인 결과 [실측]
+
+| 항목 | 결과 | 테스트 |
+|---|---|---|
+| NULL과 0원 | 미입력 NULL, 직접 입력 0, 자동 0원(응답 0, 확정 시 0 저장)을 구분. 담당자는 확정 후에도 NULL | `PurchaseConfirmationApiTests` |
+| 금액 저장 제한 | 담당자 본인과 자동 0원 대상은 409, 범위 밖 400, 다른 모집의 참여 400, 한 줄이라도 거부되면 전체 미반영 | `PurchaseConfirmationApiTests` |
+| 확정 조건 | 5단계마다 확정 실패 코드가 구매 시트의 첫 `blockers`와 같고, 실패해도 참여·금액이 바뀌지 않음 | `PurchaseConfirmationApiTests` |
+| 확정 이후 불변 | 확정·완료 후 수량·일괄 반영·금액·취소·주문·철회 모두 409, 품목과 참여 행 전체가 그대로 | `PurchaseConfirmationApiTests` |
+| 참고 금액 | 한 잔 가격 INT 최댓값 × 2잔을 `long`으로 응답 | `PurchaseConfirmationApiTests`, `PurchaseRecordingTests` |
+| 참여자 공개 | 확정 전·취소 모집은 `purchase: null`, 확정 후 본인 결과와 금액만, 다른 참여자 정보·회원 ID·이메일 없음 | `PurchaseConfirmationApiTests`, `PurchaseFlowIntegrationTests` |
+| 시각 순서 | 시작 ≤ 확정 ≤ 완료, 같은 시각 허용, 앞선 시각보다 이르면 `IllegalStateException`으로 상태 유지 | `RecruitmentTests`, `PurchaseConcurrencyTests` |
+| 세션·CSRF를 거친 전체 흐름 | 주문 → 마감 → 시작 → 일괄 반영 → 예외 수정 → 금액 → 확정 → 참여자 확인 → 완료, 담당자 음료만 구매한 종료, 전량 미구매의 취소 | `PurchaseFlowIntegrationTests` |
+| 동시 요청 기본 검증 | 확정 ↔ 수량 저장, 확정 ↔ 금액 저장(조건 재검사), 확정 ↔ 취소, 확정·완료 중복 | `PurchaseConcurrencyTests` |
