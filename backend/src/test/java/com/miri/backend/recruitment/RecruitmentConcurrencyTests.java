@@ -145,10 +145,11 @@ class RecruitmentConcurrencyTests {
 		TransactionTemplate transactionTemplate = new TransactionTemplate(transactionManager);
 		RecruitmentLockSupport.HeldLock held = RecruitmentLockSupport.holdLock(executor, transactionTemplate, recruitmentRepository,
 				recruitmentId);
-		Future<?> waiting = executor.submit(() -> action.equals("close")
+		RecruitmentLockSupport.TrackedRequest<?> waiting = RecruitmentLockSupport.submitTracked(executor,
+				transactionTemplate, () -> action.equals("close")
 				? recruitmentService.close(hostId, recruitmentId)
 				: recruitmentService.update(hostId, recruitmentId, request("연장", DEADLINE.plusSeconds(1800))));
-		RecruitmentLockSupport.awaitLockWait(mysql, waiting);
+		RecruitmentLockSupport.awaitLockWait(mysql, waiting, recruitmentId);
 
 		CLOCK.set(DEADLINE);
 		// 잠금을 쥔 트랜잭션이 정상 종료했는지도 확인한다.

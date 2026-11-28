@@ -13,7 +13,6 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
@@ -177,8 +176,9 @@ class NoticeAndReturnConcurrencyTests {
 	private void assertRejectedAfterLock(Callable<?> call, Instant timeAfterLock, ErrorCode expected) throws Exception {
 		RecruitmentLockSupport.HeldLock held = RecruitmentLockSupport.holdLock(executor,
 				new TransactionTemplate(transactionManager), recruitmentRepository, recruitmentId);
-		Future<?> waiting = executor.submit(call);
-		RecruitmentLockSupport.awaitLockWait(mysql, waiting);
+		RecruitmentLockSupport.TrackedRequest<?> waiting = RecruitmentLockSupport.submitTracked(executor,
+				new TransactionTemplate(transactionManager), call);
+		RecruitmentLockSupport.awaitLockWait(mysql, waiting, recruitmentId);
 
 		CLOCK.set(timeAfterLock);
 		held.release();
@@ -204,10 +204,11 @@ class NoticeAndReturnConcurrencyTests {
 		Callable<Optional<ErrorCode>> rightAttempt = () -> attempt(right);
 		TransactionTemplate transactionTemplate = new TransactionTemplate(transactionManager);
 		if (leftFirst) {
-			return RecruitmentLockSupport.runInLockOrder(executor, transactionTemplate, mysql, leftAttempt, rightAttempt);
+			return RecruitmentLockSupport.runInLockOrder(executor, transactionTemplate, mysql, recruitmentId, leftAttempt,
+					rightAttempt);
 		}
 		List<Optional<ErrorCode>> reversed = RecruitmentLockSupport.runInLockOrder(executor, transactionTemplate, mysql,
-				rightAttempt, leftAttempt);
+				recruitmentId, rightAttempt, leftAttempt);
 		return List.of(reversed.get(1), reversed.get(0));
 	}
 
