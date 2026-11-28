@@ -25,7 +25,8 @@ public final class PurchaseRequestPolicy {
 	/** 요청 금액 상한(G9). V6의 ck_participation_requested_amount와 같다. */
 	public static final int MAX_REQUESTED_AMOUNT = 1_000_000;
 
-	private static final Pattern CONTROL = Pattern.compile("[\\x00-\\x1F\\x7F-\\x9F]");
+	/** C0·C1 제어 문자와 유니코드 줄 구분자(U+2028 LINE SEPARATOR, U+2029 PARAGRAPH SEPARATOR). G7의 줄바꿈 금지(Task 6-3). */
+	private static final Pattern CONTROL = Pattern.compile("[\\x00-\\x1F\\x7F-\\x9F\\u2028\\u2029]");
 
 	private PurchaseRequestPolicy() {
 	}
@@ -68,7 +69,7 @@ public final class PurchaseRequestPolicy {
 		if (reason == null) {
 			return null;
 		}
-		// strip()은 U+001C~U+001F를 공백으로 보고 지우므로, 지우기 전에 제어 문자를 거부한다.
+		// strip()은 U+001C~U+001F와 U+2028·U+2029를 공백으로 보고 지우므로, 지우기 전에 거부한다.
 		if (CONTROL.matcher(reason).find()) {
 			throw new BusinessException(ErrorCode.INVALID_SHORTAGE_REASON);
 		}

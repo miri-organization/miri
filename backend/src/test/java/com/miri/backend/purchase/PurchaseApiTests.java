@@ -356,8 +356,9 @@ class PurchaseApiTests {
 		patchItems(kimId, "{\"items\":[" + lines + "]}").andExpectAll(error(400, "INVALID_INPUT"));
 	}
 
+	// Task 6-3: U+2028·U+2029 줄 구분자도 줄바꿈이다(G7). 앞뒤에 있으면 strip()이 지우므로 공백 제거 전에 거부한다.
 	@ParameterizedTest
-	@ValueSource(strings = { "", "   ", "줄\\n바꿈", "탭\\t문자" })
+	@ValueSource(strings = { "", "   ", "줄\\n바꿈", "탭\\t문자", "줄\u2028구분", "문단\u2029구분", "\u2028앞", "뒤\u2029" })
 	void rejectsInvalidShortageReason(String reason) throws Exception {
 		closeAndStart();
 
