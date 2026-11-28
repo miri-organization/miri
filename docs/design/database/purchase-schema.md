@@ -58,3 +58,15 @@ V6은 [V6__add_purchase_columns.sql](../../../backend/src/main/resources/db/migr
 | 구매 시작의 다른 참여자 | `existsByRecruitmentIdAndMemberIdNot` |
 | 수량 저장, 일괄 반영, 구매 시트 | `findAllWithMemberAndItems`(참여·회원·품목 `join fetch`) + 옵션 배치 |
 | PURCHASING 취소의 기록된 구매 | `ParticipationRepository.existsPurchasedItem` (`actual_quantity >= 1`인 품목 존재) |
+
+## 5. Task 6-2a 확인 결과 [실측]
+
+| 항목 | 결과 | 테스트 |
+|---|---|---|
+| V6 적용과 스키마 검증 | Flyway 이력 1~6, `ddl-auto: validate` 통과, 기존 행은 NULL·기본값 | `PurchaseSchemaTests` |
+| 상태별 구매 시각, 시각 순서 | 상태와 맞지 않는 시각 조합과 역순 시각 거부, 같은 시각 허용, PURCHASING 취소 행의 시작 시각 허용 | `PurchaseSchemaTests` |
+| 금액·수량·사유 CHECK | 금액 0~1,000,000 경계, 금액 없는 재확인 거부, 실제 수량 0~주문 수량, 정상 구매·미확인 품목의 사유 거부, 사유 100자 초과 거부, 실제 수량보다 작은 주문 수량으로의 변경 거부 | `PurchaseSchemaTests` |
+| 기존 V4 경계 행 | 구매 시작 시각 없는 PURCHASING 행은 V6에서 거부되므로 V4 테스트의 해당 행을 CLOSED로 바꿨다 | `RecruitmentSchemaTests` |
+| 잠금 순서 | 구매 시작, 수량 저장, 일괄 반영의 첫 SQL이 조인 없는 `for update` | `PurchaseApiTests` |
+| 구매 시트 쿼리 수 | 3개(모집, 참여·회원·품목, 옵션 배치) | `PurchaseApiTests` |
+| 동시 요청 | 시작 ↔ 취소, 시작 중복, 수량 저장 ↔ 취소, 일괄 반영 ↔ 예외 저장, 서로 다른 품목 저장, 잠금 대기 중 마감 경과가 어느 순서든 정책과 일치 | `PurchaseConcurrencyTests` |
