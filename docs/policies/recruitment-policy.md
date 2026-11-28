@@ -261,7 +261,7 @@
 ```
 
 - `status`는 논리 상태다.
-- `viewerRole`은 `GUEST`, `MEMBER`, `HOST` 중 하나이며 참여 Task에서 `PARTICIPANT`를 추가한다. 프론트엔드의 버튼 표시용이며 서버는 매 요청에서 권한을 다시 검사한다. **(신규)**
+- `viewerRole`은 `GUEST`, `MEMBER`, `PARTICIPANT`, `HOST` 중 하나다. 담당자는 본인 주문이 있어도 `HOST`다. 프론트엔드의 버튼 표시용이며 서버는 매 요청에서 권한을 다시 검사한다. **(신규, `PARTICIPANT`는 Task 5-2a)**
 - `cancelReason`은 볼 수 없는 사용자에게 null이다.
 - `cafe.active`는 카페의 판매 여부다. 모집 참여 가능 여부 전체를 뜻하지 않는다. 상태, 정원, 참여 여부는 따로 판단한다 **(확정 R13)**.
 
@@ -332,8 +332,8 @@
 | 409 | `RECRUITMENT_NOT_OPEN` | OPEN이 아닌 모집의 수정·마감 |
 | 409 | `RECRUITMENT_CANNOT_BE_CANCELLED` | 취소할 수 없는 상태 |
 | 409 | `CAFE_CANNOT_BE_CHANGED` | 주문이 있어 카페 변경 불가 (M7) |
-| 409 | `RECRUITMENT_HAS_PARTICIPANTS` | 참여자가 있어 장소 변경 불가 (참여 Task에서 추가. 아직 `ErrorCode`에 없음) |
-| 409 | `DEADLINE_CANNOT_BE_SHORTENED` | 참여자가 있어 마감 단축 불가 (참여 Task에서 추가. 아직 `ErrorCode`에 없음) |
+| 409 | `RECRUITMENT_HAS_PARTICIPANTS` | 담당자 외 참여자가 있어 장소 변경 불가 (Task 5-2a) |
+| 409 | `DEADLINE_CANNOT_BE_SHORTENED` | 담당자 외 참여자가 있어 마감 단축 불가 (Task 5-2a) |
 | 409 | `MAX_QUANTITY_BELOW_ORDERED` | 현재 주문 수량보다 작은 최대 수량 |
 | 503 | `SERVICE_UNAVAILABLE` | 잠금 대기 초과, 교착 |
 
@@ -400,12 +400,12 @@ Task 4-1의 권장안을 R1~R13 모두 승인했다. 승인 시 다음을 명확
 
 | 대상 Task | 연결할 내용 | 현재 상태 |
 |---|---|---|
-| 참여·주문 | 주문 트랜잭션도 모집글 행을 먼저 잠그고(`findByIdForUpdate`) 잠금 뒤의 시각으로 논리 상태 OPEN을 확인 | 잠금 조회와 `statusAt` 구현됨 |
-| 참여·주문 | `ordered_quantity`를 품목 수량의 합으로 같은 트랜잭션에서 갱신하는 `Recruitment` 메서드 추가. 정원 초과는 409, CHECK는 최종 방어선 | 컬럼과 CHECK만 있음. 항상 0 |
-| 참여·주문 | 카페 변경 조건(M7)을 실제 주문 존재로 완성. 주문 등록과 카페 변경은 모집글 행 잠금으로 직렬화 | `ordered_quantity = 0` 검사만 있음 |
-| 참여·주문 | 다른 참여자가 있으면 장소 변경 금지, 마감 단축 금지(`RECRUITMENT_HAS_PARTICIPANTS`, `DEADLINE_CANNOT_BE_SHORTENED`) | 미구현. 오류 코드도 없음 |
-| 참여·주문 | 판매 중단 카페의 기존 모집에서 신규 주문·수량 증가 금지, 철회·감소 허용([카페·메뉴 정책](cafe-menu-policy.md) 4.5) | 미구현 |
-| 참여·주문 | `viewerRole`에 `PARTICIPANT` 추가, 참여자에게 취소 사유 공개 | HOST에게만 공개 |
+| 참여·주문 | 주문 트랜잭션도 모집글 행을 먼저 잠그고(`findByIdForUpdate`) 잠금 뒤의 시각으로 논리 상태 OPEN을 확인 | 완료 (Task 5-2a) |
+| 참여·주문 | `ordered_quantity`를 품목 수량의 합으로 같은 트랜잭션에서 갱신하는 `Recruitment` 메서드 추가. 정원 초과는 409, CHECK는 최종 방어선 | 완료: `Recruitment.changeOrderedQuantity` (Task 5-2a) |
+| 참여·주문 | 카페 변경 조건(M7)을 실제 주문 존재로 완성. 주문 등록과 카페 변경은 모집글 행 잠금으로 직렬화 | 완료: 참여에는 품목이 항상 있고 수량을 같은 트랜잭션에서 갱신하므로 `ordered_quantity = 0`이 "주문 없음"과 같다 (Task 5-2a) |
+| 참여·주문 | 다른 참여자가 있으면 장소 변경 금지, 마감 단축 금지(`RECRUITMENT_HAS_PARTICIPANTS`, `DEADLINE_CANNOT_BE_SHORTENED`) | 완료 (Task 5-2a) |
+| 참여·주문 | 판매 중단 카페의 기존 모집에서 신규 주문·수량 증가 금지, 철회·감소 허용([카페·메뉴 정책](cafe-menu-policy.md) 4.5) | 완료: [참여·주문 정책](order-policy.md) 5장 (Task 5-2a) |
+| 참여·주문 | `viewerRole`에 `PARTICIPANT` 추가, 참여자에게 취소 사유 공개 | 완료 (Task 5-2a). 로그인한 비담당자의 상세 조회는 참여 여부 확인 쿼리가 1개 늘어난다 |
 | 구매 | 구매 시작(CLOSED → PURCHASING, 시간 마감이면 `closed_at = deadline_at` 기록), PURCHASING 취소, 구매 확정, 픽업 완료. 구매 시각 컬럼은 `ALTER TABLE`로 추가 | 상태 enum과 CHECK에만 존재 |
 | 공지·픽업 | 마감 이후 예상 복귀 시각 변경(R9, Q3), 담당자 공지 컬럼 | 미구현 |
 | 내 활동 | 작성한 모집 조회(`idx_recruitment_host` 사용) | 인덱스만 있음 |

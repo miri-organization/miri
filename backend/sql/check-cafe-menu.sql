@@ -42,3 +42,22 @@ FROM menu_option_group g
 LEFT JOIN menu_option o ON o.group_id = g.id
 GROUP BY g.id, g.menu_id, g.name, g.max_select
 HAVING COUNT(CASE WHEN o.is_active THEN 1 END) < g.max_select AND COUNT(CASE WHEN o.is_active THEN 1 END) > 0;
+
+-- 7. 기본 가격과 고를 수 있는 가장 비싼 옵션 조합(그룹마다 추가 가격이 큰 활성 옵션을 최대 선택 개수만큼)의 합이
+--    주문 품목의 한 잔 가격 저장 범위(INT, 2147483647)를 넘는 메뉴. 주문하면 ORDER_PRICE_OUT_OF_RANGE(400)로 거부된다.
+--    SUM 결과는 DECIMAL이라 이 쿼리 자체는 넘치지 않는다.
+WITH ranked AS (
+  SELECT g.menu_id, g.max_select, o.extra_price,
+         ROW_NUMBER() OVER (PARTITION BY g.id ORDER BY o.extra_price DESC, o.id) AS rank_in_group
+  FROM menu_option_group g
+  JOIN menu_option o ON o.group_id = g.id AND o.is_active
+), max_extra AS (
+  SELECT menu_id, SUM(extra_price) AS extra_price
+  FROM ranked
+  WHERE rank_in_group <= max_select
+  GROUP BY menu_id
+)
+SELECT m.id AS menu_id, m.name, m.base_price, COALESCE(x.extra_price, 0) AS max_extra_price
+FROM menu m
+LEFT JOIN max_extra x ON x.menu_id = m.id
+WHERE m.base_price + COALESCE(x.extra_price, 0) > 2147483647;

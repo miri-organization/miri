@@ -1,5 +1,6 @@
 package com.miri.backend.cafe.repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -31,5 +32,9 @@ public interface MenuRepository extends JpaRepository<Menu, Long> {
 			where m.id = :menuId and m.active = true and c.active = true and f.active = true
 			""")
 	Optional<Menu> findActiveMenu(Long menuId);
+
+	/** 주문 검증용. 비활성 메뉴도 조회해 서비스가 판매 여부와 지점을 판단한다. */
+	@Query("select m from Menu m join fetch m.category where m.id in :menuIds")
+	List<Menu> findWithCategoryByIdIn(Collection<Long> menuIds);
 
 }

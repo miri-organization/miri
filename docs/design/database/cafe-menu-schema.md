@@ -226,7 +226,8 @@ erDiagram
 |---|---|---|---|---|
 | `menu_id` | BIGINT | X | 추가 | `menu.id` FK RESTRICT. 취합과 이후 영수증 매칭 |
 | `menu_name` | VARCHAR(60) | X | 의미 변경 | 자유 입력 → 주문 시점 메뉴명 스냅샷 |
-| `unit_price` | INT | X | 추가 | 주문 시점 한 잔 가격 스냅샷. `>= 0` CHECK |
+| `base_price` | INT | X | 추가 | 주문 시점 기본 가격 스냅샷(P7) |
+| `unit_price` | INT | X | 추가 | 주문 시점 한 잔 가격 스냅샷. `unit_price >= base_price` CHECK |
 | `option_text` | – | – | 삭제 | `order_item_option`으로 대체 |
 | `quantity`, `actual_quantity`, `shortage_reason` | | | 유지 | **(기존)** |
 
@@ -241,8 +242,8 @@ erDiagram
 | `option_name` | VARCHAR(40) | X | 스냅샷 |
 | `extra_price` | INT | X | 스냅샷. `>= 0` CHECK |
 
-- UNIQUE(`order_item_id`, `menu_option_id`): 한 품목에서 같은 옵션을 두 번 고를 수 없다.
-- `order_item_id`의 삭제 동작(`CASCADE` 또는 애플리케이션 삭제)은 품목 수정 방식(논리 설계 Q1, Q2)과 함께 참여 Task에서 정한다.
+- PK(`order_item_id`, `menu_option_id`): 한 품목에서 같은 옵션을 두 번 고를 수 없다. 별도 `id` 컬럼은 두지 않는다(값 객체, `@ElementCollection`).
+- FK는 RESTRICT이며 철회와 품목 삭제는 JPA가 자식부터 지운다. 최종 구조는 [참여·주문 DB 설계](order-schema.md)를 따른다(Task 5-2a).
 - `unit_price`는 `menu.base_price`와 옵션 `extra_price`의 합으로 저장 시점에 계산한다. 옵션 행의 합과 같다는 조건은 DB가 보장하지 않으며 같은 트랜잭션의 서비스 로직과 테스트가 보장한다. `recruitment.ordered_quantity`와 같은 통제된 중복이다.
 
 ### 5.4 같은 지점 메뉴만 주문 (참여·주문 Task)
@@ -387,7 +388,7 @@ Flyway는 스키마(V3)만 관리하고, 카페·메뉴 데이터는 SQL 파일�
 
 ### 8.4 정합성 점검 SQL
 
-`backend/sql/check-cafe-menu.sql`의 6개 쿼리는 다른 행의 개수와 비교하는 규칙이라 DB 제약으로 막을 수 없는 것들이다.
+`backend/sql/check-cafe-menu.sql`의 7개 쿼리는 다른 행과 비교하는 규칙이라 DB 제약으로 막을 수 없는 것들이다.
 
 | # | 점검 | 문제 |
 |---|---|---|
@@ -397,6 +398,7 @@ Flyway는 스키마(V3)만 관리하고, 카페·메뉴 데이터는 SQL 파일�
 | 4 | 판매 중단인데 기본값인 옵션 | 데이터 실수 |
 | 5 | 기본 옵션이 없는 필수 단일 그룹 | 화면에서 처음 선택할 값이 없다 |
 | 6 | 최대 선택 개수 > 활성 옵션 수 (활성 옵션이 있을 때) | 옵션을 판매 중단한 뒤 최대값을 고치지 않았다 |
+| 7 | 기본 가격 + 고를 수 있는 가장 비싼 옵션 조합(그룹마다 추가 가격이 큰 활성 옵션을 최대 선택 개수만큼) > 2147483647 | 주문 품목의 한 잔 가격(INT)에 저장할 수 없다. 주문하면 400 `ORDER_PRICE_OUT_OF_RANGE` (Task 5-3) |
 
 ## 9. Flyway DDL 설계
 

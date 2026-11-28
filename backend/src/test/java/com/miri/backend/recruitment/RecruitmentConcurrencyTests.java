@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Callable;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -144,7 +143,7 @@ class RecruitmentConcurrencyTests {
 	@ValueSource(strings = { "close", "update" })
 	void judgesByTimeAfterAcquiringLock(String action) throws Exception {
 		TransactionTemplate transactionTemplate = new TransactionTemplate(transactionManager);
-		CountDownLatch release = RecruitmentLockSupport.holdLock(executor, transactionTemplate, recruitmentRepository,
+		RecruitmentLockSupport.HeldLock held = RecruitmentLockSupport.holdLock(executor, transactionTemplate, recruitmentRepository,
 				recruitmentId);
 		Future<?> waiting = executor.submit(() -> action.equals("close")
 				? recruitmentService.close(hostId, recruitmentId)
@@ -152,7 +151,8 @@ class RecruitmentConcurrencyTests {
 		RecruitmentLockSupport.awaitLockWait(mysql, waiting);
 
 		CLOCK.set(DEADLINE);
-		release.countDown();
+		// 잠금을 쥔 트랜잭션이 정상 종료했는지도 확인한다.
+		held.release();
 
 		assertThatThrownBy(() -> waiting.get(30, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class)
 				.cause().isInstanceOf(BusinessException.class).extracting("errorCode")

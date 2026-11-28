@@ -162,7 +162,23 @@ class CafeMenuSqlScriptTests {
 		List<Integer> problems = checks().stream().map(check -> jdbcTemplate.queryForList(check).size()).toList();
 
 		// 1: 최소 선택 개수 미달, 5: 필수 단일 그룹의 기본값 없음
-		assertThat(problems).containsExactly(1, 0, 0, 0, 1, 0);
+		assertThat(problems).containsExactly(1, 0, 0, 0, 1, 0, 0);
+	}
+
+	// 7번 점검: 기본 가격 + 가장 비싼 옵션 조합이 INT를 넘는 메뉴를 찾는다. 정확히 INT 최댓값은 허용한다.
+	@Test
+	void integrityChecksDetectPriceOverflow() throws Exception {
+		assertSucceeded(runSample());
+		// 아메리카노(902001): 온도 ICE 500 + 사이즈 라지 1000 + 샷 2샷 1000 = 옵션 최대 2500
+		jdbcTemplate.update("UPDATE menu SET base_price = ? WHERE id = 902001", Integer.MAX_VALUE - 2500);
+		String check = checks().get(6);
+
+		assertThat(jdbcTemplate.queryForList(check)).isEmpty();
+
+		jdbcTemplate.update("UPDATE menu SET base_price = ? WHERE id = 902001", Integer.MAX_VALUE - 2499);
+
+		assertThat(jdbcTemplate.queryForList(check)).singleElement()
+				.satisfies(row -> assertThat(row).containsEntry("menu_id", 902001L));
 	}
 
 	private ExecResult runSample() throws IOException, InterruptedException {

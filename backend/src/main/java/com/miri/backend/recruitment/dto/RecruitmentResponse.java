@@ -29,8 +29,10 @@ public record RecruitmentResponse(
 		@Nullable String cancelReason) {
 
 	public static RecruitmentResponse of(Recruitment recruitment, ViewerRole viewerRole, Instant now) {
-		// 취소 사유는 담당자에게만 보인다. 참여자 공개는 참여·주문 Task에서 추가한다.
-		String cancelReason = viewerRole == ViewerRole.HOST ? recruitment.getCancelReason() : null;
+		// 취소 사유는 담당자와 참여자에게만 보인다(권한표 5장). 취소 상태가 아니면 값이 없다.
+		String cancelReason = viewerRole == ViewerRole.HOST || viewerRole == ViewerRole.PARTICIPANT
+				? recruitment.getCancelReason()
+				: null;
 		return new RecruitmentResponse(recruitment.getId(), recruitment.getTitle(),
 				CafeSummary.from(recruitment.getCafe()), recruitment.getPickupPlace(), recruitment.getDeadlineAt(),
 				recruitment.getExpectedReturnAt(), recruitment.getMaxQuantity(), recruitment.getOrderedQuantity(),
@@ -39,9 +41,9 @@ public record RecruitmentResponse(
 				recruitment.closedAtView(now), recruitment.getCancelledAt(), cancelReason);
 	}
 
-	/** 참여·주문 Task에서 PARTICIPANT를 추가한다. 화면 표시용이며 서버는 요청마다 권한을 다시 검사한다. */
+	/** 화면 표시용이며 서버는 요청마다 권한을 다시 검사한다. 담당자는 본인 주문이 있어도 HOST다. */
 	public enum ViewerRole {
-		GUEST, MEMBER, HOST
+		GUEST, MEMBER, PARTICIPANT, HOST
 	}
 
 }

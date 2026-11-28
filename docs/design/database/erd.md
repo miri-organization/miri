@@ -96,17 +96,17 @@ erDiagram
         bigint participation_id FK
         bigint menu_id FK
         string menu_name "주문 시점 스냅샷"
+        int base_price "주문 시점 기본 가격"
         int unit_price "주문 시점 한 잔 가격"
         int quantity
-        int actual_quantity "NULL = 미확인"
-        string shortage_reason "NULL 허용"
+        int actual_quantity "구매 Task에서 추가"
+        string shortage_reason "구매 Task에서 추가"
         datetime created_at
         datetime updated_at
     }
     ORDER_ITEM_OPTION {
-        bigint id PK
-        bigint order_item_id FK "UK(order_item, option)"
-        bigint menu_option_id FK
+        bigint order_item_id PK, FK "PK(order_item, option)"
+        bigint menu_option_id PK, FK
         string group_name "스냅샷"
         string option_name "스냅샷"
         int extra_price "스냅샷"

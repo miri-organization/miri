@@ -17,6 +17,7 @@ import com.miri.backend.global.error.BusinessException;
 import com.miri.backend.global.error.ErrorCode;
 import com.miri.backend.member.domain.Member;
 import com.miri.backend.member.repository.MemberRepository;
+import com.miri.backend.participation.repository.ParticipationRepository;
 import com.miri.backend.recruitment.domain.Recruitment;
 import com.miri.backend.recruitment.domain.RecruitmentContent;
 import com.miri.backend.recruitment.domain.RecruitmentPolicy;
@@ -48,6 +49,8 @@ public class RecruitmentService {
 	private final CafeRepository cafeRepository;
 
 	private final MemberRepository memberRepository;
+
+	private final ParticipationRepository participationRepository;
 
 	private final Clock clock;
 
@@ -97,15 +100,22 @@ public class RecruitmentService {
 		if (cafeChanged) {
 			cafe = activeCafe(request.cafeId());
 			// M7: 주문이 하나라도 있으면 기존 주문이 이전 카페의 메뉴를 가리키게 된다.
-			// 참여·주문 Task 전까지 ordered_quantity는 항상 0이다.
+			// 참여에는 품목이 항상 1개 이상이고 ordered_quantity는 품목 변경과 같은 트랜잭션에서 갱신되므로 주문 존재와 같다.
 			if (recruitment.getOrderedQuantity() > 0) {
 				throw new BusinessException(ErrorCode.CAFE_CANNOT_BE_CHANGED);
 			}
 		}
+		// BP-06: 담당자 외 참여자가 있으면 장소 변경과 마감 단축을 막는다. 바뀐 항목만 검사한다.
+		boolean placeChanged = !content.pickupPlace().equals(recruitment.getPickupPlace());
+		boolean deadlineShortened = content.deadlineAt().isBefore(recruitment.getDeadlineAt());
+		if ((placeChanged || deadlineShortened)
+				&& participationRepository.existsByRecruitmentIdAndMemberIdNot(recruitmentId, memberId)) {
+			throw new BusinessException(
+					placeChanged ? ErrorCode.RECRUITMENT_HAS_PARTICIPANTS : ErrorCode.DEADLINE_CANNOT_BE_SHORTENED);
+		}
 		if (content.maxQuantity() < recruitment.getOrderedQuantity()) {
 			throw new BusinessException(ErrorCode.MAX_QUANTITY_BELOW_ORDERED);
 		}
-		// 다른 참여자가 있을 때의 장소 변경·마감 단축 제한은 참여·주문 Task에서 추가한다.
 		recruitment.update(cafe, content);
 		return RecruitmentResponse.of(recruitment, ViewerRole.HOST, now);
 	}
@@ -152,11 +162,16 @@ public class RecruitmentService {
 				.orElseThrow(() -> new BusinessException(ErrorCode.INVALID_CAFE));
 	}
 
-	private static ViewerRole viewerRole(Recruitment recruitment, @Nullable Long viewerId) {
+	private ViewerRole viewerRole(Recruitment recruitment, @Nullable Long viewerId) {
 		if (viewerId == null) {
 			return ViewerRole.GUEST;
 		}
-		return recruitment.isHostedBy(viewerId) ? ViewerRole.HOST : ViewerRole.MEMBER;
+		if (recruitment.isHostedBy(viewerId)) {
+			return ViewerRole.HOST;
+		}
+		return participationRepository.existsByRecruitmentIdAndMemberId(recruitment.getId(), viewerId)
+				? ViewerRole.PARTICIPANT
+				: ViewerRole.MEMBER;
 	}
 
 	/** DATETIME(6)에 맞춰 마이크로초로 자른다. Auditing과 같은 정밀도다. */
