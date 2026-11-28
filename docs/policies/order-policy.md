@@ -46,7 +46,7 @@
 | 7 | 늘어나는 줄의 메뉴: 존재, 메뉴·카테고리 판매 중, 모집글의 카페 소속 | 400 `INVALID_MENU` |
 | 7 | 옵션: 그 메뉴의 판매 중인 옵션 | 400 `INVALID_MENU_OPTION` |
 | 7 | 그룹별 선택 개수가 최소·최대 사이 | 400 `INVALID_OPTION_SELECTION` |
-| 7 | 한 잔 가격(기본 가격 + 옵션 추가 가격)이 INT 범위 이하 | 400 `ORDER_PRICE_OUT_OF_RANGE` (Task 5-3) |
+| 7 | 새 조합의 현재 한 잔 가격(기본 가격 + 옵션 추가 가격)이 INT 범위 이하. 기존 조합은 스냅샷 가격을 쓰므로 검사하지 않는다(P4) | 400 `ORDER_PRICE_OUT_OF_RANGE` (Task 5-3) |
 | 8 | 정원: 현재 주문 수량 − 내 기존 합계 + 내 새 합계 ≤ 최대 수량 | 409 `ORDER_QUANTITY_EXCEEDED` |
 
 - 한 잔 가격은 `order_item.unit_price`(INT)에 저장한다. 카탈로그 가격 조합이 이 범위를 넘으면 처리되지 않은 예외(500) 대신 400 `ORDER_PRICE_OUT_OF_RANGE`로 거부한다. 카탈로그 적재 시 `check-cafe-menu.sql` 7번 점검으로 미리 찾는다. 품목 금액과 합계는 `long`으로 계산해 응답한다.

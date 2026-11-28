@@ -262,6 +262,42 @@ class ParticipationApiTests {
 		assertConsistent();
 	}
 
+	// 가격이 올라 현재 카탈로그로는 INT를 넘어도 기존 조합은 저장된 스냅샷을 쓰므로 수량을 늘릴 수 있다(P4).
+	// 같은 가격으로 새 조합을 만들면 여전히 400이다.
+	@Test
+	void increasesExistingCombinationAfterCatalogPriceExceedsStorageRange() throws Exception {
+		CafeMenuFixture cafes = new CafeMenuFixture(jdbcTemplate);
+		cafes.menu(104, 10, "비싼 메뉴", Integer.MAX_VALUE - 500, 4, true);
+		cafes.group(1040, 104, "추가", 0, 1, 0);
+		cafes.option(5040, 1040, "500원", 500, false, 0, true);
+		putOrder(leeId, order(item(104, 1, 5040))).andExpect(status().isOk());
+		jdbcTemplate.update("UPDATE menu_option SET extra_price = 501 WHERE id = 5040");
+
+		putOrder(leeId, order(item(104, 2, 5040))).andExpectAll(
+				status().isOk(),
+				jsonPath("$.items[0].unitPrice").value(Integer.MAX_VALUE),
+				jsonPath("$.items[0].options[0].extraPrice").value(500),
+				jsonPath("$.items[0].quantity").value(2),
+				jsonPath("$.expectedAmount").value(2L * Integer.MAX_VALUE));
+		putOrder(parkId, order(item(104, 1, 5040))).andExpectAll(error(400, "ORDER_PRICE_OUT_OF_RANGE"));
+
+		assertThat(count("participation")).isEqualTo(1);
+		assertThat(orderedQuantity()).isEqualTo(2);
+		assertConsistent();
+	}
+
+	// 기존 조합의 수량을 늘릴 때도 메뉴·옵션 유효성은 다시 검사한다.
+	@Test
+	void revalidatesExistingCombinationOnIncreaseEvenWithStoredSnapshot() throws Exception {
+		putOrder(leeId, order(item(100, 1, 5000))).andExpect(status().isOk());
+		jdbcTemplate.update("UPDATE menu_option SET is_active = FALSE WHERE id = 5000");
+
+		putOrder(leeId, order(item(100, 2, 5000))).andExpectAll(error(400, "INVALID_MENU_OPTION"));
+
+		assertThat(orderedQuantity()).isEqualTo(1);
+		assertConsistent();
+	}
+
 	// 한 줄이라도 거부되면 기존 주문은 그대로다.
 	@Test
 	void keepsPreviousOrderWhenAnyLineFails() throws Exception {

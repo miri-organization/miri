@@ -73,7 +73,7 @@ public class ParticipationService {
 			}
 			choices = orderCatalog.load(growing.stream().map(OrderLine::menuId).distinct().toList());
 			for (OrderLine line : growing) {
-				choices.validate(recruitment.getCafe().getId(), line);
+				choices.validate(recruitment.getCafe().getId(), line, !existing.containsKey(line.combination()));
 			}
 		}
 
