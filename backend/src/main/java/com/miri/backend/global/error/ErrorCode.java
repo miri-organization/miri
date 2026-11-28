@@ -26,6 +26,9 @@ public enum ErrorCode {
 	INVALID_MENU_OPTION(HttpStatus.BAD_REQUEST, "선택할 수 없는 옵션입니다."),
 	INVALID_OPTION_SELECTION(HttpStatus.BAD_REQUEST, "옵션 선택 개수를 확인해 주세요."),
 	ORDER_PRICE_OUT_OF_RANGE(HttpStatus.BAD_REQUEST, "주문 금액을 계산할 수 없는 메뉴 조합입니다."),
+	INVALID_ACTUAL_QUANTITY(HttpStatus.BAD_REQUEST, "주문 수량 이하의 유효한 구매 수량을 입력해 주세요."),
+	INVALID_SHORTAGE_REASON(HttpStatus.BAD_REQUEST, "미구매 사유는 줄바꿈 없이 1~100자로 입력해 주세요."),
+	INVALID_PURCHASE_TARGET(HttpStatus.BAD_REQUEST, "이 모집의 주문 품목이 아닙니다."),
 	// 보안 필터의 403 응답(JsonAccessDeniedHandler)과 같은 코드와 문구다.
 	ACCESS_DENIED(HttpStatus.FORBIDDEN, "접근 권한이 없습니다."),
 	CAFE_NOT_FOUND(HttpStatus.NOT_FOUND, "카페를 찾을 수 없습니다."),
@@ -40,6 +43,12 @@ public enum ErrorCode {
 	DEADLINE_CANNOT_BE_SHORTENED(HttpStatus.CONFLICT, "다른 참여자가 있어 마감 시간을 앞당길 수 없습니다."),
 	ORDER_QUANTITY_EXCEEDED(HttpStatus.CONFLICT, "남은 주문 가능 수량을 초과했습니다."),
 	CAFE_NOT_ORDERABLE(HttpStatus.CONFLICT, "판매가 중단된 카페라 주문을 추가할 수 없습니다."),
+	RECRUITMENT_NOT_CLOSED(HttpStatus.CONFLICT, "마감된 모집만 구매를 시작할 수 있습니다."),
+	NO_OTHER_PARTICIPANTS(HttpStatus.CONFLICT, "다른 참여자가 없어 공동 구매를 시작할 수 없습니다."),
+	PURCHASE_NOT_IN_PROGRESS(HttpStatus.CONFLICT, "구매 진행 중인 모집이 아닙니다."),
+	PURCHASE_EXCEPTIONS_EXIST(HttpStatus.CONFLICT, "일부 구매 또는 미구매로 기록된 품목이 있습니다. 덮어쓰려면 확인이 필요합니다."),
+	PURCHASE_RECORDED(HttpStatus.CONFLICT, "실제 구매 결과가 있어 취소할 수 없습니다."),
+	NO_PURCHASE_NOT_CONFIRMED(HttpStatus.CONFLICT, "실제로 구매하지 않았음을 확인해 주세요."),
 	DUPLICATE_EMAIL(HttpStatus.CONFLICT, "이미 사용 중인 이메일입니다."),
 	DUPLICATE_NICKNAME(HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다."),
 	// Spring MVC의 415 응답(GlobalExceptionHandler)과 같은 형식이다.

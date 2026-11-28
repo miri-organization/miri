@@ -113,6 +113,78 @@ class RecruitmentTests {
 	}
 
 	@Test
+	void startsPurchaseAfterManualClose() {
+		Instant closed = CREATED.plusSeconds(60);
+		recruitment.close(closed);
+		Instant now = CREATED.plusSeconds(120);
+
+		recruitment.startPurchase(now, true);
+
+		assertThat(recruitment.getStatus()).isEqualTo(RecruitmentStatus.PURCHASING);
+		assertThat(recruitment.getPurchaseStartedAt()).isEqualTo(now);
+		assertThat(recruitment.getClosedAt()).isEqualTo(closed);
+	}
+
+	// 시간 마감 뒤의 구매 시작은 마감 기록을 함께 남긴다(모집 정책 4.2).
+	@Test
+	void recordsTimeCloseWhenStartingPurchase() {
+		recruitment.startPurchase(DEADLINE, true);
+
+		assertThat(recruitment.getStatus()).isEqualTo(RecruitmentStatus.PURCHASING);
+		assertThat(recruitment.getClosedAt()).isEqualTo(DEADLINE);
+		assertThat(recruitment.getPurchaseStartedAt()).isEqualTo(DEADLINE);
+	}
+
+	@Test
+	void rejectsPurchaseStartBeforeDeadline() {
+		assertRejected(() -> recruitment.startPurchase(DEADLINE.minusNanos(1000), true), ErrorCode.RECRUITMENT_NOT_CLOSED);
+		assertThat(recruitment.getStatus()).isEqualTo(RecruitmentStatus.OPEN);
+		assertThat(recruitment.getClosedAt()).isNull();
+	}
+
+	// 상태를 먼저 검사한다. 상태가 맞을 때만 참여자 조건을 본다.
+	@ParameterizedTest
+	@EnumSource(value = RecruitmentStatus.class, names = { "PURCHASING", "PURCHASE_CONFIRMED", "COMPLETED", "CANCELLED" })
+	void rejectsPurchaseStartInOtherStates(RecruitmentStatus status) {
+		ReflectionTestUtils.setField(recruitment, "status", status);
+
+		assertRejected(() -> recruitment.startPurchase(DEADLINE, false), ErrorCode.RECRUITMENT_NOT_CLOSED);
+		assertThat(recruitment.getStatus()).isEqualTo(status);
+		assertThat(recruitment.getPurchaseStartedAt()).isNull();
+	}
+
+	@Test
+	void rejectsPurchaseStartWithoutOtherParticipants() {
+		assertRejected(() -> recruitment.startPurchase(DEADLINE, false), ErrorCode.NO_OTHER_PARTICIPANTS);
+		assertThat(recruitment.getStatus()).isEqualTo(RecruitmentStatus.OPEN);
+		assertThat(recruitment.getClosedAt()).isNull();
+	}
+
+	@Test
+	void cancelsPurchasingAndKeepsPurchaseStart() {
+		recruitment.startPurchase(DEADLINE, true);
+		Instant now = DEADLINE.plusSeconds(600);
+
+		recruitment.cancelPurchasing("카페 휴무", now);
+
+		assertThat(recruitment.getStatus()).isEqualTo(RecruitmentStatus.CANCELLED);
+		assertThat(recruitment.getCancelReason()).isEqualTo("카페 휴무");
+		assertThat(recruitment.getCancelledAt()).isEqualTo(now);
+		assertThat(recruitment.getPurchaseStartedAt()).isEqualTo(DEADLINE);
+		assertThat(recruitment.getClosedAt()).isEqualTo(DEADLINE);
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = RecruitmentStatus.class, names = { "OPEN", "CLOSED", "PURCHASE_CONFIRMED", "COMPLETED", "CANCELLED" })
+	void requiresPurchasingForPurchaseActions(RecruitmentStatus status) {
+		ReflectionTestUtils.setField(recruitment, "status", status);
+
+		assertRejected(() -> recruitment.requirePurchasing(CREATED), ErrorCode.PURCHASE_NOT_IN_PROGRESS);
+		assertRejected(() -> recruitment.cancelPurchasing("사유", CREATED), ErrorCode.RECRUITMENT_CANNOT_BE_CANCELLED);
+		assertThat(recruitment.getStatus()).isEqualTo(status);
+	}
+
+	@Test
 	void requiresOpenStateForUpdate() {
 		recruitment.requireOpen(DEADLINE.minusSeconds(1));
 

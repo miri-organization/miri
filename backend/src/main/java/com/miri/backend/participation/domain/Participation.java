@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.util.Assert;
 
 import com.miri.backend.global.entity.BaseTimeEntity;
@@ -13,6 +14,7 @@ import com.miri.backend.member.domain.Member;
 import com.miri.backend.recruitment.domain.Recruitment;
 
 import jakarta.persistence.CascadeType;
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
@@ -48,6 +50,17 @@ public class Participation extends BaseTimeEntity {
 	@JoinColumn(name = "member_id", nullable = false, updatable = false)
 	private Member member;
 
+	/**
+	 * 담당자가 직접 입력하는 요청 금액(G2). NULL은 미입력이고 담당자 본인은 항상 NULL이다(I7).
+	 * 전량 미구매 참여자의 자동 0원은 저장하지 않고 계산하며, 확정 시에만 0을 저장한다(G3).
+	 */
+	@Column(name = "requested_amount")
+	private @Nullable Integer requestedAmount;
+
+	/** 금액이 입력된 뒤 실제 수량이 바뀌어 다시 확인해야 하는지(G4). 금액이 없으면 항상 false다. */
+	@Column(name = "amount_recheck_required", nullable = false)
+	private boolean amountRecheckRequired;
+
 	@OneToMany(mappedBy = "participation", cascade = CascadeType.ALL, orphanRemoval = true)
 	@OrderBy("id")
 	private List<OrderItem> items = new ArrayList<>();
@@ -73,6 +86,48 @@ public class Participation extends BaseTimeEntity {
 
 	public long expectedAmount() {
 		return items.stream().mapToLong(OrderItem::lineAmount).sum();
+	}
+
+	/** 품목이 모두 미구매(0)로 확인됐는지. 비담당 참여자이면 자동 0원 대상이다(PAY-09). */
+	public boolean isFullyUnpurchased() {
+		return !items.isEmpty() && items.stream().allMatch(item -> item.purchaseResult() == PurchaseResult.NOT_PURCHASED);
+	}
+
+	/** 일부 구매나 미구매로 기록된 품목이 있는지(BP-11). */
+	public boolean hasPurchaseExceptions() {
+		return items.stream().anyMatch(item -> item.purchaseResult().isException());
+	}
+
+	/**
+	 * 이 참여의 품목에 실제 구매 수량과 사유를 기록하고 금액 상태를 갱신한다. 모집이 구매 진행 중인지는 호출 전에 검사해야 한다.
+	 */
+	public void recordPurchase(OrderItem item, int actualQuantity, @Nullable String shortageReason) {
+		Assert.isTrue(items.contains(item), "item must belong to this participation");
+		boolean changed = item.recordPurchase(actualQuantity, shortageReason);
+		afterPurchaseChange(changed);
+	}
+
+	/** 모든 품목을 정상 구매로 기록한다(BP-11). 예외 결과를 덮어써도 되는지는 호출 전에 확인해야 한다. */
+	public void applyNormalPurchase() {
+		boolean changed = false;
+		for (OrderItem item : items) {
+			changed |= item.recordPurchase(item.getQuantity(), null);
+		}
+		afterPurchaseChange(changed);
+	}
+
+	/**
+	 * 전량 미구매가 되면 입력 금액과 재확인 표시를 지운다(보완 1). 다시 구매가 생기면 금액이 비어 있으므로 재입력이 필요하다(PAY-11).
+	 * 그 밖에는 금액이 입력된 상태에서 수량이 바뀌면 재확인을 표시한다(G4). 담당자는 금액이 없으므로 바뀌지 않는다.
+	 */
+	private void afterPurchaseChange(boolean quantityChanged) {
+		if (isFullyUnpurchased()) {
+			this.requestedAmount = null;
+			this.amountRecheckRequired = false;
+		}
+		else if (quantityChanged && requestedAmount != null) {
+			this.amountRecheckRequired = true;
+		}
 	}
 
 	/**
