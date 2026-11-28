@@ -95,6 +95,13 @@ public class Recruitment extends BaseTimeEntity {
 	@Column(name = "cancelled_at")
 	private @Nullable Instant cancelledAt;
 
+	/** 현재 공지 하나(NTC-05). 본문과 수정 시각은 함께 있거나 함께 없다(V7 CHECK). */
+	@Column(name = "notice_body", length = 500)
+	private @Nullable String noticeBody;
+
+	@Column(name = "notice_updated_at")
+	private @Nullable Instant noticeUpdatedAt;
+
 	private Recruitment(Member host, Cafe cafe, RecruitmentContent content) {
 		Assert.notNull(host, "host must not be null");
 		this.host = host;
@@ -244,6 +251,40 @@ public class Recruitment extends BaseTimeEntity {
 	/** 구매 결과와 금액이 확정된 상태. 참여자에게 구매 결과를 공개한다(권한표 5장). */
 	public boolean isPurchaseConfirmed() {
 		return status == RecruitmentStatus.PURCHASE_CONFIRMED || status == RecruitmentStatus.COMPLETED;
+	}
+
+	/** 완료·취소된 모집은 공지와 복귀 시각을 바꿀 수 없다(NTC-04, 권한표 9.1, H5). */
+	public void requireNotEnded(Instant now) {
+		RecruitmentStatus current = statusAt(now);
+		if (current == RecruitmentStatus.COMPLETED || current == RecruitmentStatus.CANCELLED) {
+			throw new BusinessException(ErrorCode.RECRUITMENT_ENDED);
+		}
+	}
+
+	/** 공지를 교체한다. 같은 내용이어도 수정 시각을 갱신한다(K6). 내용은 {@link RecruitmentPolicy#notice}로 검증한 값이다. */
+	public void updateNotice(String body, Instant now) {
+		Assert.hasText(body, "body must not be blank");
+		requireNotEnded(now);
+		this.noticeBody = body;
+		this.noticeUpdatedAt = now;
+	}
+
+	/**
+	 * 예상 복귀 시각을 바꾼다(H6, H7). 잠금 뒤의 현재 시각으로 논리 상태를 정하고 그에 맞는 범위를 검사한다.
+	 * OPEN은 수정 API와 같은 R2 규칙이고, 마감 이후는 실제 마감 시각(수동 마감은 closed_at, 시간 마감은 deadline_at) 기준이다.
+	 * 상태 전이가 아니므로 시간 마감을 기록하지 않는다.
+	 */
+	public void changeExpectedReturn(Instant expectedReturnAt, Instant now) {
+		requireNotEnded(now);
+		if (statusAt(now) == RecruitmentStatus.OPEN) {
+			RecruitmentPolicy.expectedReturn(deadlineAt, expectedReturnAt);
+		}
+		else {
+			Instant actualClosedAt = closedAtView(now);
+			Assert.state(actualClosedAt != null, "closed recruitment must have an actual close time");
+			RecruitmentPolicy.expectedReturnAfterClose(actualClosedAt, expectedReturnAt, now);
+		}
+		this.expectedReturnAt = expectedReturnAt;
 	}
 
 	private void apply(Cafe cafe, RecruitmentContent content) {

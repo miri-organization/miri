@@ -17,7 +17,7 @@ V4는 [V4__create_recruitment.sql](../../../backend/src/main/resources/db/migrat
 | 구분 | 컬럼 |
 |---|---|
 | V4에서 생성 | 모집 정보, 정원, 상태, 마감·취소 기록 (2장) |
-| 이후 Task에서 추가 | 공지(`notice_body`, `notice_updated_at`). 구매(`purchase_started_at`, `confirmed_at`, `completed_at`)는 V6에서 추가([구매 DB 설계](purchase-schema.md)) |
+| 이후 Task에서 추가 | 구매(`purchase_started_at`, `confirmed_at`, `completed_at`)는 V6([구매 DB 설계](purchase-schema.md)), 공지(`notice_body`, `notice_updated_at`)는 V7(12장) |
 | 2차 마일스톤 | 영수증·AI 관련(`confirm_path`, `analysis_usage`). 1차 MVP는 수동 확인만 있다 |
 
 **확정 (S1, 모집 정책 R10):** 이번 Task에 필요한 컬럼만 만든다. 공지와 구매 컬럼의 타입과 값(Q7, Q8)이 아직 정해지지 않았기 때문이다. 논리 모델의 컬럼 구성은 바꾸지 않고 해당 Task에서 `ALTER TABLE ... ADD COLUMN`으로 추가한다. 대안은 논리 모델의 컬럼을 지금 모두 만드는 것이다. 마이그레이션이 하나로 끝나지만 미정인 타입을 지금 정해야 한다.
@@ -222,3 +222,43 @@ CREATE TABLE recruitment (
 | 잠금 대기 중 마감 시각 경과 | 잠금 뒤의 시각으로 판정해 409, 상태 저장 없음. 시각을 잠금 전에 읽도록 바꾸면 이 테스트가 실패함을 확인 | `RecruitmentConcurrencyTests` |
 | 잠금 대기 초과 | `CannotAcquireLockException` → 503 `SERVICE_UNAVAILABLE` | `RecruitmentLockTimeoutTests` |
 | `open` 목록의 실행 계획 | 확인하지 않음 | – |
+
+## 12. V7 공지 컬럼과 내 활동 쿼리 (Task 7-2)
+
+[V7__add_recruitment_notice.sql](../../../backend/src/main/resources/db/migration/V7__add_recruitment_notice.sql)에서 공지 컬럼을 `ALTER TABLE`로 추가한다. 정책은 [공지·내 활동 정책](../../policies/activity-policy.md)이다.
+
+| 컬럼 | 타입 | NULL | 근거 |
+|---|---|---|---|
+| `notice_body` | VARCHAR(500) | O | 현재 공지 하나(NTC-05). 1~500자(H3) |
+| `notice_updated_at` | DATETIME(6) | O | 마지막 등록·수정 시각(NTC-06). 잠금 뒤의 현재 시각을 마이크로초로 자른 값 |
+
+| 제약 | 내용 |
+|---|---|
+| `ck_recruitment_notice` | 공지 본문과 수정 시각이 함께 있거나 함께 없다 |
+
+- 기존 행은 둘 다 NULL이므로 그대로 적용된다. 복귀 시각 변경은 기존 `expected_return_at`을 갱신한다.
+- 일찍 마감한 모집 때문에 "복귀 > 마감" CHECK는 계속 두지 않는다(논리 설계 4장, Q3). 복귀 시각 범위는 서버가 검증한다.
+- 새 인덱스는 만들지 않는다. 내 활동은 `idx_recruitment_host`와 `idx_participation_member`를 쓴다. 실행 계획은 아래 확인 결과에 둔다.
+
+### 12.1 Task 7-2 확인 결과 [실측]
+
+**실행 계획.** 담당자 20명 × 모집 30개(600개), 회원 40명 × 참여 10개(400개)를 커밋하고 `ANALYZE TABLE`로 통계를 갱신한 뒤 JPQL과 같은 모양의 SQL을 `EXPLAIN`했다(`ActivityQueryPlanTests`). 롤백되는 테스트 안에서는 통계가 빈 테이블 기준이라 카페·회원 인덱스를 거치는 다른 계획이 나왔다.
+
+| 쿼리 | 모집(`r`) | 참여(`p`) | 비고 |
+|---|---|---|---|
+| 작성한 모집 목록 | `ref` `idx_recruitment_host`, 30행 | – | 담당자 행 안에서 정렬(filesort). 회원은 `const`, 카페는 PK |
+| 작성한 모집 개수 | `ref` `idx_recruitment_host`, 30행 | – | 상태별 그룹은 임시 테이블 |
+| 참여한 모집 목록 | `eq_ref` `PRIMARY` | `ref` `idx_participation_member`, 10행 | 내 참여 → 모집 PK → 회원 PK |
+| 참여한 모집 개수 | `eq_ref` `PRIMARY` | `ref` `idx_participation_member`, 10행 | 같음 |
+
+- 모집·참여 테이블 모두 전체 스캔(`ALL`)이 없다. 정렬은 회원 한 명의 행(수십 개) 안에서만 일어나므로 새 인덱스를 만들지 않았다.
+
+| 항목 | 결과 | 테스트 |
+|---|---|---|
+| V7 적용과 스키마 검증 | Flyway 이력 1~7, `ddl-auto: validate` 통과, 인덱스 변화 없음 | `ActivitySchemaTests` |
+| 공지 CHECK와 길이 | 본문·시각 중 하나만 있으면 거부, 코드 포인트 500자 허용, 501자 거부 | `ActivitySchemaTests` |
+| 잠금 순서 | 공지·복귀 시각 변경의 첫 SQL이 조인 없는 `for update`, 참여·품목은 읽지 않음 | `NoticeAndReturnApiTests` |
+| 내 활동 쿼리 수 | 4개(목록, 개수, 내 주문 수량, 전달할 음료 없음). 확정·완료 모집이 없으면 3개 | `MyActivityApiTests` |
+| 동시 요청 | 공지 ↔ 픽업 완료, 복귀 시각 변경 ↔ 취소, 복귀 시각 변경 ↔ OPEN 전체 수정(마감 연장으로 후행 변경이 400인 경우 포함, Task 7-3)을 양쪽 잠금 순서로 재현. 잠금 대기 중 마감·변경 기한 경과는 잠금 뒤의 시각으로 판정 | `NoticeAndReturnConcurrencyTests` |
+| 세션·CSRF를 거친 흐름 | 작성 → 주문 → 공지 → 마감 → 복귀 시각 변경 → 내 활동 → 취소 후 내 활동 | `ActivityFlowIntegrationTests` |
+| 전체 빌드 | `./gradlew clean build` 성공, 57개 클래스 870개 테스트 통과. 테스트 컨텍스트 캐시 상한 8로 MySQL 컨테이너 최대 8개, 메모리 최대 약 3.6GiB | 전체 |

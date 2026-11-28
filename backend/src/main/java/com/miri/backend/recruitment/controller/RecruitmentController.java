@@ -6,6 +6,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -16,6 +17,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.miri.backend.global.security.MemberPrincipal;
 import com.miri.backend.recruitment.dto.CancelRequest;
+import com.miri.backend.recruitment.dto.ExpectedReturnRequest;
+import com.miri.backend.recruitment.dto.NoticeRequest;
 import com.miri.backend.recruitment.dto.RecruitmentListResponse;
 import com.miri.backend.recruitment.dto.RecruitmentRequest;
 import com.miri.backend.recruitment.dto.RecruitmentResponse;
@@ -70,6 +73,18 @@ public class RecruitmentController {
 	public RecruitmentResponse cancel(@AuthenticationPrincipal MemberPrincipal principal,
 			@PathVariable Long recruitmentId, @Valid @RequestBody CancelRequest request) {
 		return recruitmentService.cancel(principal.memberId(), recruitmentId, request);
+	}
+
+	@PutMapping("/{recruitmentId}/notice")
+	public RecruitmentResponse updateNotice(@AuthenticationPrincipal MemberPrincipal principal,
+			@PathVariable Long recruitmentId, @Valid @RequestBody NoticeRequest request) {
+		return recruitmentService.updateNotice(principal.memberId(), recruitmentId, request);
+	}
+
+	@PatchMapping("/{recruitmentId}/expected-return")
+	public RecruitmentResponse changeExpectedReturn(@AuthenticationPrincipal MemberPrincipal principal,
+			@PathVariable Long recruitmentId, @Valid @RequestBody ExpectedReturnRequest request) {
+		return recruitmentService.changeExpectedReturn(principal.memberId(), recruitmentId, request);
 	}
 
 }

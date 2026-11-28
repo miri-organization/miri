@@ -1,6 +1,6 @@
 # MIRI 백엔드
 
-Spring Boot 기반 API 서버입니다. 현재 회원 기능(회원가입, 세션 로그인·로그아웃, 내 정보 조회, 닉네임 변경), 카페·메뉴 조회 API, 모집 API(작성, 목록, 상세, 수정, 마감, 취소), 참여·주문 API(내 주문 저장·철회·조회, 담당자 주문 취합), 구매 API(구매 시작, 실제 구매 수량·사유 저장, 정상 구매 일괄 반영, 요청 금액 저장, 수동 구매 확정, 픽업 완료, PURCHASING 취소, 담당자 구매 시트, 확정 이후 참여자 구매 결과 공개)를 구현했습니다.
+Spring Boot 기반 API 서버입니다. 현재 회원 기능(회원가입, 세션 로그인·로그아웃, 내 정보 조회, 닉네임 변경), 카페·메뉴 조회 API, 모집 API(작성, 목록, 상세, 수정, 마감, 취소), 참여·주문 API(내 주문 저장·철회·조회, 담당자 주문 취합), 구매 API(구매 시작, 실제 구매 수량·사유 저장, 정상 구매 일괄 반영, 요청 금액 저장, 수동 구매 확정, 픽업 완료, PURCHASING 취소, 담당자 구매 시트, 확정 이후 참여자 구매 결과 공개), 담당자 공지, 마감 이후 예상 복귀 시각 변경, 내 활동(작성·참여한 모집)을 구현했습니다.
 
 ## 기술 스택
 
@@ -75,6 +75,7 @@ MySQL 중지는 `docker compose stop`입니다. `docker compose down -v`는 로�
 | V4 | `recruitment` |
 | V5 | `participation`, `order_item`, `order_item_option` |
 | V6 | 구매 컬럼 추가: `recruitment`의 구매 시각 3개, `participation`의 요청 금액·재확인, `order_item`의 실제 수량·사유 |
+| V7 | 공지 컬럼 추가: `recruitment.notice_body`, `notice_updated_at` |
 
 ## 개발용 카페·메뉴 샘플 데이터
 
@@ -134,6 +135,7 @@ Docker가 실행 중이어야 합니다. 로컬 MySQL(Compose)은 켜지 않아�
 
 - DB가 필요한 테스트는 `@Import(TestcontainersConfiguration.class)`를 붙입니다. 테스트 컨텍스트가 `mysql:8.4.13` 컨테이너를 띄우고 `@ServiceConnection`이 접속 정보를 주입합니다.
 - 처음 실행할 때 이미지를 내려받으므로 시간이 걸립니다.
+- 설정이 다른 테스트 컨텍스트마다 컨테이너가 하나씩 뜹니다. `src/test/resources/spring.properties`의 `spring.test.context.cache.maxSize=8`로 캐시하는 컨텍스트 수를 줄여, 오래 쓰지 않은 컨텍스트와 그 컨테이너를 닫습니다. 기본값(32)으로 두면 전체 테스트 중 컨테이너가 20개 넘게 쌓여 Docker 메모리(8GB)가 부족해지고 컨테이너 기동 시간 초과가 납니다.
 
 ### 개발 DB와 테스트 DB 분리
 
@@ -158,6 +160,7 @@ Docker가 실행 중이어야 합니다. 로컬 MySQL(Compose)은 켜지 않아�
 
 ```text
 com.miri.backend
+├── activity        내 활동 조회 (controller, domain, dto, service)
 ├── cafe            카페·메뉴 조회 (controller, domain, dto, repository, service)
 ├── participation   참여와 주문 저장·철회·조회 (controller, domain, dto, repository, service)
 ├── purchase        구매 시작, 실제 구매 수량, 일괄 반영, 요청 금액, 확정, 픽업 완료, 구매 시트 (controller, domain, dto, service)

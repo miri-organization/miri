@@ -247,6 +247,81 @@ class RecruitmentTests {
 		assertThat(recruitment.getStatus()).isEqualTo(status);
 	}
 
+	// ── 공지와 복귀 시각 (Task 7-2) ──
+
+	@ParameterizedTest
+	@EnumSource(value = RecruitmentStatus.class, names = { "OPEN", "CLOSED", "PURCHASING", "PURCHASE_CONFIRMED" })
+	void updatesNoticeBeforeEnd(RecruitmentStatus status) {
+		ReflectionTestUtils.setField(recruitment, "status", status);
+
+		recruitment.updateNotice("공지", CREATED);
+		recruitment.updateNotice("공지", CREATED.plusSeconds(60));
+
+		assertThat(recruitment.getNoticeBody()).isEqualTo("공지");
+		// K6: 같은 내용이어도 수정 시각을 갱신한다.
+		assertThat(recruitment.getNoticeUpdatedAt()).isEqualTo(CREATED.plusSeconds(60));
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = RecruitmentStatus.class, names = { "COMPLETED", "CANCELLED" })
+	void rejectsNoticeAndReturnChangeAfterEnd(RecruitmentStatus status) {
+		ReflectionTestUtils.setField(recruitment, "status", status);
+
+		assertRejected(() -> recruitment.updateNotice("공지", CREATED), ErrorCode.RECRUITMENT_ENDED);
+		assertRejected(() -> recruitment.changeExpectedReturn(DEADLINE.plusSeconds(60), CREATED),
+				ErrorCode.RECRUITMENT_ENDED);
+		assertThat(recruitment.getNoticeBody()).isNull();
+		assertThat(recruitment.getExpectedReturnAt()).isEqualTo(DEADLINE.plusSeconds(1800));
+	}
+
+	// OPEN은 수정 API와 같은 R2 규칙이다.
+	@Test
+	void changesReturnBeforeDeadlineWithOpenRule() {
+		recruitment.changeExpectedReturn(DEADLINE.plusSeconds(1), CREATED);
+		assertThat(recruitment.getExpectedReturnAt()).isEqualTo(DEADLINE.plusSeconds(1));
+
+		assertRejected(() -> recruitment.changeExpectedReturn(DEADLINE, CREATED), ErrorCode.INVALID_EXPECTED_RETURN);
+	}
+
+	// 수동 마감은 closed_at이 실제 마감 시각이다. 마감 시각보다 이른 복귀도 현재 이후면 허용한다(Q3).
+	@Test
+	void changesReturnAfterManualCloseFromClosedAt() {
+		Instant closed = CREATED.plusSeconds(60);
+		recruitment.close(closed);
+		Instant now = closed.plusSeconds(60);
+
+		recruitment.changeExpectedReturn(now.plusSeconds(1), now);
+		assertThat(recruitment.getExpectedReturnAt()).isBefore(DEADLINE);
+		recruitment.changeExpectedReturn(closed.plus(java.time.Duration.ofHours(24)), now);
+
+		assertRejected(() -> recruitment.changeExpectedReturn(closed.plus(java.time.Duration.ofHours(24)).plusSeconds(1),
+				now), ErrorCode.INVALID_EXPECTED_RETURN);
+		assertRejected(() -> recruitment.changeExpectedReturn(now, now), ErrorCode.INVALID_EXPECTED_RETURN);
+	}
+
+	// 시간 마감은 closed_at이 NULL이므로 deadline_at이 실제 마감 시각이다. 상태 전이가 아니므로 마감을 기록하지 않는다.
+	@Test
+	void changesReturnAfterTimeCloseFromDeadline() {
+		Instant now = DEADLINE.plusSeconds(60);
+
+		recruitment.changeExpectedReturn(DEADLINE.plus(java.time.Duration.ofHours(24)), now);
+
+		assertThat(recruitment.getExpectedReturnAt()).isEqualTo(DEADLINE.plus(java.time.Duration.ofHours(24)));
+		assertThat(recruitment.getStatus()).isEqualTo(RecruitmentStatus.OPEN);
+		assertThat(recruitment.getClosedAt()).isNull();
+		assertRejected(() -> recruitment.changeExpectedReturn(DEADLINE.plus(java.time.Duration.ofHours(24)).plusSeconds(1),
+				now), ErrorCode.INVALID_EXPECTED_RETURN);
+	}
+
+	// 보완: 실제 마감 후 24시간이 지나면 변경할 수 없다.
+	@Test
+	void rejectsReturnChangeAfterWindow() {
+		Instant now = DEADLINE.plus(java.time.Duration.ofHours(24));
+
+		assertRejected(() -> recruitment.changeExpectedReturn(now.plusSeconds(60), now), ErrorCode.INVALID_EXPECTED_RETURN);
+		assertThat(recruitment.getExpectedReturnAt()).isEqualTo(DEADLINE.plusSeconds(1800));
+	}
+
 	@Test
 	void requiresOpenStateForUpdate() {
 		recruitment.requireOpen(DEADLINE.minusSeconds(1));

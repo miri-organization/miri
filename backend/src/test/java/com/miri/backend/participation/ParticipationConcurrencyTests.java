@@ -206,7 +206,8 @@ class ParticipationConcurrencyTests {
 		participationService.replaceMyOrder(memberId, recruitmentId, order(101L, 1));
 		RecruitmentLockSupport.HeldLock held = RecruitmentLockSupport.holdLock(executor, new TransactionTemplate(transactionManager),
 				recruitmentRepository, recruitmentId);
-		Future<?> waiting = executor.submit(() -> {
+		RecruitmentLockSupport.TrackedRequest<?> waiting = RecruitmentLockSupport.submitTracked(executor,
+				new TransactionTemplate(transactionManager), () -> {
 			if (action.equals("order")) {
 				participationService.replaceMyOrder(memberId, recruitmentId, order(101L, 3));
 			}
@@ -215,7 +216,7 @@ class ParticipationConcurrencyTests {
 			}
 			return null;
 		});
-		RecruitmentLockSupport.awaitLockWait(mysql, waiting);
+		RecruitmentLockSupport.awaitLockWait(mysql, waiting, recruitmentId);
 
 		CLOCK.set(DEADLINE.toInstant());
 		// 잠금을 쥔 트랜잭션이 정상 종료했는지도 확인한다.
