@@ -29,20 +29,33 @@ public record RecruitmentResponse(
 		@Nullable Instant confirmedAt,
 		@Nullable Instant completedAt,
 		@Nullable Instant cancelledAt,
-		@Nullable String cancelReason) {
+		@Nullable String cancelReason,
+		@Nullable Notice notice) {
 
 	public static RecruitmentResponse of(Recruitment recruitment, ViewerRole viewerRole, Instant now) {
 		// 취소 사유는 담당자와 참여자에게만 보인다(권한표 5장). 취소 상태가 아니면 값이 없다.
-		String cancelReason = viewerRole == ViewerRole.HOST || viewerRole == ViewerRole.PARTICIPANT
-				? recruitment.getCancelReason()
-				: null;
+		boolean related = viewerRole == ViewerRole.HOST || viewerRole == ViewerRole.PARTICIPANT;
+		String cancelReason = related ? recruitment.getCancelReason() : null;
+		// 공지는 담당자와 참여자에게만 보인다(NTC-07, BP-18). 공개 기본 정보에 넣지 않는다.
+		Notice notice = related ? Notice.of(recruitment) : null;
 		return new RecruitmentResponse(recruitment.getId(), recruitment.getTitle(),
 				CafeSummary.from(recruitment.getCafe()), recruitment.getPickupPlace(), recruitment.getDeadlineAt(),
 				recruitment.getExpectedReturnAt(), recruitment.getMaxQuantity(), recruitment.getOrderedQuantity(),
 				recruitment.getMaxQuantity() - recruitment.getOrderedQuantity(), recruitment.statusAt(now),
 				recruitment.getHost().getNickname(), viewerRole, recruitment.getCreatedAt(),
 				recruitment.closedAtView(now), recruitment.getPurchaseStartedAt(), recruitment.getConfirmedAt(),
-				recruitment.getCompletedAt(), recruitment.getCancelledAt(), cancelReason);
+				recruitment.getCompletedAt(), recruitment.getCancelledAt(), cancelReason, notice);
+	}
+
+	/** 현재 공지와 마지막 등록·수정 시각(NTC-06). */
+	public record Notice(String body, Instant updatedAt) {
+
+		static @Nullable Notice of(Recruitment recruitment) {
+			String body = recruitment.getNoticeBody();
+			Instant updatedAt = recruitment.getNoticeUpdatedAt();
+			return body == null || updatedAt == null ? null : new Notice(body, updatedAt);
+		}
+
 	}
 
 	/** 화면 표시용이며 서버는 요청마다 권한을 다시 검사한다. 담당자는 본인 주문이 있어도 HOST다. */

@@ -23,6 +23,8 @@ import com.miri.backend.recruitment.domain.RecruitmentContent;
 import com.miri.backend.recruitment.domain.RecruitmentPolicy;
 import com.miri.backend.recruitment.domain.RecruitmentStatus;
 import com.miri.backend.recruitment.dto.CancelRequest;
+import com.miri.backend.recruitment.dto.ExpectedReturnRequest;
+import com.miri.backend.recruitment.dto.NoticeRequest;
 import com.miri.backend.recruitment.dto.RecruitmentListResponse;
 import com.miri.backend.recruitment.dto.RecruitmentRequest;
 import com.miri.backend.recruitment.dto.RecruitmentResponse;
@@ -146,6 +148,32 @@ public class RecruitmentService {
 		else {
 			recruitment.cancel(reason, now);
 		}
+		return RecruitmentResponse.of(recruitment, ViewerRole.HOST, now);
+	}
+
+	/**
+	 * 공지 교체(공지·내 활동 정책 2.3). 검증 순서: 공지 규칙(400) → 잠금·존재(404) → 담당자(403) → 종료 전(409).
+	 * 참여·품목은 읽지 않으므로 모집글 행 잠금만 쓴다.
+	 */
+	@Transactional
+	public RecruitmentResponse updateNotice(Long memberId, Long recruitmentId, NoticeRequest request) {
+		String body = RecruitmentPolicy.notice(request.body());
+		Recruitment recruitment = lockHostedBy(recruitmentId, memberId);
+		Instant now = now();
+		recruitment.updateNotice(body, now);
+		return RecruitmentResponse.of(recruitment, ViewerRole.HOST, now);
+	}
+
+	/**
+	 * 예상 복귀 시각 변경(공지·내 활동 정책 3장). 검증 순서: 잠금·존재(404) → 담당자(403) → 종료 전(409)
+	 * → 잠금 뒤 논리 상태에 따른 범위(400). 현재 시각을 잠금 뒤에 읽으므로 대기 중 마감이 지나면 마감 이후 규칙을 쓴다.
+	 */
+	@Transactional
+	public RecruitmentResponse changeExpectedReturn(Long memberId, Long recruitmentId, ExpectedReturnRequest request) {
+		Instant expectedReturnAt = RecruitmentPolicy.truncate(request.expectedReturnAt().toInstant());
+		Recruitment recruitment = lockHostedBy(recruitmentId, memberId);
+		Instant now = now();
+		recruitment.changeExpectedReturn(expectedReturnAt, now);
 		return RecruitmentResponse.of(recruitment, ViewerRole.HOST, now);
 	}
 
