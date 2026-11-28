@@ -84,3 +84,11 @@ V6은 [V6__add_purchase_columns.sql](../../../backend/src/main/resources/db/migr
 | 시각 순서 | 시작 ≤ 확정 ≤ 완료, 같은 시각 허용, 앞선 시각보다 이르면 `IllegalStateException`으로 상태 유지 | `RecruitmentTests`, `PurchaseConcurrencyTests` |
 | 세션·CSRF를 거친 전체 흐름 | 주문 → 마감 → 시작 → 일괄 반영 → 예외 수정 → 금액 → 확정 → 참여자 확인 → 완료, 담당자 음료만 구매한 종료, 전량 미구매의 취소 | `PurchaseFlowIntegrationTests` |
 | 동시 요청 기본 검증 | 확정 ↔ 수량 저장, 확정 ↔ 금액 저장(조건 재검사), 확정 ↔ 취소, 확정·완료 중복 | `PurchaseConcurrencyTests` |
+
+## 7. Task 6-3 결함 수정 확인 결과 [실측]
+
+| 항목 | 결과 | 테스트 |
+|---|---|---|
+| 한 요청의 품목 순서와 금액 상태 | 아메리카노 2→0, 크로플 0→1(금액 6,000원)을 두 순서로 보내도 금액 6,000원과 재확인 TRUE로 같다. 최종 전량 미구매면 두 순서 모두 초기화. 수정 전에는 아메리카노를 먼저 보내면 금액이 지워졌다 | `PurchaseApiTests`, `PurchaseRecordingTests` |
+| 사유의 유니코드 줄 구분자 | U+2028·U+2029가 중간·앞·뒤에 있으면 400. 수정 전에는 저장됐다 | `PurchaseApiTests` |
+| 잠금 순서별 경쟁 | 11개 경쟁 상황을 양쪽 잠금 순서로, 중복 전이 3개를 한 순서로 재현해 요청 결과와 최종 상태·수량·금액·재확인·시각을 대조. 3회 연속 실행에서 같은 결과 | `PurchaseConcurrencyTests` |
