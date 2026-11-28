@@ -214,10 +214,25 @@ class NoticeAndReturnApiTests {
 		notice(kimId, body("☕".repeat(500))).andExpect(status().isOk());
 	}
 
+	// body는 JSON 문자열 토큰만 받는다. 숫자·불리언·배열·객체·null·누락은 400이고 기존 공지와 수정 시각이 그대로다.
 	@ParameterizedTest
-	@ValueSource(strings = { "{}", "{\"body\":null}", "[]" })
+	@ValueSource(strings = { "{\"body\":123}", "{\"body\":1.5}", "{\"body\":true}", "{\"body\":false}",
+			"{\"body\":[\"공지\"]}", "{\"body\":[]}", "{\"body\":{\"text\":\"공지\"}}", "{\"body\":null}", "{}", "[]" })
 	void rejectsMalformedNoticeRequest(String requestBody) throws Exception {
+		notice(kimId, body("기존 공지")).andExpect(status().isOk());
+		Map<String, Object> before = noticeRow();
+		CLOCK.advance(Duration.ofMinutes(5));
+
 		notice(kimId, requestBody).andExpectAll(error(400, "INVALID_INPUT"));
+		assertThat(noticeRow()).isEqualTo(before);
+	}
+
+	// 문자열이면 숫자·불리언처럼 보여도 그대로 공지다.
+	@ParameterizedTest
+	@ValueSource(strings = { "123", "true" })
+	void acceptsStringsThatLookLikeOtherTypes(String text) throws Exception {
+		notice(kimId, body(text)).andExpectAll(status().isOk(), jsonPath("$.notice.body").value(text));
+		assertThat(noticeRow()).containsEntry("notice_body", text);
 	}
 
 	@Test

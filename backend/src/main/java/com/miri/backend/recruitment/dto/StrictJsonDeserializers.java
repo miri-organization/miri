@@ -59,6 +59,19 @@ final class StrictJsonDeserializers {
 
 	}
 
+	/** JSON 문자열 토큰만 받는다. 기본 설정은 123과 true를 "123", "true"로 바꾼다. 문자열 "123"은 그대로 받는다. */
+	static final class StringOnly extends ValueDeserializer<String> {
+
+		@Override
+		public String deserialize(JsonParser parser, DeserializationContext context) {
+			if (!parser.hasToken(JsonToken.VALUE_STRING)) {
+				return (String) context.handleUnexpectedToken(String.class, parser);
+			}
+			return parser.getString();
+		}
+
+	}
+
 	/** 오프셋이 있는 ISO-8601 문자열만 받는다(예: 2026-12-01T14:30:00+09:00, 2026-12-01T05:30:00Z). */
 	static final class OffsetDateTimeOnly extends ValueDeserializer<OffsetDateTime> {
 
