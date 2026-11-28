@@ -113,7 +113,10 @@ class RecruitmentApiTests {
 				.andExpectAll(
 						status().isCreated(),
 						header().string("Location", endsWith(BASE + "/" + latestId())),
-						jsonPath("$.length()").value(16),
+						jsonPath("$.length()").value(19),
+						jsonPath("$.purchaseStartedAt").value(nullValue()),
+						jsonPath("$.confirmedAt").value(nullValue()),
+						jsonPath("$.completedAt").value(nullValue()),
 						jsonPath("$.title").value("세미나 끝나고 커피"),
 						jsonPath("$.cafe.cafeId").value(1),
 						jsonPath("$.cafe.name").value("가천커피"),

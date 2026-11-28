@@ -133,7 +133,19 @@ public class RecruitmentService {
 		String reason = RecruitmentPolicy.cancelReason(request.reason());
 		Recruitment recruitment = lockHostedBy(recruitmentId, memberId);
 		Instant now = now();
-		recruitment.cancel(reason, now);
+		if (recruitment.statusAt(now) == RecruitmentStatus.PURCHASING) {
+			// 구매 정책 9장: 기록된 구매가 있으면 확인 여부와 관계없이 취소할 수 없으므로 먼저 검사한다(I8).
+			if (participationRepository.existsPurchasedItem(recruitmentId)) {
+				throw new BusinessException(ErrorCode.PURCHASE_RECORDED);
+			}
+			if (!Boolean.TRUE.equals(request.confirmNoPurchase())) {
+				throw new BusinessException(ErrorCode.NO_PURCHASE_NOT_CONFIRMED);
+			}
+			recruitment.cancelPurchasing(reason, now);
+		}
+		else {
+			recruitment.cancel(reason, now);
+		}
 		return RecruitmentResponse.of(recruitment, ViewerRole.HOST, now);
 	}
 

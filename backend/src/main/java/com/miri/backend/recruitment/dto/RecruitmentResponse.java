@@ -25,6 +25,9 @@ public record RecruitmentResponse(
 		ViewerRole viewerRole,
 		Instant createdAt,
 		@Nullable Instant closedAt,
+		@Nullable Instant purchaseStartedAt,
+		@Nullable Instant confirmedAt,
+		@Nullable Instant completedAt,
 		@Nullable Instant cancelledAt,
 		@Nullable String cancelReason) {
 
@@ -38,7 +41,8 @@ public record RecruitmentResponse(
 				recruitment.getExpectedReturnAt(), recruitment.getMaxQuantity(), recruitment.getOrderedQuantity(),
 				recruitment.getMaxQuantity() - recruitment.getOrderedQuantity(), recruitment.statusAt(now),
 				recruitment.getHost().getNickname(), viewerRole, recruitment.getCreatedAt(),
-				recruitment.closedAtView(now), recruitment.getCancelledAt(), cancelReason);
+				recruitment.closedAtView(now), recruitment.getPurchaseStartedAt(), recruitment.getConfirmedAt(),
+				recruitment.getCompletedAt(), recruitment.getCancelledAt(), cancelReason);
 	}
 
 	/** 화면 표시용이며 서버는 요청마다 권한을 다시 검사한다. 담당자는 본인 주문이 있어도 HOST다. */
