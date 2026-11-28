@@ -46,6 +46,19 @@ final class StrictJsonDeserializers {
 
 	}
 
+	/** JSON boolean 토큰만 받는다. "true"와 1을 거부한다(구매 정책 11장 I9). */
+	static final class BooleanOnly extends ValueDeserializer<Boolean> {
+
+		@Override
+		public Boolean deserialize(JsonParser parser, DeserializationContext context) {
+			if (!parser.hasToken(JsonToken.VALUE_TRUE) && !parser.hasToken(JsonToken.VALUE_FALSE)) {
+				return (Boolean) context.handleUnexpectedToken(Boolean.class, parser);
+			}
+			return parser.getBooleanValue();
+		}
+
+	}
+
 	/** 오프셋이 있는 ISO-8601 문자열만 받는다(예: 2026-12-01T14:30:00+09:00, 2026-12-01T05:30:00Z). */
 	static final class OffsetDateTimeOnly extends ValueDeserializer<OffsetDateTime> {
 

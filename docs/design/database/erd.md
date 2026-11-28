@@ -75,9 +75,9 @@ erDiagram
         string analysis_usage "2차 마일스톤"
         string cancel_reason "NULL 허용"
         datetime closed_at "NULL 허용"
-        datetime purchase_started_at "NULL 허용"
-        datetime confirmed_at "NULL 허용"
-        datetime completed_at "NULL 허용"
+        datetime purchase_started_at "NULL 허용 (V6)"
+        datetime confirmed_at "NULL 허용 (V6)"
+        datetime completed_at "NULL 허용 (V6)"
         datetime cancelled_at "NULL 허용"
         datetime created_at
         datetime updated_at
@@ -86,8 +86,8 @@ erDiagram
         bigint id PK
         bigint recruitment_id FK "UK(recruitment, member)"
         bigint member_id FK "UK(recruitment, member)"
-        int requested_amount "NULL = 미입력"
-        boolean amount_recheck_required
+        int requested_amount "NULL = 미입력 (V6)"
+        boolean amount_recheck_required "V6"
         datetime created_at
         datetime updated_at
     }
@@ -99,8 +99,8 @@ erDiagram
         int base_price "주문 시점 기본 가격"
         int unit_price "주문 시점 한 잔 가격"
         int quantity
-        int actual_quantity "구매 Task에서 추가"
-        string shortage_reason "구매 Task에서 추가"
+        int actual_quantity "NULL = 미확인 (V6)"
+        string shortage_reason "NULL 허용 (V6)"
         datetime created_at
         datetime updated_at
     }

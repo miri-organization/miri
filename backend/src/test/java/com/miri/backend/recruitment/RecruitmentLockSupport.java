@@ -67,6 +67,48 @@ public final class RecruitmentLockSupport {
 
 	}
 
+	/**
+	 * 두 요청의 모집글 행 잠금 획득 순서를 고정한다. 동시 출발 배리어는 어느 쪽이 먼저 잠글지 보장하지 않는다.
+	 * <ol>
+	 * <li>첫 요청을 바깥 트랜잭션 안에서 실행한다. 서비스의 트랜잭션이 여기에 참여하므로, 요청이 끝나도 잠금과 변경은 커밋 전이다.</li>
+	 * <li>두 번째 요청을 시작하고, MySQL에서 행 잠금을 기다리는 것을 확인한다.</li>
+	 * <li>바깥 트랜잭션을 끝낸다. 첫 요청이 실패했으면 실제 요청처럼 롤백한다. 그 뒤 두 번째 요청이 잠금을 얻어 첫 요청의 결과를 본다.</li>
+	 * </ol>
+	 * 각 호출은 예외를 던지지 않고 결과를 돌려줘야 한다(실패는 결과 값으로 표현).
+	 */
+	public static <T> java.util.List<T> runInLockOrder(ExecutorService executor, TransactionTemplate transactionTemplate,
+			MySQLContainer mysql, java.util.concurrent.Callable<T> first, java.util.concurrent.Callable<T> second)
+			throws Exception {
+		CountDownLatch firstDone = new CountDownLatch(1);
+		CountDownLatch commit = new CountDownLatch(1);
+		Future<T> firstResult = executor.submit(() -> transactionTemplate.execute(status -> {
+			try {
+				T result = first.call();
+				// 참여한 서비스 트랜잭션이 실패했으면 전역 롤백 표시가 있다. 로컬로 표시해 예외 없이 롤백한다.
+				if (status.isRollbackOnly()) {
+					status.setRollbackOnly();
+				}
+				firstDone.countDown();
+				await(commit);
+				return result;
+			}
+			catch (Exception exception) {
+				throw new IllegalStateException(exception);
+			}
+		}));
+		try {
+			assertThat(firstDone.await(WAIT_LIMIT.toSeconds(), TimeUnit.SECONDS)).as("첫 요청 처리").isTrue();
+			Future<T> secondResult = executor.submit(second);
+			awaitLockWait(mysql, secondResult);
+			commit.countDown();
+			return java.util.List.of(firstResult.get(WAIT_LIMIT.toSeconds(), TimeUnit.SECONDS),
+					secondResult.get(WAIT_LIMIT.toSeconds(), TimeUnit.SECONDS));
+		}
+		finally {
+			commit.countDown();
+		}
+	}
+
 	/** 다른 트랜잭션이 행 잠금을 기다리기 시작할 때까지 기다린다. 진행 중인 요청이 끝나면 즉시 실패한다. */
 	// information_schema.innodb_trx에는 PROCESS 권한이 필요해 테스트 계정 대신 Testcontainers DB의 root로 연결한다.
 	// Testcontainers는 root 비밀번호를 테스트 계정 비밀번호와 같게 설정한다.

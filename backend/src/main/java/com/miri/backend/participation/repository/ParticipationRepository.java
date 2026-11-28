@@ -32,6 +32,13 @@ public interface ParticipationRepository extends JpaRepository<Participation, Lo
 
 	boolean existsByRecruitmentIdAndMemberId(Long recruitmentId, Long memberId);
 
+	/** 실제 구매 수량이 1 이상으로 기록된 품목이 있는지. PURCHASING 취소를 막는다(BP-07, PUR-19). */
+	@Query("""
+			select count(i) > 0 from OrderItem i
+			where i.participation.recruitment.id = :recruitmentId and i.actualQuantity >= 1
+			""")
+	boolean existsPurchasedItem(Long recruitmentId);
+
 	/** 담당자를 제외한 참여자가 있는지. 담당자 본인 주문만 있으면 다른 참여자가 없는 것으로 본다(BP-06). */
 	boolean existsByRecruitmentIdAndMemberIdNot(Long recruitmentId, Long hostId);
 

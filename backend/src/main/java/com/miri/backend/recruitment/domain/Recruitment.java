@@ -82,6 +82,16 @@ public class Recruitment extends BaseTimeEntity {
 	@Column(name = "closed_at")
 	private @Nullable Instant closedAt;
 
+	/** 구매 시작·확정·완료 시각. 이 순서를 지키며 V6의 CHECK가 최종 방어선이다(구매 정책 보완 5). */
+	@Column(name = "purchase_started_at")
+	private @Nullable Instant purchaseStartedAt;
+
+	@Column(name = "confirmed_at")
+	private @Nullable Instant confirmedAt;
+
+	@Column(name = "completed_at")
+	private @Nullable Instant completedAt;
+
 	@Column(name = "cancelled_at")
 	private @Nullable Instant cancelledAt;
 
@@ -169,6 +179,71 @@ public class Recruitment extends BaseTimeEntity {
 		this.status = RecruitmentStatus.CANCELLED;
 		this.cancelReason = reason;
 		this.cancelledAt = now;
+	}
+
+	/**
+	 * CLOSED → PURCHASING(구매 정책 3장). 시간 마감이면 마감 기록을 함께 남긴다.
+	 * 상태를 먼저 검사하므로 담당자 외 참여자 여부는 상태가 맞을 때만 의미가 있다.
+	 */
+	public void startPurchase(Instant now, boolean hasOtherParticipants) {
+		if (statusAt(now) != RecruitmentStatus.CLOSED) {
+			throw new BusinessException(ErrorCode.RECRUITMENT_NOT_CLOSED);
+		}
+		if (!hasOtherParticipants) {
+			throw new BusinessException(ErrorCode.NO_OTHER_PARTICIPANTS);
+		}
+		if (status == RecruitmentStatus.OPEN) {
+			this.closedAt = deadlineAt;
+		}
+		this.status = RecruitmentStatus.PURCHASING;
+		this.purchaseStartedAt = now;
+	}
+
+	public void requirePurchasing(Instant now) {
+		if (statusAt(now) != RecruitmentStatus.PURCHASING) {
+			throw new BusinessException(ErrorCode.PURCHASE_NOT_IN_PROGRESS);
+		}
+	}
+
+	/**
+	 * PURCHASING → CANCELLED. 호출 전에 기록된 실제 구매가 없고 담당자가 미구매를 확인했는지 검사해야 한다(구매 정책 9장).
+	 * 구매 시작 시각은 남긴다.
+	 */
+	public void cancelPurchasing(String reason, Instant now) {
+		Assert.hasText(reason, "reason must not be blank");
+		if (statusAt(now) != RecruitmentStatus.PURCHASING) {
+			throw new BusinessException(ErrorCode.RECRUITMENT_CANNOT_BE_CANCELLED);
+		}
+		this.status = RecruitmentStatus.CANCELLED;
+		this.cancelReason = reason;
+		this.cancelledAt = now;
+	}
+
+	/**
+	 * PURCHASING → PURCHASE_CONFIRMED. 확정 조건은 호출 전에 검사해야 한다(구매 정책 8장).
+	 * 확정 시각은 구매 시작 시각 이후여야 한다(보완 5). 잠금 뒤의 서버 시각이라 어기면 불변식 위반이다(J5).
+	 */
+	public void confirmPurchase(Instant now) {
+		requirePurchasing(now);
+		Assert.state(purchaseStartedAt != null && !now.isBefore(purchaseStartedAt),
+				"confirmedAt must not precede purchaseStartedAt");
+		this.status = RecruitmentStatus.PURCHASE_CONFIRMED;
+		this.confirmedAt = now;
+	}
+
+	/** PURCHASE_CONFIRMED → COMPLETED(구매 정책 8.1). 완료 시각은 확정 시각 이후여야 한다(보완 5, J5). */
+	public void complete(Instant now) {
+		if (statusAt(now) != RecruitmentStatus.PURCHASE_CONFIRMED) {
+			throw new BusinessException(ErrorCode.PURCHASE_NOT_CONFIRMED);
+		}
+		Assert.state(confirmedAt != null && !now.isBefore(confirmedAt), "completedAt must not precede confirmedAt");
+		this.status = RecruitmentStatus.COMPLETED;
+		this.completedAt = now;
+	}
+
+	/** 구매 결과와 금액이 확정된 상태. 참여자에게 구매 결과를 공개한다(권한표 5장). */
+	public boolean isPurchaseConfirmed() {
+		return status == RecruitmentStatus.PURCHASE_CONFIRMED || status == RecruitmentStatus.COMPLETED;
 	}
 
 	private void apply(Cafe cafe, RecruitmentContent content) {

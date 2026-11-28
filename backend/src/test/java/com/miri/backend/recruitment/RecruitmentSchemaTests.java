@@ -56,7 +56,7 @@ class RecruitmentSchemaTests {
 	@CsvSource(delimiter = '|', nullValues = "NULL", value = {
 			"6 | 0 | OPEN | NULL | NULL | NULL",
 			"1 | 1 | CLOSED | NULL | 2026-12-01 05:10:00 | NULL",
-			"30 | 30 | PURCHASING | NULL | 2026-12-01 05:10:00 | NULL",
+			"30 | 30 | CLOSED | NULL | 2026-12-01 05:10:00 | NULL",
 			"6 | 0 | CANCELLED | 사유 | NULL | 2026-12-01 05:10:00",
 			"6 | 0 | CANCELLED | 사유 | 2026-12-01 05:30:00 | 2026-12-01 05:40:00" })
 	void acceptsConsistentRows(int max, int ordered, String status, String reason, String closedAt, String cancelledAt) {

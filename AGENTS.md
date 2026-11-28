@@ -39,6 +39,8 @@ MIRI는 카페 공동 주문 및 픽업 모집 서비스다. Java, Spring, JPA, 
 | [docs/design/database/recruitment-schema.md](docs/design/database/recruitment-schema.md) | 모집 DB 상세 설계 |
 | [docs/policies/order-policy.md](docs/policies/order-policy.md) | 참여·주문 정책 |
 | [docs/design/database/order-schema.md](docs/design/database/order-schema.md) | 참여·주문 DB 상세 설계 |
+| [docs/policies/purchase-policy.md](docs/policies/purchase-policy.md) | 구매 정책(구매 시작, 실제 구매 수량, 금액, 확정, 취소) |
+| [docs/design/database/purchase-schema.md](docs/design/database/purchase-schema.md) | 구매 DB 상세 설계(V6) |
 | [docs/policies/cafe-menu-policy.md](docs/policies/cafe-menu-policy.md) | 카페·메뉴 정책, 변경된 MVP 요구사항, 읽기 API |
 | [docs/design/database/cafe-menu-schema.md](docs/design/database/cafe-menu-schema.md) | 카페·메뉴 DB 상세 설계, 데이터 적재 방법 |
 

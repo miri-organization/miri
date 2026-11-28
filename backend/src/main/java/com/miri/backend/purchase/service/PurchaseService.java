@@ -1,0 +1,197 @@
+package com.miri.backend.purchase.service;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.miri.backend.global.error.BusinessException;
+import com.miri.backend.global.error.ErrorCode;
+import com.miri.backend.participation.domain.OrderItem;
+import com.miri.backend.participation.domain.Participation;
+import com.miri.backend.participation.repository.ParticipationRepository;
+import com.miri.backend.purchase.domain.AmountLine;
+import com.miri.backend.purchase.domain.ConfirmBlocker;
+import com.miri.backend.purchase.domain.PurchaseConditions;
+import com.miri.backend.purchase.domain.PurchaseLine;
+import com.miri.backend.purchase.domain.PurchaseRequestPolicy;
+import com.miri.backend.purchase.dto.ApplyAllRequest;
+import com.miri.backend.purchase.dto.PurchaseAmountsRequest;
+import com.miri.backend.purchase.dto.PurchaseItemsRequest;
+import com.miri.backend.purchase.dto.PurchaseSheetResponse;
+import com.miri.backend.recruitment.domain.Recruitment;
+import com.miri.backend.recruitment.domain.RecruitmentStatus;
+import com.miri.backend.recruitment.dto.RecruitmentResponse;
+import com.miri.backend.recruitment.dto.RecruitmentResponse.ViewerRole;
+import com.miri.backend.recruitment.repository.RecruitmentRepository;
+
+import lombok.RequiredArgsConstructor;
+
+/**
+ * 구매 진행(구매 정책 3~7장). 쓰기는 트랜잭션의 첫 DB 작업으로 모집글 행을 잠그고, 그 뒤에 현재 시각을 읽어 논리 상태를 검사한다.
+ * 참여와 품목은 잠금 뒤에 읽으므로 앞서 잠금을 가졌던 요청의 결과를 본다. 구매 단계에서는 주문이 바뀌지 않아 따로 잠그지 않는다.
+ */
+@Service
+@RequiredArgsConstructor
+public class PurchaseService {
+
+	/** 권한표 9.3장의 "실제 구매 결과 조회"가 허용되는 상태. */
+	private static final Set<RecruitmentStatus> SHEET_VISIBLE = EnumSet.of(RecruitmentStatus.PURCHASING,
+			RecruitmentStatus.PURCHASE_CONFIRMED, RecruitmentStatus.COMPLETED);
+
+	private final RecruitmentRepository recruitmentRepository;
+
+	private final ParticipationRepository participationRepository;
+
+	private final Clock clock;
+
+	/** 검증 순서: 잠금·존재(404) → 담당자(403) → 논리 상태 CLOSED(409) → 담당자 외 참여자(409). */
+	@Transactional
+	public RecruitmentResponse start(Long memberId, Long recruitmentId) {
+		Recruitment recruitment = lockHostedBy(recruitmentId, memberId);
+		Instant now = now();
+		boolean hasOtherParticipants = participationRepository.existsByRecruitmentIdAndMemberIdNot(recruitmentId,
+				memberId);
+		recruitment.startPurchase(now, hasOtherParticipants);
+		return RecruitmentResponse.of(recruitment, ViewerRole.HOST, now);
+	}
+
+	/**
+	 * 검증 순서: 요청 규칙(400) → 잠금·존재(404) → 담당자(403) → 논리 상태 PURCHASING(409) → 품목 소속(400)
+	 * → 주문 수량 상한(400). 한 줄이라도 거부되면 전체가 롤백된다.
+	 */
+	@Transactional
+	public PurchaseSheetResponse recordItems(Long memberId, Long recruitmentId, PurchaseItemsRequest request) {
+		List<PurchaseLine> lines = PurchaseRequestPolicy.validate(request.toLines());
+		Recruitment recruitment = lockPurchasing(recruitmentId, memberId);
+		List<Participation> participations = participationRepository.findAllWithMemberAndItems(recruitmentId);
+		Map<Long, OrderItem> items = new HashMap<>();
+		Map<Long, Participation> owners = new HashMap<>();
+		for (Participation participation : participations) {
+			for (OrderItem item : participation.getItems()) {
+				items.put(item.getId(), item);
+				owners.put(item.getId(), participation);
+			}
+		}
+		if (lines.stream().anyMatch(line -> !items.containsKey(line.orderItemId()))) {
+			throw new BusinessException(ErrorCode.INVALID_PURCHASE_TARGET);
+		}
+		// 참여별로 요청의 품목 변경을 모은 뒤 한 번에 적용한다. 금액 상태는 참여의 최종 수량으로 한 번 판단한다(Task 6-3).
+		Map<Participation, List<Participation.ItemPurchase>> byOwner = new LinkedHashMap<>();
+		for (PurchaseLine line : lines) {
+			byOwner.computeIfAbsent(owners.get(line.orderItemId()), owner -> new java.util.ArrayList<>())
+					.add(new Participation.ItemPurchase(items.get(line.orderItemId()), line.actualQuantity(),
+							line.shortageReason()));
+		}
+		byOwner.forEach(Participation::recordPurchases);
+		return PurchaseSheetResponse.of(recruitment, participations);
+	}
+
+	/** 예외 결과(일부 구매, 미구매)가 있으면 overwrite가 true일 때만 덮어쓴다(G6). 확정하지 않는다. */
+	@Transactional
+	public PurchaseSheetResponse applyAll(Long memberId, Long recruitmentId, ApplyAllRequest request) {
+		Recruitment recruitment = lockPurchasing(recruitmentId, memberId);
+		List<Participation> participations = participationRepository.findAllWithMemberAndItems(recruitmentId);
+		if (!request.overwrite() && participations.stream().anyMatch(Participation::hasPurchaseExceptions)) {
+			throw new BusinessException(ErrorCode.PURCHASE_EXCEPTIONS_EXIST);
+		}
+		participations.forEach(Participation::applyNormalPurchase);
+		return PurchaseSheetResponse.of(recruitment, participations);
+	}
+
+	/**
+	 * 검증 순서: 요청 규칙(400) → 잠금·존재(404) → 담당자(403) → 논리 상태 PURCHASING(409) → 참여 소속(400)
+	 * → 담당자 본인·자동 0원 대상 아님(409). 한 줄이라도 거부되면 전체가 롤백된다.
+	 */
+	@Transactional
+	public PurchaseSheetResponse saveAmounts(Long memberId, Long recruitmentId, PurchaseAmountsRequest request) {
+		List<AmountLine> lines = PurchaseRequestPolicy.validateAmounts(request.toLines());
+		Recruitment recruitment = lockPurchasing(recruitmentId, memberId);
+		List<Participation> participations = participationRepository.findAllWithMemberAndItems(recruitmentId);
+		Map<Long, Participation> byId = new HashMap<>();
+		participations.forEach(participation -> byId.put(participation.getId(), participation));
+		if (lines.stream().anyMatch(line -> !byId.containsKey(line.participationId()))) {
+			throw new BusinessException(ErrorCode.INVALID_PURCHASE_TARGET);
+		}
+		for (AmountLine line : lines) {
+			Participation participation = byId.get(line.participationId());
+			// PAY-10: 담당자 본인에게는 금액을 설정하지 않는다(I7).
+			if (PurchaseConditions.isHost(participation, memberId)) {
+				throw new BusinessException(ErrorCode.AMOUNT_NOT_EDITABLE);
+			}
+			participation.enterRequestedAmount(line.requestedAmount());
+		}
+		return PurchaseSheetResponse.of(recruitment, participations);
+	}
+
+	/**
+	 * 구매 시트와 같은 평가로 확정 조건을 고정 순서로 검사하고 첫 조건의 오류를 반환한다(G11). 통과하면 자동 0원 참여자의
+	 * 금액에 0을 저장하고 확정한다. 확정 후에는 구매 API와 주문 API가 상태 검사로 모든 변경을 막는다.
+	 */
+	@Transactional
+	public PurchaseSheetResponse confirm(Long memberId, Long recruitmentId) {
+		Recruitment recruitment = lockPurchasing(recruitmentId, memberId);
+		List<Participation> participations = participationRepository.findAllWithMemberAndItems(recruitmentId);
+		List<ConfirmBlocker> blockers = PurchaseConditions.unmet(memberId, participations);
+		if (!blockers.isEmpty()) {
+			throw new BusinessException(blockers.getFirst().getErrorCode());
+		}
+		participations.stream().filter(participation -> !PurchaseConditions.isHost(participation, memberId))
+				.forEach(Participation::settleAutoZeroAmount);
+		recruitment.confirmPurchase(now());
+		return PurchaseSheetResponse.of(recruitment, participations);
+	}
+
+	/** 일반 픽업 완료와 전달할 음료 없는 종료는 같은 행위다(보완 2). 구분은 응답의 nothingToDeliver로 계산한다. */
+	@Transactional
+	public PurchaseSheetResponse complete(Long memberId, Long recruitmentId) {
+		Recruitment recruitment = lockHostedBy(recruitmentId, memberId);
+		recruitment.complete(now());
+		return PurchaseSheetResponse.of(recruitment, participationRepository.findAllWithMemberAndItems(recruitmentId));
+	}
+
+	/** 담당자만 본다. 잠그지 않는다. 쿼리는 모집, 참여·회원·품목, 옵션 배치의 3개다. */
+	@Transactional(readOnly = true)
+	public PurchaseSheetResponse getSheet(Long memberId, Long recruitmentId) {
+		Recruitment recruitment = recruitmentRepository.findById(recruitmentId)
+				.orElseThrow(() -> new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
+		requireHost(recruitment, memberId);
+		if (!SHEET_VISIBLE.contains(recruitment.statusAt(now()))) {
+			throw new BusinessException(ErrorCode.PURCHASE_NOT_IN_PROGRESS);
+		}
+		return PurchaseSheetResponse.of(recruitment, participationRepository.findAllWithMemberAndItems(recruitmentId));
+	}
+
+	private Recruitment lockPurchasing(Long recruitmentId, Long memberId) {
+		Recruitment recruitment = lockHostedBy(recruitmentId, memberId);
+		recruitment.requirePurchasing(now());
+		return recruitment;
+	}
+
+	private Recruitment lockHostedBy(Long recruitmentId, Long memberId) {
+		Recruitment recruitment = recruitmentRepository.findByIdForUpdate(recruitmentId)
+				.orElseThrow(() -> new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
+		requireHost(recruitment, memberId);
+		return recruitment;
+	}
+
+	private static void requireHost(Recruitment recruitment, Long memberId) {
+		if (!recruitment.isHostedBy(memberId)) {
+			throw new BusinessException(ErrorCode.ACCESS_DENIED);
+		}
+	}
+
+	/** DATETIME(6)에 맞춰 마이크로초로 자른다. 모집 서비스와 같은 정밀도다. */
+	private Instant now() {
+		return Instant.now(clock).truncatedTo(ChronoUnit.MICROS);
+	}
+
+}
