@@ -1,5 +1,6 @@
 package com.miri.backend.participation.repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -38,6 +39,22 @@ public interface ParticipationRepository extends JpaRepository<Participation, Lo
 			where i.participation.recruitment.id = :recruitmentId and i.actualQuantity >= 1
 			""")
 	boolean existsPurchasedItem(Long recruitmentId);
+
+	/** 모집별 내 주문 품목 수량의 합(내 활동의 myQuantity). 참여가 없는 모집은 결과에 없다. */
+	@Query("""
+			select p.recruitment.id, sum(i.quantity) from Participation p join p.items i
+			where p.member.id = :memberId and p.recruitment.id in :recruitmentIds
+			group by p.recruitment.id
+			""")
+	List<Object[]> sumMyQuantities(Long memberId, Collection<Long> recruitmentIds);
+
+	/** 모집별 담당자 외 참여자의 실제 구매 수량 합. 0이면 전달할 음료가 없다(BP-16). 확정·완료 모집에만 쓴다. */
+	@Query("""
+			select p.recruitment.id, coalesce(sum(i.actualQuantity), 0) from Participation p join p.items i
+			where p.recruitment.id in :recruitmentIds and p.member.id <> p.recruitment.host.id
+			group by p.recruitment.id
+			""")
+	List<Object[]> sumActualQuantitiesOfOthers(Collection<Long> recruitmentIds);
 
 	/** 담당자를 제외한 참여자가 있는지. 담당자 본인 주문만 있으면 다른 참여자가 없는 것으로 본다(BP-06). */
 	boolean existsByRecruitmentIdAndMemberIdNot(Long recruitmentId, Long hostId);
