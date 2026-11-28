@@ -134,6 +134,7 @@ Docker가 실행 중이어야 합니다. 로컬 MySQL(Compose)은 켜지 않아�
 
 - DB가 필요한 테스트는 `@Import(TestcontainersConfiguration.class)`를 붙입니다. 테스트 컨텍스트가 `mysql:8.4.13` 컨테이너를 띄우고 `@ServiceConnection`이 접속 정보를 주입합니다.
 - 처음 실행할 때 이미지를 내려받으므로 시간이 걸립니다.
+- 설정이 다른 테스트 컨텍스트마다 컨테이너가 하나씩 뜹니다. `src/test/resources/spring.properties`의 `spring.test.context.cache.maxSize=8`로 캐시하는 컨텍스트 수를 줄여, 오래 쓰지 않은 컨텍스트와 그 컨테이너를 닫습니다. 기본값(32)으로 두면 전체 테스트 중 컨테이너가 20개 넘게 쌓여 Docker 메모리(8GB)가 부족해지고 컨테이너 기동 시간 초과가 납니다.
 
 ### 개발 DB와 테스트 DB 분리
 
