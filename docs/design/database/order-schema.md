@@ -16,7 +16,7 @@ participation 1─N order_item N─1 menu
 order_item 1─N order_item_option N─1 menu_option
 ```
 
-구매 결과(`actual_quantity`, `shortage_reason`)와 요청 금액(`requested_amount`, `amount_recheck_required`)은 구매 Task에서 `ALTER TABLE`로 추가한다 **(P6)**.
+구매 결과(`actual_quantity`, `shortage_reason`)와 요청 금액(`requested_amount`, `amount_recheck_required`)은 V6에서 `ALTER TABLE`로 추가했다 **(P6)**. [구매 DB 설계](purchase-schema.md)를 본다.
 
 ## 2. 테이블
 

@@ -17,7 +17,7 @@ V4는 [V4__create_recruitment.sql](../../../backend/src/main/resources/db/migrat
 | 구분 | 컬럼 |
 |---|---|
 | V4에서 생성 | 모집 정보, 정원, 상태, 마감·취소 기록 (2장) |
-| 이후 Task에서 추가 | 공지(`notice_body`, `notice_updated_at`), 구매(`purchase_started_at`, `confirmed_at`, `completed_at`) |
+| 이후 Task에서 추가 | 공지(`notice_body`, `notice_updated_at`). 구매(`purchase_started_at`, `confirmed_at`, `completed_at`)는 V6에서 추가([구매 DB 설계](purchase-schema.md)) |
 | 2차 마일스톤 | 영수증·AI 관련(`confirm_path`, `analysis_usage`). 1차 MVP는 수동 확인만 있다 |
 
 **확정 (S1, 모집 정책 R10):** 이번 Task에 필요한 컬럼만 만든다. 공지와 구매 컬럼의 타입과 값(Q7, Q8)이 아직 정해지지 않았기 때문이다. 논리 모델의 컬럼 구성은 바꾸지 않고 해당 Task에서 `ALTER TABLE ... ADD COLUMN`으로 추가한다. 대안은 논리 모델의 컬럼을 지금 모두 만드는 것이다. 마이그레이션이 하나로 끝나지만 미정인 타입을 지금 정해야 한다.

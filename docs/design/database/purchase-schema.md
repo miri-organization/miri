@@ -1,0 +1,60 @@
+# 구매 DB 상세 설계
+
+| 항목 | 내용 |
+|---|---|
+| 상태 | **확정** (G1~G11, 보완 사항 승인 2026.11.28). Task 6-2a에서 V6과 엔티티 확장을 구현 |
+| 대상 | `recruitment`, `participation`, `order_item`에 추가하는 구매 컬럼과 CHECK |
+| 관련 문서 | [구매 정책](../../policies/purchase-policy.md), [DB 논리 설계](logical-model.md), [ERD](erd.md), [모집 DB 설계](recruitment-schema.md), [참여·주문 DB 설계](order-schema.md) |
+
+V6은 [V6__add_purchase_columns.sql](../../../backend/src/main/resources/db/migration/V6__add_purchase_columns.sql)이다. 새 테이블은 없고 기존 테이블에 `ALTER TABLE`로 컬럼을 추가한다(모집 정책 R10, 참여·주문 정책 P6). **[실측]** 은 Testcontainers 테스트(MySQL 8.4)로 확인한 내용이다.
+
+## 1. 추가 컬럼
+
+| 테이블 | 컬럼 | 타입 | 의미 |
+|---|---|---|---|
+| `recruitment` | `purchase_started_at` | DATETIME(6) NULL | 구매 시작 시각 |
+| `recruitment` | `confirmed_at` | DATETIME(6) NULL | 구매 확정 시각 (6-2b에서 기록) |
+| `recruitment` | `completed_at` | DATETIME(6) NULL | 픽업 완료 시각 (6-2b에서 기록) |
+| `participation` | `requested_amount` | INT NULL | 요청 금액(원). NULL은 미입력. 담당자는 항상 NULL |
+| `participation` | `amount_recheck_required` | BOOLEAN NOT NULL DEFAULT FALSE | 수량 변경으로 금액 재확인이 필요한지 |
+| `order_item` | `actual_quantity` | INT NULL | 실제 구매 수량. NULL은 미확인 |
+| `order_item` | `shortage_reason` | VARCHAR(100) NULL | 미구매 사유 |
+
+- 모두 NULL 허용이거나 기본값이 있어 기존 행에 그대로 적용된다.
+- 자동 0원 여부, 구매 결과(정상·일부·미구매), "전달할 음료 없음"은 저장하지 않고 계산한다(G3, 논리 설계 3장).
+- `confirm_path`, `analysis_usage`는 2차 마일스톤이다. 추가할 때 기존 확정 행은 `MANUAL`, `NO_RECEIPT`로 채운다.
+
+## 2. CHECK
+
+| 이름 | 조건 | 근거 |
+|---|---|---|
+| `ck_recruitment_purchase_times` | OPEN·CLOSED는 세 시각 모두 NULL. PURCHASING은 시작만, PURCHASE_CONFIRMED는 시작·확정, COMPLETED는 세 시각 모두 있음. CANCELLED는 확정·완료 없음(시작은 PURCHASING 취소면 남음) | 상태와 시각의 일관성 |
+| `ck_recruitment_purchase_time_order` | `confirmed_at`이 있으면 `purchase_started_at`이 있고 그 이후(같아도 됨). `completed_at`이 있으면 `confirmed_at`이 있고 그 이후 | 보완 5 |
+| `ck_participation_requested_amount` | NULL 또는 0~1,000,000 | PAY-08, G9 |
+| `ck_participation_amount_recheck` | 재확인 표시가 있으면 금액이 있음 | 보완 1: 금액이 비면 재확인 플래그도 초기화 |
+| `ck_order_item_actual_quantity` | NULL 또는 0 이상 `quantity` 이하 | I5, PUR-03 |
+| `ck_order_item_shortage_reason` | 사유가 있으면 실제 수량이 기록되어 있고 주문 수량보다 적음 | G7: 정상 구매·미확인 품목에 사유가 남지 않음 |
+
+- CHECK에서 NULL 비교는 거짓이 아니라 UNKNOWN이라 통과한다. 그래서 시각 순서 CHECK는 앞선 시각이 NULL이 아님을 함께 쓴다.
+- 기존 `ck_recruitment_closed_at`이 구매 이후 상태의 `closed_at`을 이미 보장한다. 마감 시각과 구매 시작 시각의 순서는 CHECK에 넣지 않았다(보완 5의 대상은 구매 시작·확정·완료).
+- **CHECK로 막지 않는 규칙:** 다른 테이블을 봐야 하는 규칙(담당자 금액은 항상 NULL, 전량 미구매 참여자의 금액 NULL)은 서비스와 테스트가 보장한다. 사유 누락은 확정 시점에 검사하므로 CHECK에 넣지 않는다(논리 설계 4장).
+- 새 인덱스는 없다. 구매 쿼리는 기존 `uk_participation_recruitment_member`(모집 기준)와 `idx_order_item_participation`을 쓴다.
+
+## 3. JPA 매핑
+
+| 엔티티 | 추가 | 메서드 |
+|---|---|---|
+| `Recruitment` | `purchaseStartedAt`, `confirmedAt`, `completedAt` | `startPurchase`, `requirePurchasing`, `cancelPurchasing` |
+| `Participation` | `requestedAmount`(Integer), `amountRecheckRequired` | `recordPurchase`, `applyNormalPurchase`, `hasPurchaseExceptions`, `isFullyUnpurchased` |
+| `OrderItem` | `actualQuantity`(Integer), `shortageReason` | `recordPurchase`(패키지 범위, 참여를 통해서만), `purchaseResult` |
+
+- 품목의 구매 결과도 주문처럼 `Participation`을 통해서만 바꾼다. 수량 변경과 금액 상태 갱신(초기화, 재확인)이 한곳에서 함께 일어난다.
+
+## 4. 주요 쿼리
+
+| 용도 | 쿼리 |
+|---|---|
+| 잠금 | `RecruitmentRepository.findByIdForUpdate` (트랜잭션 첫 SQL, 조인 없음) |
+| 구매 시작의 다른 참여자 | `existsByRecruitmentIdAndMemberIdNot` |
+| 수량 저장, 일괄 반영, 구매 시트 | `findAllWithMemberAndItems`(참여·회원·품목 `join fetch`) + 옵션 배치 |
+| PURCHASING 취소의 기록된 구매 | `ParticipationRepository.existsPurchasedItem` (`actual_quantity >= 1`인 품목 존재) |

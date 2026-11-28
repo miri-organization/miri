@@ -1,0 +1,236 @@
+# MIRI 구매 정책
+
+| 항목 | 내용 |
+|---|---|
+| 상태 | **확정** (G1~G11 권장안과 보완 사항 5개 사용자 승인 2026.11.28). 구매 시작, 실제 구매 수량·사유, 정상 구매 일괄 반영, PURCHASING 취소, 담당자 구매 시트는 Task 6-2a에서 구현. 금액 입력, 구매 확정, 픽업 완료, 참여자 구매 결과 공개는 Task 6-2b |
+| 대상 | 구매 시작부터 픽업 완료까지의 상태 전이, 실제 구매 수량과 미구매 사유, 요청 금액, 구매 확정 조건 |
+| 관련 문서 | [구매 DB 설계](../design/database/purchase-schema.md), [참여·주문 정책](order-policy.md), [모집 정책](recruitment-policy.md), [요구사항 정의서](../spec/REQUIREMENTS.md) PUR·PAY·BP-07·BP-10·BP-11·BP-15~17, [권한표](../spec/PERMISSION_MATRIX.md) 3·4·5·9.3·12·14·15·18장 |
+
+**(기존)** 은 요구사항·권한표·논리 설계에서 이미 확정된 내용이다. **(Gn)** 은 Task 6-1의 결정이고, **(보완 n)** 은 승인 시 추가된 보완 사항이다. **(구현 규칙)** 은 Task 6-2a에서 정한 세부 규칙으로, 확정 정책에서 바로 정해지지 않아 승인이 필요하다(11장).
+
+## 1. 범위 (G1)
+
+Task 6은 구매 시작, 실제 구매 수량·사유, 정상 구매 일괄 반영, 요청 금액, 구매 확정, PURCHASING 취소, 픽업 완료까지다. 공지, 내 활동, 마감 이후 복귀 시각 변경은 Task 7이다. OCR과 AI 분석(확인 경로, 분석 활용 여부)은 2차 마일스톤이며 1차 MVP는 수동 확인만 있다.
+
+| 단계 | 범위 |
+|---|---|
+| 6-2a | V6과 제약 테스트, 엔티티 확장, 구매 시작, 수량·사유 저장, 일괄 반영, PURCHASING 취소, 담당자 구매 시트 조회 |
+| 6-2b | 금액 입력(자동 0원, 재확인 해제), 구매 확정, 픽업 완료, 참여자 구매 결과 공개, 통합 흐름 테스트 |
+
+## 2. 상태 전이 (기존)
+
+| 현재 논리 상태 | 행위 | 다음 상태 | 조건 | 구현 |
+|---|---|---|---|---|
+| CLOSED | 구매 시작 | PURCHASING | 담당자 외 참여자 1명 이상 (BP-08) | 6-2a |
+| PURCHASING | 취소 | CANCELLED | 1 이상 기록된 품목 없음, 실제 미구매 확인, 사유 (BP-07) | 6-2a |
+| PURCHASING | 구매 확정 | PURCHASE_CONFIRMED | 8장의 확정 조건 | 6-2b |
+| PURCHASE_CONFIRMED | 픽업 완료 | COMPLETED | 담당자의 종료 행위 | 6-2b |
+
+- 모든 쓰기는 담당자만 한다. 비담당자는 403 `ACCESS_DENIED`, 비로그인은 401이다 **(기존)**.
+- 판매 중단 카페의 모집도 구매, 확정, 픽업을 모두 할 수 있다 **(기존, CAT-06)**.
+- 마감 이후 주문 원본(메뉴, 옵션, 수량)은 바뀌지 않는다. 주문 API의 논리 상태 OPEN 검사가 보장한다 **(기존, BP-10, I6)**.
+- **시각 순서 (보완 5):** `purchase_started_at ≤ confirmed_at ≤ completed_at`을 애플리케이션과 DB CHECK로 보장한다. 각 시각은 잠금 뒤에 읽은 현재 시각이다.
+
+## 3. 구매 시작 (6-2a)
+
+- 논리 상태가 CLOSED여야 한다. 시간 마감(저장 상태 OPEN)도 포함한다. 아니면 409 `RECRUITMENT_NOT_CLOSED`.
+- 담당자 외 참여 행이 1개 이상이어야 한다. 담당자 본인 주문만 있으면 409 `NO_OTHER_PARTICIPANTS` **(기존, BP-08, PUR-08)**.
+- 성공하면 `status = PURCHASING`, `purchase_started_at = 현재 시각`. 시간 마감이었으면 `closed_at = deadline_at`도 함께 저장한다 **(기존, 모집 정책 4.2)**.
+- `POST /api/recruitments/{id}/purchase/start`, 본문 없음. 응답은 모집 상세(200)다.
+
+## 4. 실제 구매 수량과 미구매 사유 (6-2a)
+
+### 4.1 결과 (기존, BP-10, 권한표 12장)
+
+| 결과(`result`) | 실제 수량 | 사유 |
+|---|---|---|
+| `UNCONFIRMED` 미확인 | NULL | 없음 |
+| `PURCHASED` 정상 구매 | 주문 수량과 같음 | 없음(자동 삭제, G7) |
+| `PARTIAL` 일부 구매 | 1 이상 주문 수량 미만 | 확정 시 필수 |
+| `NOT_PURCHASED` 미구매 | 0 | 확정 시 필수 |
+
+- 결과는 저장하지 않고 수량에서 계산한다. 미확인(NULL)과 0은 구분한다 **(기존, PUR-18)**.
+- 실제 수량에는 요청된 메뉴·옵션과 일치하는 음료만 포함한다. 다른 메뉴로 대체하거나 혼합 구매한 기록은 받지 않는다 **(기존, BP-11, PUR-17·20)**.
+- 사유 누락은 저장 시점이 아니라 확정 시점에 검사한다. 수량을 먼저 기록하고 사유를 나중에 쓸 수 있기 때문이다 **(기존, 논리 설계 4장)**.
+
+### 4.2 저장 API (G5, 보완 3)
+
+`PATCH /api/recruitments/{id}/purchase/items`
+
+```json
+{ "items": [ { "orderItemId": 31, "actualQuantity": 1, "shortageReason": "ICE 품절" } ] }
+```
+
+- 요청에 담긴 품목만 바꾼다. 다른 품목과 금액은 그대로다.
+- **품목 단위 교체 (구현 규칙):** 요청의 각 품목은 실제 수량과 사유를 함께 정한다. `actualQuantity`는 필수다. `shortageReason`이 없거나 null이면 사유 없음으로 저장한다. 한 번 기록한 수량을 미확인(NULL)으로 되돌리는 요청은 받지 않고, 잘못 기록한 수량은 사실에 맞는 값으로 정정한다(BP-07).
+- **사유 규칙 (G7):** 앞뒤 공백을 제거한 뒤 1~100자, 줄바꿈과 제어 문자 불가. 빈 문자열은 400이다(구현 규칙). 정상 구매가 되면 보낸 사유와 관계없이 사유를 지운다.
+- 응답은 변경 후의 구매 시트(7장)다.
+
+### 4.3 검증 순서
+
+| 순서 | 검사 | 오류 |
+|---|---|---|
+| 1 | 인증, CSRF | 401, 403 |
+| 2 | 형식: `items`, `orderItemId`, `actualQuantity` 필수, 숫자는 JSON 정수만 | 400 `INVALID_INPUT` |
+| 3 | 품목 수 1~30, 같은 `orderItemId` 두 번 없음 (구현 규칙) | 400 `INVALID_INPUT` |
+| 3 | 실제 수량 0 이상 | 400 `INVALID_ACTUAL_QUANTITY` |
+| 3 | 사유 규칙 | 400 `INVALID_SHORTAGE_REASON` |
+| 4 | 모집글 행 잠금, 존재, 담당자 | 404 `RECRUITMENT_NOT_FOUND`, 403 `ACCESS_DENIED` |
+| 5 | 잠금 뒤 현재 시각으로 논리 상태 PURCHASING | 409 `PURCHASE_NOT_IN_PROGRESS` |
+| 6 | 모든 품목이 이 모집의 주문 품목 | 400 `INVALID_PURCHASE_TARGET` |
+| 7 | 실제 수량 ≤ 주문 수량 | 400 `INVALID_ACTUAL_QUANTITY` |
+
+- 품목 수 상한 30은 정원 상한(R3)에서 나온다. 모집의 품목 수량 합이 30 이하이고 품목 수량이 1 이상이므로 품목은 30개를 넘지 않는다.
+- 한 줄이라도 거부되면 요청 전체가 반영되지 않는다.
+- 존재하지 않는 품목과 다른 모집의 품목은 구분하지 않고 400이다. 다른 모집의 존재를 알려 주지 않는다.
+
+## 5. 정상 구매 일괄 반영 (6-2a, G6)
+
+`POST /api/recruitments/{id}/purchase/apply-all`, 본문 `{"overwrite": false}`
+
+- 모든 품목의 실제 수량을 주문 수량으로 바꾸고 사유를 지운다 **(기존, BP-11, PUR-13)**.
+- 일부 구매나 미구매로 기록된 품목(예외 결과)이 있으면 `overwrite: true`일 때만 덮어쓴다. 아니면 409 `PURCHASE_EXCEPTIONS_EXIST`이고 아무것도 바꾸지 않는다. 미확인과 정상 구매는 예외가 아니다.
+- `overwrite`는 필수이며 JSON boolean만 받는다(`"true"`, `1`은 400 `INVALID_INPUT`, 구현 규칙).
+- 일괄 반영만으로는 확정되지 않는다. 상태는 PURCHASING 그대로다 **(기존)**.
+- 검증 순서는 4.3의 1·2·4·5단계와 같고, 그 뒤에 예외 결과를 검사한다. 응답은 변경 후의 구매 시트다.
+
+## 6. 요청 금액 상태 (G2~G4, G9, 보완 1)
+
+금액 입력 API와 확정 시 0원 저장은 6-2b다. 6-2a는 수량이 바뀔 때 금액 상태를 함께 관리한다.
+
+- **직접 입력 (G2):** 담당자가 참여자별 요청 금액을 직접 입력한다. 서버의 참고 금액은 응답에만 넣고 저장하지 않는다. 원화 0~1,000,000원 정수다(G9). 담당자 본인의 금액은 항상 NULL이다 **(기존, PAY-10, I7)**.
+- **자동 0원 (G3, 보완 1):** 모든 품목이 미구매(0)로 확인된 비담당 참여자는 자동 0원이다.
+  - 구매 진행 중에는 별도 컬럼 없이 수량에서 계산해 0원으로 응답한다(`autoZeroAmount: true`, `requestedAmount: 0`).
+  - 전량 미구매가 되는 순간 기존 입력 금액과 재확인 플래그를 초기화한다(`requested_amount = NULL`, `amount_recheck_required = FALSE`).
+  - 자동 0원 대상은 금액을 수정할 수 없다 (6-2b, `AMOUNT_NOT_EDITABLE`).
+  - 다시 구매 수량이 생기면 금액이 비어 있으므로 금액 재입력이 필요하다 **(기존, PAY-11)**.
+  - 구매 확정 시 DB에 0을 저장한다 (6-2b).
+- **재확인 (G4):** 금액이 입력된 참여자의 품목 실제 수량이 바뀌면 재확인이 필요하다(`amount_recheck_required = TRUE`). 일괄 반영도 같다. 같은 값으로 다시 저장하면 바뀐 것이 아니다(구현 규칙). 금액을 다시 저장하면 해제된다 (6-2b).
+
+## 7. 담당자 구매 시트 (6-2a, G10)
+
+`GET /api/recruitments/{id}/purchase`
+
+| 수준 | 필드 |
+|---|---|
+| 모집 | `recruitmentId`, `status`, `totalQuantity`(주문 수량 합), `totalActualQuantity`(기록된 실제 수량 합), `blockers` |
+| 참여자 | `participationId`, `nickname`, `host`, `items`, `requestedAmount`, `autoZeroAmount`, `amountRecheckRequired`, `referenceAmount` |
+| 품목 | `orderItemId`, `menuId`, `menuName`, `options`, `unitPrice`, `quantity`, `actualQuantity`, `shortageReason`, `result` |
+
+- 담당자만 본다. 비담당자(참여자 포함)는 403이다 **(기존, 권한표 5·9.3장)**. 회원 ID와 이메일은 보내지 않는다.
+- PURCHASING, PURCHASE_CONFIRMED, COMPLETED에서 볼 수 있다. OPEN, CLOSED, CANCELLED는 409 `PURCHASE_NOT_IN_PROGRESS`다 **(기존, 권한표 9.3장 "실제 구매 결과 조회")**.
+- **참고 금액 (구현 규칙):** `referenceAmount`는 기록된 실제 수량 × 스냅샷 한 잔 가격의 합이다. 미확인 품목은 넣지 않는다. 정상 구매한 품목의 판매가 기준 금액을 안내하는 참고값이며 저장하지 않는다(PAY-02, G2).
+- **남은 확정 조건 (`blockers`, 구현 규칙):** PURCHASING일 때 아직 충족하지 않은 확정 조건을 8장의 순서로 나열한다. 다른 상태에서는 빈 목록이다. `NOTHING_PURCHASED`는 미확인 품목이 없을 때만 넣는다.
+- 쿼리 3개(모집, 참여·회원·품목, 옵션 배치)로 읽는다. 참여자 수와 관계없이 같다.
+
+## 8. 구매 확정 조건 (G11, 6-2b에서 확정 API 구현)
+
+고정 순서로 검사하고 첫 오류를 반환한다. 모두 409다.
+
+| 순서 | 조건 | 오류 코드 |
+|---|---|---|
+| 1 | 모든 품목의 실제 수량 확인 | `ACTUAL_QUANTITY_UNCONFIRMED` |
+| 2 | 주문 수량보다 적은 품목의 사유 기록 | `SHORTAGE_REASON_MISSING` |
+| 3 | 전체 실제 수량 1 이상. 0이면 확정 대신 취소 | `NOTHING_PURCHASED` |
+| 4 | 자동 0원이 아닌 비담당 참여자의 금액 입력 | `REQUESTED_AMOUNT_MISSING` |
+| 5 | 재확인이 필요한 금액 없음 | `AMOUNT_RECHECK_REQUIRED` |
+
+- **담당자 음료만 구매한 경우 (보완 2):** 다른 참여자는 미구매·자동 0원으로 확정하고 PURCHASE_CONFIRMED를 거친다. 이후 별도의 종료 행위로 COMPLETED가 된다. 종료는 일반 픽업 완료와 같은 `POST /api/recruitments/{id}/complete`를 쓴다. "전달할 음료 없음"은 저장하지 않고 담당자 외 실제 수량 합으로 계산한다 **(기존, BP-16, 논리 설계 3장)**.
+- 확정 후에는 주문, 실제 수량, 사유, 금액을 바꿀 수 없다 **(기존, PUR-10, PAY-05)**. 구매 API는 PURCHASING이 아니면 409 `PURCHASE_NOT_IN_PROGRESS`다.
+
+## 9. PURCHASING 취소 (6-2a, G8)
+
+기존 `POST /api/recruitments/{id}/cancel`을 확장한다.
+
+```json
+{ "reason": "카페 휴무로 구매하지 못했습니다", "confirmNoPurchase": true }
+```
+
+| 순서 | 검사 | 오류 |
+|---|---|---|
+| 1~3 | 기존과 같음: 형식, 사유 규칙(400 `INVALID_CANCEL_REASON`), 잠금·존재·담당자 | 400, 404, 403 |
+| 4 | 논리 상태 OPEN, CLOSED, PURCHASING | 409 `RECRUITMENT_CANNOT_BE_CANCELLED` |
+| 5 | (PURCHASING) 실제 수량 1 이상으로 기록된 품목 없음 | 409 `PURCHASE_RECORDED` |
+| 6 | (PURCHASING) `confirmNoPurchase: true` | 409 `NO_PURCHASE_NOT_CONFIRMED` |
+
+- 미기록 상태와 전부 0으로 기록된 상태 모두 취소할 수 있다 **(기존, 권한표 15장)**.
+- 5단계를 6단계보다 먼저 검사한다(구현 규칙). 기록된 구매가 있으면 확인 여부와 관계없이 취소할 수 없기 때문이다.
+- `confirmNoPurchase`는 JSON boolean만 받는다. OPEN·CLOSED의 취소에서는 보내지 않아도 되고 보내도 무시한다. 기존 요청 `{"reason"}`은 그대로 동작한다.
+- 취소해도 기록된 수량, 사유, 금액, `purchase_started_at`은 지우지 않는다.
+
+## 10. 동시성과 트랜잭션
+
+- 기존 모집글 행 비관적 잠금을 유지한다 **(기존, 모집 정책 11장, 보완 4)**. 모든 구매 쓰기는 트랜잭션의 첫 DB 작업으로 모집글 행을 잠그고, 그 뒤에 현재 시각을 읽고 논리 상태를 검사한다. 참여와 품목은 잠금 뒤에 읽는다.
+- 구매 단계에서는 주문이 바뀌지 않으므로 참여·품목 행을 따로 잠그지 않는다. 분산 락과 `@Version`은 쓰지 않는다.
+- 같은 모집의 요청은 잠금 순서대로 처리되고, 뒤의 요청은 앞의 결과를 보고 조건을 다시 검사한다. 순서에 따라 둘 다 성공하는 것은 정상이다.
+
+| 동시 요청 | 결과 |
+|---|---|
+| 구매 시작 ↔ 취소 | 시작이 먼저면 둘 다 성공할 수 있다(기록 없음, 미구매 확인). 취소가 먼저면 시작은 409 `RECRUITMENT_NOT_CLOSED` |
+| 구매 시작 중복 | 뒤의 요청은 409 `RECRUITMENT_NOT_CLOSED` |
+| 수량 저장(1 이상) ↔ PURCHASING 취소 | 저장이 먼저면 취소는 409 `PURCHASE_RECORDED`. 취소가 먼저면 저장은 409 `PURCHASE_NOT_IN_PROGRESS` |
+| 일괄 반영 ↔ 예외 수량 저장 | 순서대로 적용. 저장이 먼저면 `overwrite: false`의 일괄 반영은 409 |
+| 대기 중 마감 시각 경과 | 잠금 뒤의 시각으로 판정한다. 시간 마감된 모집의 구매 시작은 성공한다 |
+
+- 한 요청은 한 트랜잭션이다. 수량 저장과 금액 초기화·재확인 표시는 함께 반영되거나 함께 롤백된다.
+- 동시성은 Task 6-3에서 추가로 집중 검증한다.
+
+## 11. 구현 규칙 (Task 6-2a, 승인 필요)
+
+확정 정책을 구현하면서 정한 세부 규칙이다. 확정 정책을 바꾸지 않는다.
+
+| # | 규칙 | 이유 |
+|---|---|---|
+| I1 | 수량 저장 요청의 각 품목은 실제 수량(필수)과 사유를 함께 교체한다. 미확인으로 되돌리기는 받지 않는다 | 사유만 따로 보내는 부분 수정은 null과 "변경 없음"을 구분해야 해서 복잡하다. 정정은 사실에 맞는 값으로 한다(BP-07) |
+| I2 | 품목 수 1~30, 같은 품목 두 번은 400 `INVALID_INPUT` | 주문 요청(P2, 상한 30)과 같은 방식. 새 오류 코드를 만들지 않는다 |
+| I3 | 사유가 빈 문자열이면 400 `INVALID_SHORTAGE_REASON` | 사유 없음은 null로 표현한다. 취소 사유와 같은 방식 |
+| I4 | 같은 수량으로 다시 저장하면 재확인을 표시하지 않는다 | 금액에 영향이 없다(PAY-12) |
+| I5 | 구매 시트는 OPEN·CLOSED·CANCELLED에서 409 `PURCHASE_NOT_IN_PROGRESS` | 권한표 9.3장. 새 오류 코드를 만들지 않는다 |
+| I6 | `referenceAmount` = 기록된 실제 수량 × 스냅샷 한 잔 가격의 합 | 정상 구매한 품목의 판매가 기준(PAY-02) |
+| I7 | `blockers`의 `NOTHING_PURCHASED`는 미확인 품목이 없을 때만 표시 | 미확인 상태에서 0으로 보이는 합계를 "전량 미구매"로 안내하지 않는다 |
+| I8 | PURCHASING 취소는 `PURCHASE_RECORDED`를 `NO_PURCHASE_NOT_CONFIRMED`보다 먼저 검사 | 9장 |
+| I9 | `overwrite`, `confirmNoPurchase`는 JSON boolean 토큰만 받는다 | 모집 정책 17장의 숫자 형식 검증과 같은 이유 |
+
+## 12. 오류 코드 (6-2a)
+
+| 상태 | code | 상황 |
+|---|---|---|
+| 400 | `INVALID_INPUT` | 형식 오류, 품목 수 범위, 같은 품목 중복 |
+| 400 | `INVALID_ACTUAL_QUANTITY` | 실제 수량이 0 미만이거나 주문 수량 초과 |
+| 400 | `INVALID_SHORTAGE_REASON` | 사유 규칙 위반 |
+| 400 | `INVALID_PURCHASE_TARGET` | 이 모집의 품목이 아님(없는 품목 포함) |
+| 409 | `RECRUITMENT_NOT_CLOSED` | CLOSED가 아닌 모집의 구매 시작 |
+| 409 | `NO_OTHER_PARTICIPANTS` | 담당자 외 참여자 없음 |
+| 409 | `PURCHASE_NOT_IN_PROGRESS` | PURCHASING이 아닌 모집의 수량 저장·일괄 반영, 구매 이전·취소 모집의 구매 시트 |
+| 409 | `PURCHASE_EXCEPTIONS_EXIST` | 예외 결과가 있는데 `overwrite`가 false |
+| 409 | `PURCHASE_RECORDED` | 실제 수량 1 이상이 기록된 모집의 취소 |
+| 409 | `NO_PURCHASE_NOT_CONFIRMED` | PURCHASING 취소에서 미구매 확인 없음 |
+
+6-2b의 금액·확정 오류(`INVALID_REQUESTED_AMOUNT`, `AMOUNT_NOT_EDITABLE`, `PURCHASE_NOT_CONFIRMED`, 8장의 확정 조건 코드)는 6-2b에서 추가한다.
+
+## 13. 결정 결과 (2026.11.28)
+
+| # | 결정 |
+|---|---|
+| G1 | Task 6 범위: 구매 시작·수량·금액·확정·PURCHASING 취소·픽업 완료. 공지·내 활동·복귀 시각 변경은 Task 7 |
+| G2 | 요청 금액은 담당자가 직접 입력. 서버 예상 금액은 참고값으로만 응답하고 저장하지 않음 |
+| G3 | 자동 0원은 별도 컬럼 없이 수량에서 계산. 전량 미구매가 되면 입력 금액을 비우고 확정 시 0 저장 |
+| G4 | 금액이 입력된 참여자의 품목 수량이 바뀌면 항상 재확인(일괄 반영 포함). 금액을 다시 저장하면 해제 |
+| G5 | 수량·사유 일괄 저장과 금액 일괄 저장을 분리. 요청에 담긴 것만 변경 |
+| G6 | 예외 결과가 있으면 일괄 반영에 `overwrite: true` 필요, 없으면 409 |
+| G7 | 미구매 사유 1~100자, 줄바꿈 불가, 정상 구매가 되면 자동 삭제 |
+| G8 | PURCHASING 취소는 기존 취소 API에 `confirmNoPurchase: true` 필수 |
+| G9 | 요청 금액 0~1,000,000원 |
+| G10 | 담당자 구매 시트 API 신설 |
+| G11 | 확정 실패는 조건별 오류 코드를 고정 순서로 |
+| 보완 1 | 전량 미구매자는 구매 진행 중 자동 0원으로 응답, 확정 시 DB에 0 저장. 기존 입력 금액과 재확인 플래그 초기화, 다시 구매 수량이 생기면 금액 재입력 |
+| 보완 2 | 담당자 음료만 구매해도 PURCHASE_CONFIRMED를 거쳐 별도 종료 행위로 COMPLETED. 기존 complete API 재사용 |
+| 보완 3 | 수량·사유, 요청 금액의 부분 수정 API는 PATCH |
+| 보완 4 | 모집글 행 비관적 잠금 유지. 처리 순서에 따른 복수 성공과 확정 조건 재검사 고려. 동시성은 Task 6-3에서 집중 검증 |
+| 보완 5 | 구매 시작·확정·완료 시각의 순서를 애플리케이션과 DB CHECK로 보장 |
+
+## 14. 변경 이력
+
+| 일자 | 변경 |
+|---|---|
+| 2026.11.28 | G1~G11과 보완 사항 확정. Task 6-2a 범위의 정책과 구현 규칙(11장) 작성 |

@@ -92,10 +92,10 @@
 | OPEN | 시간 마감 | CLOSED | 시스템(지연 반영) | 4-2 |
 | OPEN | 취소 | CANCELLED | HOST | 4-2 |
 | CLOSED | 취소 | CANCELLED | HOST | 4-2 |
-| CLOSED | 구매 시작 | PURCHASING | HOST | 구매 Task |
-| PURCHASING | 취소 | CANCELLED | HOST | 구매 Task |
-| PURCHASING | 구매 확정 | PURCHASE_CONFIRMED | HOST | 구매 Task |
-| PURCHASE_CONFIRMED | 픽업 완료 | COMPLETED | HOST | 구매 Task |
+| CLOSED | 구매 시작 | PURCHASING | HOST | 6-2a |
+| PURCHASING | 취소 | CANCELLED | HOST | 6-2a |
+| PURCHASING | 구매 확정 | PURCHASE_CONFIRMED | HOST | 6-2b |
+| PURCHASE_CONFIRMED | 픽업 완료 | COMPLETED | HOST | 6-2b |
 
 ### 4.2 저장 상태와 논리 상태 (기존, 논리 설계 5.2)
 
@@ -115,7 +115,7 @@
 | 상세 조회 | O | O | O | O | O | O |
 | 일반 정보 수정 | △ | X | X | X | X | X |
 | 수동 마감 | O | X | X | X | X | X |
-| 취소 | O | O | △(구매 Task) | X | X | X |
+| 취소 | O | O | △([구매 정책](purchase-policy.md) 9장) | X | X | X |
 
 ## 5. 담당자 권한
 
@@ -164,7 +164,7 @@
 - 담당자가 논리 상태 OPEN 또는 CLOSED에서 사유를 입력해 취소한다 **(기존, BP-07)**. 참여자가 있어도 취소할 수 있다.
 - 취소 사유는 앞뒤 공백 제거 후 1~200자이며 줄바꿈을 허용한다 **(확정 R7)**.
 - `status = CANCELLED`, `cancel_reason`, `cancelled_at = 현재 시각`을 저장한다. 시간 마감 이후의 취소이면 `closed_at = deadline_at`도 함께 저장한다. OPEN에서 취소하면 `closed_at`은 NULL이다.
-- PURCHASING의 취소는 구매 결과가 필요하므로 구매 Task에서 구현한다. 그 전까지 PURCHASING 이후 상태와 CANCELLED의 취소 요청은 409 `RECRUITMENT_CANNOT_BE_CANCELLED`다.
+- PURCHASING의 취소는 [구매 정책](purchase-policy.md) 9장을 따른다(Task 6-2a). 기록된 실제 구매가 없고 `confirmNoPurchase: true`를 보내야 한다. PURCHASE_CONFIRMED 이후와 CANCELLED의 취소 요청은 409 `RECRUITMENT_CANNOT_BE_CANCELLED`다.
 - 취소된 모집은 다시 열 수 없다 **(기존)**. 참여 행은 삭제하지 않는다. 참여자가 취소 사유를 보고 내 활동에서 다시 찾기 위해서다.
 
 ## 9. 주문 수량
@@ -219,7 +219,7 @@
 | `GET /api/recruitments/{id}` | 모두 | | 200 상세 응답 |
 | `PUT /api/recruitments/{id}` | HOST | 12.1과 같음 | 200 상세 응답 |
 | `POST /api/recruitments/{id}/close` | HOST | 본문 없음 | 200 상세 응답 |
-| `POST /api/recruitments/{id}/cancel` | HOST | `{"reason"}` | 200 상세 응답 |
+| `POST /api/recruitments/{id}/cancel` | HOST | `{"reason", "confirmNoPurchase"}`. `confirmNoPurchase`는 PURCHASING 취소에만 필요(Task 6-2a) | 200 상세 응답 |
 
 - 목록·상세 GET은 비로그인에게도 허용한다. `SecurityConfig`의 `/api/**` 인증 규칙 앞에 `GET /api/recruitments`, `GET /api/recruitments/*`만 허용했다.
 - 마감과 취소는 상태 전이이므로 `PATCH status` 대신 행위별 POST를 사용한다. 행위마다 조건과 오류가 다르기 때문이다. **(신규)**
@@ -255,6 +255,9 @@
   "viewerRole": "HOST",
   "createdAt": "2026-12-01T04:50:00Z",
   "closedAt": null,
+  "purchaseStartedAt": null,
+  "confirmedAt": null,
+  "completedAt": null,
   "cancelledAt": null,
   "cancelReason": null
 }
@@ -263,6 +266,7 @@
 - `status`는 논리 상태다.
 - `viewerRole`은 `GUEST`, `MEMBER`, `PARTICIPANT`, `HOST` 중 하나다. 담당자는 본인 주문이 있어도 `HOST`다. 프론트엔드의 버튼 표시용이며 서버는 매 요청에서 권한을 다시 검사한다. **(신규, `PARTICIPANT`는 Task 5-2a)**
 - `cancelReason`은 볼 수 없는 사용자에게 null이다.
+- `purchaseStartedAt`, `confirmedAt`, `completedAt`은 구매 시작·확정·완료 시각이며 해당 전이 전에는 null이다(Task 6-2a, [구매 정책](purchase-policy.md)).
 - `cafe.active`는 카페의 판매 여부다. 모집 참여 가능 여부 전체를 뜻하지 않는다. 상태, 정원, 참여 여부는 따로 판단한다 **(확정 R13)**.
 
 ### 12.3 목록
@@ -395,6 +399,7 @@ Task 4-1의 권장안을 R1~R13 모두 승인했다. 승인 시 다음을 명확
 | 2026.11.27 | Task 4-1 검토: 14장을 결정 항목 형식(선택지·권장 이유·구현 영향)으로 재정리, 판매 중단 카페 관련 R11~R13 추가, 해결된 사항 분리 (잠정) |
 | 2026.11.27 | Task 4-3: 동시성 표를 잠금 획득 순서별로 수정(마감 → 취소는 둘 다 성공), JSON 입력 형식 검증 추가(17장) |
 | 2026.11.27 | R1~R13 승인으로 확정. R2·R3·R12·R13 정의 명확화, Task 4-2 구현 결과(잠금 예외 변환, 목록 범위, `cafe.active`) 반영, 16장 후속 연결 사항 추가 |
+| 2026.11.28 | Task 6-2a: PURCHASING 취소(`confirmNoPurchase`), 상세 응답의 구매 시각 3개, 구매 관련 오류 코드는 [구매 정책](purchase-policy.md)으로 연결 |
 
 ## 16. 후속 Task에서 연결할 정책
 
@@ -406,7 +411,7 @@ Task 4-1의 권장안을 R1~R13 모두 승인했다. 승인 시 다음을 명확
 | 참여·주문 | 다른 참여자가 있으면 장소 변경 금지, 마감 단축 금지(`RECRUITMENT_HAS_PARTICIPANTS`, `DEADLINE_CANNOT_BE_SHORTENED`) | 완료 (Task 5-2a) |
 | 참여·주문 | 판매 중단 카페의 기존 모집에서 신규 주문·수량 증가 금지, 철회·감소 허용([카페·메뉴 정책](cafe-menu-policy.md) 4.5) | 완료: [참여·주문 정책](order-policy.md) 5장 (Task 5-2a) |
 | 참여·주문 | `viewerRole`에 `PARTICIPANT` 추가, 참여자에게 취소 사유 공개 | 완료 (Task 5-2a). 로그인한 비담당자의 상세 조회는 참여 여부 확인 쿼리가 1개 늘어난다 |
-| 구매 | 구매 시작(CLOSED → PURCHASING, 시간 마감이면 `closed_at = deadline_at` 기록), PURCHASING 취소, 구매 확정, 픽업 완료. 구매 시각 컬럼은 `ALTER TABLE`로 추가 | 상태 enum과 CHECK에만 존재 |
+| 구매 | 구매 시작(CLOSED → PURCHASING, 시간 마감이면 `closed_at = deadline_at` 기록), PURCHASING 취소, 구매 확정, 픽업 완료. 구매 시각 컬럼은 `ALTER TABLE`로 추가 | 구매 시작, PURCHASING 취소, 구매 시각 컬럼(V6) 완료 (Task 6-2a). 확정과 픽업 완료는 Task 6-2b. [구매 정책](purchase-policy.md) |
 | 공지·픽업 | 마감 이후 예상 복귀 시각 변경(R9, Q3), 담당자 공지 컬럼 | 미구현 |
 | 내 활동 | 작성한 모집 조회(`idx_recruitment_host` 사용) | 인덱스만 있음 |
 
