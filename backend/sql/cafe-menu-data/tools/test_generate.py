@@ -275,5 +275,151 @@ class IdMappingTests(GenerateTestCase):
                          self.read_text("changes/checksums.csv").splitlines()[1].split(",")[1])
 
 
+class IdRecordTests(GenerateTestCase):
+    """2차 검증 P2-1: 형식이 맞는 매핑 파일 안에서 기존 행이 빠지거나 ID가 바뀐 것을 checksums.csv의 ID 기록으로 검출한다."""
+
+    def change_price(self):
+        """정상적인 원본 갱신: 가격 하나를 바꾸고 원본 버전을 바꾼다."""
+        text = self.read_text("source/MenuPrice.csv")
+        self.assertIn("\nPRICE00001,PK001,CAFE001,더블에스프레소,ICE,단일,1700,", text)
+        self.write_text("source/MenuPrice.csv", text.replace(
+            "\nPRICE00001,PK001,CAFE001,더블에스프레소,ICE,단일,1700,",
+            "\nPRICE00001,PK001,CAFE001,더블에스프레소,ICE,단일,1800,"))
+        self.change_source_version()
+
+    def remove_line(self, relative, prefix_or_part):
+        lines = self.read_text(relative).splitlines(keepends=True)
+        kept = [line for line in lines if prefix_or_part not in line]
+        self.assertEqual(len(kept), len(lines) - 1, prefix_or_part)
+        self.write_text(relative, "".join(kept))
+
+    def test_missing_menu_row_is_detected(self):
+        # Codex 재현: 원본 가격을 정상 갱신하고 menu.csv에서 SB076 행을 지우면 3187이 3202로 바뀌었다.
+        self.assertEqual(self.ids("menu.csv")[("SB076", "")], "3187")
+        self.change_price()
+        self.remove_line("mapping/menu.csv", ",SB076,")
+        self.assert_fails_without_changes(message="mapping/menu.csv의 ID·원본 키가 기록과 다르다")
+        self.assert_fails_without_changes("--check", message="mapping/menu.csv의 ID·원본 키가 기록과 다르다")
+
+    def test_missing_option_row_is_detected(self):
+        # Codex 재현: PK001의 ICE 옵션 행을 지우면 110001이 110235로 바뀌었다.
+        self.assertEqual(self.ids("menu_option.csv")[("PK001", "", "온도", "ICE")], "110001")
+        self.change_price()
+        self.remove_line("mapping/menu_option.csv", "110001,11001,PK001,")
+        self.assert_fails_without_changes(message="mapping/menu_option.csv의 ID·원본 키가 기록과 다르다")
+        self.assert_fails_without_changes("--check", message="mapping/menu_option.csv의 ID·원본 키가 기록과 다르다")
+
+    def test_changed_id_is_detected(self):
+        text = self.read_text("mapping/menu_option.csv")
+        self.write_text("mapping/menu_option.csv", text.replace("\n110001,11001,PK001,", "\n110999,11001,PK001,"))
+        self.assert_fails_without_changes(message="mapping/menu_option.csv의 ID·원본 키가 기록과 다르다")
+
+    def test_removing_id_record_is_detected(self):
+        self.remove_line("changes/checksums.csv", "mapping/menu.csv:ids,")
+        self.assert_fails_without_changes("--check", message="mapping/menu.csv:ids 기록이 없다")
+        # 기록과 매핑을 함께 지워도 다른 기록(옵션 그룹·옵션의 부모 참조)이 맞지 않아 중단된다.
+        self.remove_line("mapping/menu.csv", ",SB076,")
+        self.assert_fails_without_changes()
+
+    def test_tampered_id_record_is_detected(self):
+        text = self.read_text("changes/checksums.csv")
+        line = [l for l in text.splitlines() if l.startswith("mapping/menu.csv:ids,")][0]
+        self.write_text("changes/checksums.csv", text.replace(line, "mapping/menu.csv:ids," + "0" * 64 + ","))
+        self.assert_fails_without_changes("--check", message="기록과 다르다")
+
+    def test_normal_source_update_keeps_ids_and_records(self):
+        before_ids = {name: self.ids(name) for name in ID_MAPPINGS}
+        checksums = self.read_bytes("changes/checksums.csv")
+        self.change_price()
+        self.assert_succeeds()
+        self.assertEqual({name: self.ids(name) for name in ID_MAPPINGS}, before_ids)
+        self.assertEqual(self.read_bytes("changes/checksums.csv"), checksums)
+        self.assertIn("\n1101,1001,PK001,,더블에스프레소,1800,1\n", self.read_text("mapping/menu.csv"))
+        self.assert_succeeds("--check")
+
+    def test_new_menus_update_records_and_allow_next_update(self):
+        before_ids = {name: self.ids(name) for name in ID_MAPPINGS}
+        self.add_menu_at_front()
+        self.change_source_version()
+        self.assert_succeeds()
+        self.assert_succeeds("--check")
+        first = {name: self.ids(name) for name in ID_MAPPINGS}
+        for name in ID_MAPPINGS:
+            self.assertEqual({k: v for k, v in first[name].items() if k in before_ids[name]}, before_ids[name])
+
+        # 다음 갱신: 다른 원본 변경(가격)도 정상 처리되고, 첫 갱신에서 생긴 ID도 유지된다.
+        self.change_price()
+        self.assert_succeeds()
+        self.assertEqual({name: self.ids(name) for name in ID_MAPPINGS}, first)
+        self.assert_succeeds("--check")
+        # 첫 갱신에서 생긴 행을 지워도 검출한다(PK999는 옵션 그룹이 있어 부모 참조 검사에서 먼저 중단된다).
+        self.remove_line("mapping/menu.csv", ",PK999,")
+        self.assert_fails_without_changes()
+        self.assert_fails_without_changes("--check")
+
+
+class ChangeFileNameTests(GenerateTestCase):
+    """2차 검증 P2-2: changes/의 SQL 파일 전체를 검사하고, 규칙에 맞지 않는 이름은 오류로 처리한다."""
+
+    def test_korean_file_name_is_rejected(self):
+        self.write_text("changes/0002-가격수정.sql", "START TRANSACTION;\nCOMMIT;\n")
+        self.assert_fails_without_changes("--check", message="지원하지 않는 변경분 파일명")
+        self.assert_fails_without_changes(message="지원하지 않는 변경분 파일명")
+        # --register도 같은 규칙을 쓴다.
+        self.assert_fails_without_changes("--register", "changes/0002-가격수정.sql",
+                                          message="지원하지 않는 변경분 파일명")
+
+    def test_unsupported_file_names_are_rejected(self):
+        for name in ("2-fix.sql", "0002_fix.sql", "0002-fix.SQL", "fix.sql", "0002-fix sql.sql"):
+            with self.subTest(name=name):
+                self.write_text(os.path.join("changes", name), "START TRANSACTION;\nCOMMIT;\n")
+                self.assert_fails_without_changes("--check", message="지원하지 않는 변경분 파일명")
+                os.remove(self.path(os.path.join("changes", name)))
+        self.assert_succeeds("--check")
+
+    def test_deleted_registered_change_is_detected(self):
+        self.write_text("changes/0002-price-update.sql", "START TRANSACTION;\nCOMMIT;\n")
+        self.assert_succeeds("--register", "changes/0002-price-update.sql")
+        self.assert_succeeds("--check")
+        os.remove(self.path("changes/0002-price-update.sql"))
+        self.assert_fails_without_changes("--check", message="checksums.csv에 있는 변경분이 없다")
+
+
+class RegisterPathTests(GenerateTestCase):
+    """2차 검증 P3: --register에 넘긴 경로가 changes/ 안의 그 파일이어야 한다."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_text("changes/0002-fix.sql", "-- changes 안의 파일\n")
+        self.outside = os.path.join(self.temp, "outside")
+        os.makedirs(self.outside)
+        with open(os.path.join(self.outside, "0002-fix.sql"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("-- 외부 파일\n")
+
+    def recorded(self, name):
+        return [line.split(",")[1] for line in self.read_text("changes/checksums.csv").splitlines()
+                if line.startswith(name + ",")]
+
+    def test_registers_file_inside_changes(self):
+        self.assert_succeeds("--register", self.path("changes/0002-fix.sql"))
+        self.assertEqual(self.recorded("0002-fix.sql"),
+                         [hashlib.sha256(self.read_bytes("changes/0002-fix.sql")).hexdigest()])
+        self.assert_succeeds("--check")
+
+    def test_rejects_same_name_outside_changes(self):
+        self.assert_fails_without_changes("--register", os.path.join(self.outside, "0002-fix.sql"),
+                                          message="changes/ 안의 변경분 SQL")
+        self.assertEqual(self.recorded("0002-fix.sql"), [])
+
+    def test_rejects_same_name_in_missing_directory(self):
+        self.assert_fails_without_changes("--register", os.path.join(self.temp, "nowhere", "0002-fix.sql"),
+                                          message="등록할 파일이 없다")
+
+    def test_rejects_registering_twice_or_initial_load(self):
+        self.assert_succeeds("--register", "changes/0002-fix.sql")
+        self.assert_fails_without_changes("--register", "changes/0002-fix.sql", message="이미 기록")
+        self.assert_fails_without_changes("--register", "changes/0001-initial-load.sql", message="--init으로만")
+
+
 if __name__ == "__main__":
     unittest.main()

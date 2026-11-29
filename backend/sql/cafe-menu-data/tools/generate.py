@@ -6,21 +6,23 @@
     python tools/generate.py --init               # 최초 생성. 매핑·변경분·체크섬이 하나도 없을 때만 실행된다
     python tools/generate.py                      # 갱신. 원본이 바뀌면 mapping/만 다시 쓴다(새 항목에만 새 ID)
     python tools/generate.py --check              # 검증만 한다. 다르거나 손상되었으면 종료 코드 1
-    python tools/generate.py --register <파일>    # 직접 작성한 변경분(changes/000N-*.sql)의 체크섬을 기록한다
+    python tools/generate.py --register changes/0002-price-update.sql  # 직접 작성한 변경분의 체크섬을 기록한다
 
 입력
     source/Cafe.csv, source/Menu.csv, source/MenuPrice.csv  등록 대상(정규화된 시트)
     source/수집양식_8.3.csv                                   대조용. 등록에 쓰지 않는다
     mapping/*.csv                                            이미 정한 DB ID. 갱신·검증에서는 모두 있어야 한다
-    changes/checksums.csv                                    변경분 SQL의 SHA-256과 0001을 만든 원본의 SHA-256
+    changes/checksums.csv                                    변경분 SQL의 SHA-256, 0001을 만든 원본의 SHA-256,
+                                                             ID 매핑별 'DB ID ↔ 원본 키' 관계의 SHA-256
 출력
     mapping/*.csv                        원본 ID ↔ DB ID 매핑
     changes/0001-initial-load.sql        최초 등록 SQL (--init에서만 쓴다. 이후에는 덮어쓰지 않는다)
-    changes/checksums.csv                (--init, --register에서만 쓴다)
+    changes/checksums.csv                (--init, --register, 그리고 갱신에서 새 ID가 생겼을 때 ID 기록만 쓴다)
 
 갱신·검증은 다음을 모두 확인한 뒤에만 파일을 쓴다. 하나라도 어긋나면 아무 파일도 바꾸지 않고 종료 코드 1로 끝난다.
-    - changes/의 번호 붙은 SQL이 모두 checksums.csv에 있고 SHA-256이 같다(파일 안의 헤더로 판단하지 않는다)
+    - changes/의 .sql 파일이 모두 파일명 규칙에 맞고 checksums.csv에 있으며 SHA-256이 같다(파일 안의 헤더로 판단하지 않는다)
     - 5개 ID 매핑 파일이 모두 있고 헤더, 정수 ID, ID 범위, 중복, 부모 참조가 맞다
+    - 5개 ID 매핑의 'DB ID ↔ 원본 키' 관계가 checksums.csv의 기록과 같다(행 누락, ID 변경 검출)
     - 원본이 0001을 만든 원본과 같으면, 다시 만든 0001이 저장소의 0001과 같다
 
 방법과 근거는 backend/sql/cafe-menu-data/README.md.
@@ -42,7 +44,9 @@ INITIAL_LOAD = os.path.join(CHANGES, "0001-initial-load.sql")
 INITIAL_LOAD_NAME = "0001-initial-load.sql"
 CHECKSUMS = os.path.join(CHANGES, "checksums.csv")
 CHECKSUM_COLUMNS = ["file", "sha256", "source_sha256"]
+# 변경분 SQL 파일명 규칙. --check와 --register가 같은 규칙을 쓴다. changes/의 .sql 파일 중 규칙에 맞지 않는 것은 오류다.
 CHANGE_FILE = re.compile(r"[0-9]{4}-[A-Za-z0-9_.-]+\.sql")
+CHANGE_FILE_RULE = "4자리 번호-영문·숫자·_·.·-.sql (예: 0002-price-update.sql)"
 
 # ---------------------------------------------------------------------------
 # 승인된 등록 범위 (프로젝트 책임자 결정, 2026-11-29). 바꾸면 README의 결정 기록도 고친다.
@@ -654,6 +658,22 @@ def file_sha256(path):
         return hashlib.sha256(f.read().replace(b"\r\n", b"\n")).hexdigest()
 
 
+def id_record_name(kind):
+    """checksums.csv에서 ID 매핑 기록의 이름. 예: mapping/menu.csv:ids"""
+    return f"mapping/{MAPPING_FILES[kind][0]}:ids"
+
+
+def id_record_sha256(kind, rows):
+    """ID 매핑 파일에서 'DB ID ↔ 원본 키' 관계만 뽑은 SHA-256. 가격·순서 같은 값은 넣지 않는다(정상 갱신으로 바뀐다).
+    행 하나가 빠지거나 ID가 바뀌면 값이 달라진다."""
+    id_column = MAPPING_FILES[kind][1][0]
+    lines = sorted("\t".join([str(row[id_column])] + list(mapping_key(kind, row))) for row in rows)
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+
+
+ID_RECORDS = {id_record_name(kind): kind for kind in MAPPING_FILES}
+
+
 def read_checksums():
     with open(CHECKSUMS, encoding="utf-8", newline="") as f:
         records = list(csv.reader(f))
@@ -661,15 +681,28 @@ def read_checksums():
         fail("changes/checksums.csv의 헤더가 다르다(손상)")
     entries = OrderedDict()
     for line, values in enumerate(records[1:], start=2):
-        if (len(values) != len(CHECKSUM_COLUMNS) or not CHANGE_FILE.fullmatch(values[0])
+        if (len(values) != len(CHECKSUM_COLUMNS)
+                or not (CHANGE_FILE.fullmatch(values[0]) or values[0] in ID_RECORDS)
                 or not re.fullmatch(r"[0-9a-f]{64}", values[1]) or values[0] in entries):
             fail(f"changes/checksums.csv:{line}이 잘못되었다(손상)")
         entries[values[0]] = {"sha256": values[1], "source_sha256": values[2]}
     return entries
 
 
+def verify_mapping_records(entries, mappings):
+    """갱신 입력(지금의 mapping/)과 따로 기록한 'DB ID ↔ 원본 키' 관계가 그대로인지 확인한다.
+    매핑 파일 안에서 행이 빠지거나 ID가 바뀌면 새 항목으로 보고 ID를 다시 주게 되므로 중단한다."""
+    for kind, (file_name, _) in MAPPING_FILES.items():
+        entry = entries.get(id_record_name(kind))
+        if entry is None:
+            fail(f"changes/checksums.csv에 {id_record_name(kind)} 기록이 없다(손상)")
+        if id_record_sha256(kind, mappings[kind]) != entry["sha256"]:
+            fail(f"mapping/{file_name}의 ID·원본 키가 기록과 다르다(기존 행 누락, ID 변경 또는 직접 추가). "
+                 "git에서 복구한다. 기존 ID를 다시 만들지 않는다")
+
+
 def verify_changes():
-    """번호 붙은 변경분 SQL이 모두 checksums.csv에 기록되어 있고 SHA-256이 같은지 확인한다.
+    """changes/의 SQL 파일이 모두 규칙에 맞는 이름이고 checksums.csv에 기록되어 있으며 SHA-256이 같은지 확인한다.
     파일 안의 헤더는 보지 않는다. 비거나, 본문이나 헤더가 지워지거나, 일부가 바뀐 파일은 모두 해시가 달라진다."""
     if not os.path.exists(CHECKSUMS):
         fail("changes/checksums.csv가 없다. 최초 생성이면 산출물이 하나도 없는 상태에서 --init으로 실행한다")
@@ -677,10 +710,16 @@ def verify_changes():
     initial = entries.get(INITIAL_LOAD_NAME)
     if initial is None or not re.fullmatch(r"[0-9a-f]{64}", initial["source_sha256"]):
         fail("changes/checksums.csv에 0001-initial-load.sql과 그 원본의 SHA-256이 없다(손상)")
-    unregistered = sorted(n for n in os.listdir(CHANGES) if CHANGE_FILE.fullmatch(n) and n not in entries)
+    sql_files = sorted(n for n in os.listdir(CHANGES) if n.lower().endswith(".sql"))
+    unsupported = [n for n in sql_files if not CHANGE_FILE.fullmatch(n)]
+    if unsupported:
+        fail(f"지원하지 않는 변경분 파일명: {unsupported}. 파일명 규칙: {CHANGE_FILE_RULE}")
+    unregistered = [n for n in sql_files if n not in entries]
     if unregistered:
         fail(f"체크섬이 기록되지 않은 변경분이 있다: {unregistered}. 검토한 뒤 --register로 기록한다")
     for name, entry in entries.items():
+        if name in ID_RECORDS:
+            continue
         path = os.path.join(CHANGES, name)
         if not os.path.exists(path):
             fail(f"checksums.csv에 있는 변경분이 없다: changes/{name}")
@@ -733,7 +772,12 @@ def outputs(mappings, cross_check):
         "group": len(rows["group"]), "option": len(rows["option"]), "sale_combination": len(combinations),
         "needs_reverification": sum(1 for c in combinations if c["needs_reverification"] == "Y"),
     }
-    return files, initial_load, summary
+    return files, initial_load, summary, rows
+
+
+def id_records(rows):
+    return OrderedDict((id_record_name(kind), {"sha256": id_record_sha256(kind, rows[kind]), "source_sha256": ""})
+                       for kind in MAPPING_FILES)
 
 
 def print_summary(summary):
@@ -745,26 +789,40 @@ def run_init():
     candidates = [os.path.join(MAPPING, name) for name, _ in list(MAPPING_FILES.values()) + [SALE_COMBINATIONS]]
     candidates.append(CHECKSUMS)
     if os.path.isdir(CHANGES):
-        candidates += [os.path.join(CHANGES, n) for n in sorted(os.listdir(CHANGES)) if CHANGE_FILE.fullmatch(n)]
+        candidates += [os.path.join(CHANGES, n) for n in sorted(os.listdir(CHANGES)) if n.lower().endswith(".sql")]
     existing = [os.path.relpath(p, ROOT) for p in candidates if os.path.exists(p)]
     if existing:
         fail(f"--init은 기존 산출물이 하나도 없을 때만 실행한다. 이미 있다: {existing}. "
              "기존 데이터를 갱신할 때는 옵션 없이 실행한다")
-    files, initial_load, summary = outputs(None, cross_check=True)
+    files, initial_load, summary, rows = outputs(None, cross_check=True)
     print_summary(summary)
     files[INITIAL_LOAD] = initial_load
-    files[CHECKSUMS] = checksums_text(OrderedDict([(INITIAL_LOAD_NAME, {
-        "sha256": hashlib.sha256(initial_load.encode("utf-8")).hexdigest(), "source_sha256": source_sha256()})]))
+    entries = OrderedDict([(INITIAL_LOAD_NAME, {
+        "sha256": hashlib.sha256(initial_load.encode("utf-8")).hexdigest(), "source_sha256": source_sha256()})])
+    entries.update(id_records(rows))
+    files[CHECKSUMS] = checksums_text(entries)
     write_files(files)
 
 
 def run_update(check):
-    """갱신(check=False)과 검증(check=True). 모든 확인을 마친 뒤에만 mapping/을 쓴다. 0001은 쓰지 않는다."""
+    """갱신(check=False)과 검증(check=True). 모든 확인을 마친 뒤에만 mapping/과 ID 기록을 쓴다. 0001은 쓰지 않는다."""
     entries = verify_changes()
     same_source = entries[INITIAL_LOAD_NAME]["source_sha256"] == source_sha256()
     mappings = load_mappings()
-    files, initial_load, summary = outputs(mappings, cross_check=same_source)
+    verify_mapping_records(entries, mappings)
+    files, initial_load, summary, rows = outputs(mappings, cross_check=same_source)
     print_summary(summary)
+    # 기존 'DB ID ↔ 원본 키'가 새 매핑에 모두 그대로 있어야 한다(새 항목 추가만 허용).
+    for kind in MAPPING_FILES:
+        id_column = MAPPING_FILES[kind][1][0]
+        new = {mapping_key(kind, row): row[id_column] for row in rows[kind]}
+        for row in mappings[kind]:
+            if new.get(mapping_key(kind, row)) != row[id_column]:
+                fail(f"기존 ID가 바뀌는 갱신이다: {MAPPING_FILES[kind][0]} {mapping_key(kind, row)}")
+    updated = OrderedDict(entries)
+    updated.update(id_records(rows))
+    if updated != entries:
+        files[CHECKSUMS] = checksums_text(updated)
     if same_source:
         if read_text(INITIAL_LOAD) != initial_load:
             fail("0001을 만든 원본과 같은 원본에서 다시 만든 0001이 저장소의 0001과 다르다. "
@@ -785,20 +843,30 @@ def run_register(argument):
     """직접 작성한 변경분 SQL의 SHA-256을 기록한다. 이미 기록된 파일은 다시 기록하지 않는다."""
     name = os.path.basename(argument)
     path = os.path.join(CHANGES, name)
-    if not CHANGE_FILE.fullmatch(name) or name == INITIAL_LOAD_NAME or not os.path.exists(path):
-        fail("등록할 수 있는 것은 이미 있는 changes/000N-설명.sql(0001 제외)이다")
+    # 넘긴 경로가 changes/ 안의 그 파일 자체여야 한다. 다른 폴더의 같은 이름 파일을 changes/의 파일로 바꿔 기록하지 않는다.
+    if not os.path.isfile(argument):
+        fail(f"등록할 파일이 없다: {argument}")
+    if not os.path.isfile(path) or not os.path.samefile(argument, path):
+        fail(f"등록할 수 있는 것은 changes/ 안의 변경분 SQL이다. 넘긴 경로: {argument}")
+    if not CHANGE_FILE.fullmatch(name):
+        fail(f"지원하지 않는 변경분 파일명: {name}. 파일명 규칙: {CHANGE_FILE_RULE}")
+    if name == INITIAL_LOAD_NAME:
+        fail("0001-initial-load.sql은 --init으로만 기록한다")
     if not os.path.exists(CHECKSUMS):
         fail("changes/checksums.csv가 없다")
     entries = read_checksums()
     if name in entries:
         fail(f"changes/{name}은 이미 기록되어 있다. 적용한 변경분은 고치지 않는다")
     entries[name] = {"sha256": file_sha256(path), "source_sha256": ""}
-    original = read_text(CHECKSUMS)
+    with open(CHECKSUMS, "rb") as f:
+        original = f.read()
     write_files({CHECKSUMS: checksums_text(entries)})
     try:
         verify_changes()
     except DataError:
-        write_files({CHECKSUMS: original})
+        # 다른 변경분이 기록과 다르면 기록을 원래 바이트 그대로 되돌린다.
+        with open(CHECKSUMS, "wb") as f:
+            f.write(original)
         raise
 
 
@@ -812,7 +880,7 @@ def main():
         elif len(args) == 2 and args[0] == "--register":
             run_register(args[1])
         else:
-            sys.exit("사용법: python tools/generate.py [--init | --check | --register <changes/000N-설명.sql>]")
+            sys.exit("사용법: python tools/generate.py [--init | --check | --register changes/0002-price-update.sql]")
     except DataError as e:
         sys.exit(f"오류: {e}")
 
