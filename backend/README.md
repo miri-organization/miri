@@ -10,6 +10,7 @@ Spring Boot 기반 API 서버입니다. 현재 회원 기능(회원가입, 세�
 | Spring Boot | 4.1.3 (Web MVC, Security, Data JPA, Validation, Flyway) |
 | Gradle | 9.9.2 (Wrapper 포함, 별도 설치 불필요) |
 | MySQL | 8.4 |
+| API 문서 | springdoc-openapi 3.2.0 (OpenAPI 3.1, Swagger UI). 로컬 개발에서만 사용 |
 | 테스트 | JUnit 5, Spring Boot Test, Testcontainers |
 
 ## 실행 환경
@@ -59,6 +60,73 @@ export MYSQL_PASSWORD='<.env의 MYSQL_PASSWORD>'
 서버는 `http://localhost:8080`에서 시작하고, 시작할 때 Flyway가 마이그레이션을 적용합니다. IntelliJ에서는 `BackendApplication` 실행 설정의 Environment variables에 `MYSQL_PASSWORD`를 넣습니다.
 
 MySQL 중지는 `docker compose stop`입니다. `docker compose down -v`는 로컬 DB 데이터까지 삭제하므로 주의합니다.
+
+## Swagger UI (로컬 API 테스트)
+
+프론트엔드 없이 API를 직접 호출하고 명세를 확인합니다. **`local` 프로필로 실행할 때만 열립니다.** 기본 설정(`application.yaml`)에서는 꺼져 있으므로 운영 환경에서 프로필을 지정하지 않으면 문서 경로가 없고, 다른 정의되지 않은 경로처럼 거부됩니다(비로그인 401, 로그인 403).
+
+### 실행
+
+위의 [실행](#실행)과 같고 `SPRING_PROFILES_ACTIVE=local`만 추가합니다.
+
+PowerShell
+
+```powershell
+$env:MYSQL_PASSWORD = "<.env의 MYSQL_PASSWORD>"
+$env:SPRING_PROFILES_ACTIVE = "local"
+.\gradlew.bat bootRun
+```
+
+Git Bash, macOS, Linux
+
+```bash
+export MYSQL_PASSWORD='<.env의 MYSQL_PASSWORD>'
+SPRING_PROFILES_ACTIVE=local ./gradlew bootRun
+```
+
+IntelliJ에서는 `BackendApplication` 실행 설정의 Active profiles에 `local`을 넣습니다. 시작 로그에 `The following 1 profile is active: "local"`이 보이면 됩니다.
+
+| 주소 | 내용 |
+|---|---|
+| http://localhost:8080/swagger-ui.html | Swagger UI |
+| http://localhost:8080/v3/api-docs | OpenAPI 명세(JSON) |
+| http://localhost:8080/v3/api-docs.yaml | OpenAPI 명세(YAML) |
+
+두 형식 모두 프론트엔드 코드 생성이나 Postman 가져오기에 사용할 수 있습니다. 서버를 `local` 프로필로 실행한 뒤 브라우저에서 위 주소를 열거나 `curl.exe http://localhost:8080/v3/api-docs.yaml -o openapi.yaml`로 YAML 파일을 저장할 수 있습니다.
+
+모집·주문을 시험하려면 [개발용 카페·메뉴 샘플 데이터](#개발용-카페메뉴-샘플-데이터)를 먼저 적재합니다. 요청 예시의 카페·메뉴·옵션 ID(900001, 902001 등)는 샘플 데이터 기준입니다.
+
+### 인증과 CSRF
+
+인증은 세션 쿠키(`JSESSIONID`), 변경 요청(POST, PUT, PATCH, DELETE)은 `X-CSRF-TOKEN` 헤더가 필요합니다. Swagger UI도 이 규칙을 그대로 따릅니다. 세션 쿠키는 같은 주소라 브라우저가 자동으로 보내고, CSRF 토큰만 직접 넣습니다.
+
+1. **인증** > `GET /api/auth/csrf`를 Execute하고 응답의 `token`을 복사합니다.
+2. 오른쪽 위 **Authorize** > `csrf` 칸에 토큰을 넣고 Authorize를 누릅니다. `session` 칸은 비워 둡니다.
+3. `POST /api/auth/signup`으로 가입합니다. 비로그인 상태에서만 가능하고, 가입해도 로그인되지 않습니다.
+4. `POST /api/auth/login`에 `email`, `password`를 넣고 Execute합니다. 폼 본문(`application/x-www-form-urlencoded`)만 받습니다.
+5. **로그인하면 세션 ID와 CSRF 토큰이 바뀝니다.** `GET /api/auth/csrf`를 다시 실행하고, Authorize에서 `csrf`를 Logout한 뒤 새 토큰을 넣습니다. 바꾸지 않으면 변경 요청이 403 `INVALID_CSRF_TOKEN`입니다.
+6. 자물쇠 표시가 있는 API를 호출합니다. 담당자 전용 API를 다른 회원으로 호출하면 403 `ACCESS_DENIED`입니다.
+7. `POST /api/auth/logout`으로 로그아웃합니다. 세션이 없어지므로 다시 시작할 때는 1번부터 합니다.
+
+두 회원(담당자와 참여자)으로 시험하려면 다른 브라우저나 시크릿 창을 하나 더 씁니다. 같은 브라우저의 탭은 세션 쿠키를 함께 씁니다.
+
+### 예: 모집부터 픽업 완료까지
+
+| 순서 | 회원 | API |
+|---|---|---|
+| 1 | 담당자 | `POST /api/recruitments`. 예시의 `deadlineAt`, `expectedReturnAt`을 현재부터 24시간 이내로 바꿉니다 |
+| 2 | 참여자 | `PUT /api/recruitments/{id}/participations/me` |
+| 3 | 담당자 | `POST .../close` → `POST .../purchase/start` → `POST .../purchase/apply-all` |
+| 4 | 담당자 | `GET .../purchase`에서 참여자의 `participationId`를 보고 `PATCH .../purchase/amounts` |
+| 5 | 담당자 | `POST .../purchase/confirm` → `POST .../complete` |
+| 6 | 참여자 | `GET .../participations/me`(구매 결과), `GET /api/members/me/recruitments?bucket=done` |
+
+### 문서 구성
+
+- API는 인증, 회원, 카페·메뉴, 모집, 참여·주문, 구매, 내 활동으로 나눴습니다. 각 API에 접근 조건, 주요 오류 코드, 요청 예시가 있고 오류 응답은 모두 `{"code","message"}`입니다.
+- 명세에는 `/api` 아래의 API만 넣습니다. 로그인·로그아웃은 Spring Security 필터가 처리하므로 `OpenApiConfig`에서 직접 추가했습니다.
+- 설정은 `global/config/OpenApiConfig`와 `application.yaml`의 `local` 프로필 문서에 있습니다. `application-local.yaml`은 개인 인증 정보용으로 Git에서 제외되므로 공용 설정을 넣지 않습니다. 문서 경로(`/swagger-ui/**`, `/v3/api-docs/**`)의 GET만 별도 보안 체인에서 공개하며, API의 인증·CSRF 규칙은 바꾸지 않았습니다.
+- `OpenApiDocsTests`가 명세와 구현이 같은지 확인합니다(API 목록, 보안 표시와 실제 401·403, 요청 예시의 유효성). `OpenApiDisabledTests`는 기본 설정에서 문서가 꺼지는지 확인합니다. API를 추가하거나 바꾸면 컨트롤러의 `@Operation`, `@ApiResponse`를 함께 고칩니다.
 
 ## Flyway 마이그레이션
 
@@ -154,7 +222,7 @@ Docker가 실행 중이어야 합니다. 로컬 MySQL(Compose)은 켜지 않아�
 | [카페·메뉴 DB 설계](../docs/design/database/cafe-menu-schema.md) | 테이블, 제약 조건, 데이터 적재 방법, 실측 결과 |
 | [DB 논리 설계](../docs/design/database/logical-model.md), [ERD](../docs/design/database/erd.md) | 전체 도메인 모델 |
 
-모든 API는 `/api` 아래에 있고, 변경 요청에는 CSRF 토큰이 필요합니다. 프론트엔드 연동 시 주의사항은 [frontend/README.md](../frontend/README.md#백엔드-연동-예정)에 있습니다.
+모든 API는 `/api` 아래에 있고, 변경 요청에는 CSRF 토큰이 필요합니다. 로컬에서는 [Swagger UI](#swagger-ui-로컬-api-테스트)에서 전체 API 명세를 보고 직접 호출할 수 있습니다. 프론트엔드 연동 시 주의사항은 [frontend/README.md](../frontend/README.md#백엔드-연동-예정)에 있습니다.
 
 ## 패키지 구조
 
@@ -166,7 +234,7 @@ com.miri.backend
 ├── purchase        구매 시작, 실제 구매 수량, 일괄 반영, 요청 금액, 확정, 픽업 완료, 구매 시트 (controller, domain, dto, service)
 ├── recruitment     모집 작성·조회·수정·마감·취소 (controller, domain, dto, repository, service)
 ├── global
-│   ├── config      JPA, Security 설정
+│   ├── config      JPA, Security, OpenAPI(Swagger) 설정
 │   ├── entity      공통 엔티티 (생성·수정 시각)
 │   ├── error       ErrorCode, 공통 오류 응답, 예외 처리
 │   └── security    로그인·인증 실패 JSON 응답, CSRF 발급, 로그인 요청 검사

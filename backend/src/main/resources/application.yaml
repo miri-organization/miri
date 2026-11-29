@@ -25,3 +25,33 @@ server:
         same-site: lax
         # HTTPS 배포 환경에서는 true로 설정한다.
         secure: ${SESSION_COOKIE_SECURE:false}
+
+# OpenAPI 명세와 Swagger UI는 기본으로 끈다. 로컬 개발에서만 local 프로필로 켠다(아래 문서).
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+---
+# local 프로필 전용. SPRING_PROFILES_ACTIVE=local로 실행할 때만 적용하며 운영 환경에서는 쓰지 않는다.
+# application-local.yaml은 개인 인증 정보용으로 .gitignore에 있으므로 공용 설정은 여기에 둔다.
+spring:
+  config:
+    activate:
+      on-profile: local
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+    # 요청 예시를 바로 보낼 수 있게 Try it out을 열어 둔다.
+    try-it-out-enabled: true
+    display-request-duration: true
+  model-converters:
+    java-nullable-property-customizer:
+      enabled: true
+  # 명세에는 /api 아래의 API만 넣는다.
+  paths-to-match: /api/**
+  default-produces-media-type: application/json

@@ -14,6 +14,8 @@ import com.miri.backend.purchase.domain.PurchaseConditions;
 import com.miri.backend.recruitment.domain.Recruitment;
 import com.miri.backend.recruitment.domain.RecruitmentStatus;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 /**
  * 담당자 구매 시트(구매 정책 7장, G10). 참여자는 닉네임과 담당자 여부로만 표시하고 회원 ID와 이메일은 응답하지 않는다.
  * 이름과 가격은 주문 시점 스냅샷이다.
@@ -61,6 +63,7 @@ public record PurchaseSheetResponse(Long recruitmentId, RecruitmentStatus status
 
 	}
 
+	@Schema(name = "PurchaseSheetResponseItem")
 	public record Item(Long orderItemId, Long menuId, String menuName, List<Option> options, int unitPrice, int quantity,
 			@Nullable Integer actualQuantity, @Nullable String shortageReason, PurchaseResult result) {
 
@@ -72,6 +75,7 @@ public record PurchaseSheetResponse(Long recruitmentId, RecruitmentStatus status
 
 	}
 
+	@Schema(name = "PurchaseSheetResponseOption")
 	public record Option(Long optionId, String groupName, String optionName, int extraPrice) {
 
 		static Option from(OrderItemOption option) {

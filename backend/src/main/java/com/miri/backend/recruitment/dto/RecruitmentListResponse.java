@@ -8,6 +8,8 @@ import org.springframework.data.domain.Slice;
 import com.miri.backend.recruitment.domain.Recruitment;
 import com.miri.backend.recruitment.domain.RecruitmentStatus;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 /**
  * 전체 개수 없이 다음 페이지 여부만 준다. 게시판은 "더 보기" 방식으로 충분하고 COUNT 쿼리가 필요 없다.
  */
@@ -18,6 +20,7 @@ public record RecruitmentListResponse(List<Item> items, int page, int size, bool
 		return new RecruitmentListResponse(items, slice.getNumber(), slice.getSize(), slice.hasNext());
 	}
 
+	@Schema(name = "RecruitmentListResponseItem")
 	public record Item(
 			Long recruitmentId,
 			String title,

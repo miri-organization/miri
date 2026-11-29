@@ -11,6 +11,8 @@ import com.miri.backend.participation.domain.Participation;
 import com.miri.backend.participation.domain.PurchaseResult;
 import com.miri.backend.recruitment.domain.Recruitment;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 /**
  * 내 주문. 금액은 등록된 가격으로 계산한 예상 금액이며 최종 요청 금액(M8)과 다르다.
  * {@code purchase}는 구매 확정 이후에만 값이 있는 본인의 구매 결과와 요청 금액이다(구매 정책 8.3, 권한표 5장).
@@ -57,6 +59,7 @@ public record MyOrderResponse(Long recruitmentId, List<Item> items, int totalQua
 
 	}
 
+	@Schema(name = "MyOrderResponseItem")
 	public record Item(Long orderItemId, Long menuId, String menuName, int basePrice, List<Option> options,
 			int unitPrice, int quantity, long lineAmount) {
 
@@ -68,6 +71,7 @@ public record MyOrderResponse(Long recruitmentId, List<Item> items, int totalQua
 
 	}
 
+	@Schema(name = "MyOrderResponseOption")
 	public record Option(Long optionId, String groupName, String optionName, int extraPrice) {
 
 		static Option from(OrderItemOption option) {
