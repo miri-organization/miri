@@ -412,7 +412,7 @@ Flyway는 스키마(V3)만 관리하고, 카페·메뉴 데이터는 SQL 파일�
 | 메뉴 분리 | 온도에 따라 파는 사이즈가 다른 스타벅스 12개 메뉴는 HOT·ICE 메뉴로 나눔(5.3의 M6 대안) |
 | ID | 8.3의 지점별 고정 범위. 원본 ID와의 매핑을 `mapping/*.csv`로 버전 관리 |
 | 원본 | Excel의 시트를 CSV로 추출해 보관(`source/`). Excel은 수정하지 않음 |
-| SQL | `changes/0001-initial-load.sql`. 8.1의 샘플과 같은 형식(하나의 트랜잭션, 같은 행은 건너뜀, 충돌하면 중단). 이후 변경은 `changes/000N-*.sql` |
+| SQL | `changes/0001-initial-load.sql`. 8.1의 샘플과 같은 형식(하나의 트랜잭션, 같은 행은 건너뜀, 충돌하면 중단). 같은 행 판정은 문자열을 바이트로 비교한다(Collation이 같게 보는 `ICE`/`ice` 등도 다른 값). 이후 변경은 `changes/000N-*.sql`, 무결성은 `changes/checksums.csv`의 SHA-256 |
 | 검증 | `RealCafeMenuDataTests`, `RealCafeMenuOrderTests` (Testcontainers MySQL 8.4) |
 | 개발 DB 적재 | 아직 하지 않음 |
 
