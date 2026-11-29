@@ -49,6 +49,9 @@ springdoc:
     # 요청 예시를 바로 보낼 수 있게 Try it out을 열어 둔다.
     try-it-out-enabled: true
     display-request-duration: true
+  model-converters:
+    java-nullable-property-customizer:
+      enabled: true
   # 명세에는 /api 아래의 API만 넣는다.
   paths-to-match: /api/**
   default-produces-media-type: application/json
