@@ -1,0 +1,16 @@
+file: MIRI_전달용_카페메뉴DB.xlsx
+bytes: 234029
+sha256: 22c016c6ae1ccee5b5a41b417d18284ddddc03e074e7c9f3694db0e0c55a6dbb
+sheets (name, rows including header):
+  README_전달안내: 14
+  수집양식_8.3: 1249
+  Cafe: 4
+  Menu: 371
+  MenuPrice: 707
+  OptionGroup: 326
+  Option: 542
+  StarbucksSizePrice_원본: 227
+  StarbucksOption_원본: 7
+  DataIssues: 10
+  원본_MenuDB: 371
+  원본_가격표: 541
