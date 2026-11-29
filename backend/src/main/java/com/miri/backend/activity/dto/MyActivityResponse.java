@@ -13,6 +13,8 @@ import com.miri.backend.recruitment.domain.Recruitment;
 import com.miri.backend.recruitment.domain.RecruitmentStatus;
 import com.miri.backend.recruitment.dto.CafeSummary;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 /**
  * 내 활동(공지·내 활동 정책 4.4). 다른 참여자의 주문·구매 결과·금액, 회원 ID, 이메일은 넣지 않는다.
  * 전체 개수 대신 다음 페이지 여부만 주고, 탭별 개수는 선택한 relation 전체 기준이다.
@@ -34,6 +36,7 @@ public record MyActivityResponse(String relation, String bucket, List<Item> item
 				slice.getSize(), slice.hasNext());
 	}
 
+	@Schema(name = "MyActivityResponseItem")
 	public record Item(Long recruitmentId, String title, CafeSummary cafe, String pickupPlace, Instant deadlineAt,
 			Instant expectedReturnAt, int maxQuantity, int orderedQuantity, int remainingQuantity,
 			RecruitmentStatus status, String hostNickname, int myQuantity, @Nullable Boolean nothingToDeliver) {

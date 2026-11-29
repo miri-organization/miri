@@ -6,6 +6,7 @@ import com.miri.backend.purchase.domain.AmountLine;
 import com.miri.backend.purchase.dto.PurchaseJsonDeserializers.IntegerOnly;
 import com.miri.backend.purchase.dto.PurchaseJsonDeserializers.LongOnly;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import tools.jackson.databind.annotation.JsonDeserialize;
@@ -19,6 +20,7 @@ public record PurchaseAmountsRequest(@NotNull List<@NotNull @Valid Item> amounts
 		return amounts.stream().map(item -> new AmountLine(item.participationId(), item.requestedAmount())).toList();
 	}
 
+	@Schema(name = "PurchaseAmountsRequestItem")
 	public record Item(
 			@NotNull @JsonDeserialize(using = LongOnly.class) Long participationId,
 			@NotNull @JsonDeserialize(using = IntegerOnly.class) Integer requestedAmount) {

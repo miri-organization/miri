@@ -6,6 +6,7 @@ import com.miri.backend.participation.domain.OrderLine;
 import com.miri.backend.participation.dto.OrderJsonDeserializers.IntegerOnly;
 import com.miri.backend.participation.dto.OrderJsonDeserializers.LongOnly;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import tools.jackson.databind.annotation.JsonDeserialize;
@@ -19,6 +20,7 @@ public record OrderRequest(@NotNull List<@NotNull @Valid Item> items) {
 		return items.stream().map(item -> new OrderLine(item.menuId(), item.optionIds(), item.quantity())).toList();
 	}
 
+	@Schema(name = "OrderRequestItem")
 	public record Item(
 			@NotNull @JsonDeserialize(using = LongOnly.class) Long menuId,
 			@NotNull @JsonDeserialize(contentUsing = LongOnly.class) List<@NotNull Long> optionIds,

@@ -9,6 +9,8 @@ import com.miri.backend.cafe.domain.Menu;
 import com.miri.backend.cafe.domain.MenuOption;
 import com.miri.backend.cafe.domain.MenuOptionGroup;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 public record MenuDetailResponse(Long menuId, Long cafeId, Long categoryId, String name, int basePrice,
 		List<OptionGroup> optionGroups) {
 
@@ -36,6 +38,7 @@ public record MenuDetailResponse(Long menuId, Long cafeId, Long categoryId, Stri
 
 	}
 
+	@Schema(name = "MenuDetailResponseOption")
 	public record Option(Long optionId, String name, int extraPrice, boolean isDefault) {
 
 		static Option from(MenuOption option) {
