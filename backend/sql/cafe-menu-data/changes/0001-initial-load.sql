@@ -2,6 +2,7 @@
 --
 -- 이 파일은 tools/generate.py가 만든다. 직접 고치지 않는다.
 -- 원본: source/SOURCE.txt (Excel SHA-256 22c016c6ae1ccee5b5a41b417d18284ddddc03e074e7c9f3694db0e0c55a6dbb)
+-- 이 파일의 무결성은 changes/checksums.csv의 SHA-256으로 확인한다(python tools/generate.py --check).
 -- 방법과 근거: backend/sql/cafe-menu-data/README.md
 --
 -- 등록 수량: 카페 3, 카테고리 25, 메뉴 381, 옵션 그룹 449, 옵션 735
@@ -10,7 +11,9 @@
 -- 동작 (개발용 샘플 SQL과 같다, cafe-menu-schema.md 8.1)
 --   - 전체를 하나의 트랜잭션으로 적재한다. 마지막 COMMIT 전에 오류가 나면 아무것도 반영되지 않는다.
 --   - 모든 컬럼이 같은 행이 이미 있으면 건너뛴다. 다시 실행해도 아무것도 바뀌지 않는다.
---   - 같은 ID(PK)나 같은 이름(UNIQUE)을 가진 다른 행이 있으면 Duplicate entry 오류로 중단한다.
+--     같은 행인지는 문자열을 바이트 단위로 비교해 판단한다. 대소문자, 악센트, 전각 문자처럼
+--     열의 Collation(utf8mb4_0900_ai_ci)에서 같게 취급되는 차이도 다른 값으로 본다.
+--   - 같은 ID(PK)나 같은 이름(UNIQUE, 열의 Collation 기준)을 가진 다른 행이 있으면 Duplicate entry 오류로 중단한다.
 --     기존 데이터(샘플, 주문 이력 포함)는 수정하지 않는다.
 --
 -- 반드시 오류에서 멈추는 방식으로 실행한다.
@@ -32,8 +35,8 @@ FROM (VALUES
 WHERE NOT EXISTS (
   SELECT 1 FROM cafe t
   WHERE t.id = v.id
-    AND t.name = v.name
-    AND t.address <=> v.address
+    AND CAST(t.name AS BINARY) <=> CAST(v.name AS BINARY)
+    AND CAST(t.address AS BINARY) <=> CAST(v.address AS BINARY)
     AND t.display_order = v.display_order
     AND t.is_active = v.is_active);
 
@@ -70,7 +73,7 @@ WHERE NOT EXISTS (
   SELECT 1 FROM menu_category t
   WHERE t.id = v.id
     AND t.cafe_id = v.cafe_id
-    AND t.name = v.name
+    AND CAST(t.name AS BINARY) <=> CAST(v.name AS BINARY)
     AND t.display_order = v.display_order
     AND t.is_active = v.is_active);
 
@@ -463,7 +466,7 @@ WHERE NOT EXISTS (
   SELECT 1 FROM menu t
   WHERE t.id = v.id
     AND t.category_id = v.category_id
-    AND t.name = v.name
+    AND CAST(t.name AS BINARY) <=> CAST(v.name AS BINARY)
     AND t.base_price = v.base_price
     AND t.display_order = v.display_order
     AND t.is_active = v.is_active);
@@ -925,7 +928,7 @@ WHERE NOT EXISTS (
   SELECT 1 FROM menu_option_group t
   WHERE t.id = v.id
     AND t.menu_id = v.menu_id
-    AND t.name = v.name
+    AND CAST(t.name AS BINARY) <=> CAST(v.name AS BINARY)
     AND t.min_select = v.min_select
     AND t.max_select = v.max_select
     AND t.display_order = v.display_order);
@@ -1673,7 +1676,7 @@ WHERE NOT EXISTS (
   SELECT 1 FROM menu_option t
   WHERE t.id = v.id
     AND t.group_id = v.group_id
-    AND t.name = v.name
+    AND CAST(t.name AS BINARY) <=> CAST(v.name AS BINARY)
     AND t.extra_price = v.extra_price
     AND t.is_default = v.is_default
     AND t.display_order = v.display_order

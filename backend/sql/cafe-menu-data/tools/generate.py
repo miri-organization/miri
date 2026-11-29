@@ -3,30 +3,46 @@
 표준 라이브러리만 쓴다. 같은 입력이면 항상 같은 결과를 만든다.
 
 사용법 (backend/sql/cafe-menu-data에서):
-    python tools/generate.py           # mapping/과 changes/0001-initial-load.sql을 다시 쓴다
-    python tools/generate.py --check   # 다시 만든 결과가 저장소의 파일과 같은지만 확인한다(다르면 종료 코드 1)
+    python tools/generate.py --init               # 최초 생성. 매핑·변경분·체크섬이 하나도 없을 때만 실행된다
+    python tools/generate.py                      # 갱신. 원본이 바뀌면 mapping/만 다시 쓴다(새 항목에만 새 ID)
+    python tools/generate.py --check              # 검증만 한다. 다르거나 손상되었으면 종료 코드 1
+    python tools/generate.py --register <파일>    # 직접 작성한 변경분(changes/000N-*.sql)의 체크섬을 기록한다
 
 입력
     source/Cafe.csv, source/Menu.csv, source/MenuPrice.csv  등록 대상(정규화된 시트)
     source/수집양식_8.3.csv                                   대조용. 등록에 쓰지 않는다
-    mapping/*.csv                                            이미 정한 DB ID. 있으면 그대로 유지한다
+    mapping/*.csv                                            이미 정한 DB ID. 갱신·검증에서는 모두 있어야 한다
+    changes/checksums.csv                                    변경분 SQL의 SHA-256과 0001을 만든 원본의 SHA-256
 출력
     mapping/*.csv                        원본 ID ↔ DB ID 매핑
-    changes/0001-initial-load.sql        최초 등록 SQL
+    changes/0001-initial-load.sql        최초 등록 SQL (--init에서만 쓴다. 이후에는 덮어쓰지 않는다)
+    changes/checksums.csv                (--init, --register에서만 쓴다)
+
+갱신·검증은 다음을 모두 확인한 뒤에만 파일을 쓴다. 하나라도 어긋나면 아무 파일도 바꾸지 않고 종료 코드 1로 끝난다.
+    - changes/의 번호 붙은 SQL이 모두 checksums.csv에 있고 SHA-256이 같다(파일 안의 헤더로 판단하지 않는다)
+    - 5개 ID 매핑 파일이 모두 있고 헤더, 정수 ID, ID 범위, 중복, 부모 참조가 맞다
+    - 원본이 0001을 만든 원본과 같으면, 다시 만든 0001이 저장소의 0001과 같다
 
 방법과 근거는 backend/sql/cafe-menu-data/README.md.
 """
 
 import csv
+import hashlib
 import io
 import os
+import re
 import sys
 from collections import OrderedDict, defaultdict
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOURCE = os.path.join(ROOT, "source")
 MAPPING = os.path.join(ROOT, "mapping")
-INITIAL_LOAD = os.path.join(ROOT, "changes", "0001-initial-load.sql")
+CHANGES = os.path.join(ROOT, "changes")
+INITIAL_LOAD = os.path.join(CHANGES, "0001-initial-load.sql")
+INITIAL_LOAD_NAME = "0001-initial-load.sql"
+CHECKSUMS = os.path.join(CHANGES, "checksums.csv")
+CHECKSUM_COLUMNS = ["file", "sha256", "source_sha256"]
+CHANGE_FILE = re.compile(r"[0-9]{4}-[A-Za-z0-9_.-]+\.sql")
 
 # ---------------------------------------------------------------------------
 # 승인된 등록 범위 (프로젝트 책임자 결정, 2026-11-29). 바꾸면 README의 결정 기록도 고친다.
@@ -267,21 +283,93 @@ def mapping_key(kind, row):
     return (row["source_menu_id"], row["split_temperature"], row["group_name"], row["name"])
 
 
-class IdRegistry:
-    """저장소의 mapping/을 읽어 이미 정한 ID를 유지하고, 새 항목에만 범위 안의 다음 ID를 준다."""
+ID_COLUMNS = {"cafe": ["cafe_id"], "category": ["category_id", "cafe_id"], "menu": ["menu_id", "category_id"],
+              "group": ["group_id", "menu_id"], "option": ["option_id", "group_id"]}
 
-    def __init__(self):
-        self.assigned = {}
+
+def load_mappings():
+    """갱신·검증 모드에서 기존 ID 매핑을 읽는다. 파일이 없거나 형식·ID·참조가 어긋나면 중단한다.
+    빠진 매핑을 새 항목으로 보고 ID를 다시 주면 기존 ID가 바뀌므로 절대 이어서 진행하지 않는다."""
+    data = {}
+    for kind, (file_name, columns) in MAPPING_FILES.items():
+        path = os.path.join(MAPPING, file_name)
+        where = f"mapping/{file_name}"
+        if not os.path.exists(path):
+            fail(f"필수 ID 매핑 파일이 없다: {where}. 기존 ID를 다시 만들지 않는다. git에서 복구한다")
+        with open(path, encoding="utf-8", newline="") as f:
+            records = list(csv.reader(f))
+        if not records or records[0] != columns:
+            fail(f"{where}의 헤더가 다르다(손상)")
+        if len(records) == 1:
+            fail(f"{where}에 행이 없다(손상)")
+        rows = []
+        for line, values in enumerate(records[1:], start=2):
+            if len(values) != len(columns):
+                fail(f"{where}:{line} 열 수가 다르다(손상)")
+            row = dict(zip(columns, values))
+            for column in ID_COLUMNS[kind]:
+                if not re.fullmatch(r"[1-9][0-9]*", row[column]):
+                    fail(f"{where}:{line} {column}가 양의 정수가 아니다: {row[column]!r}")
+                row[column] = int(row[column])
+            rows.append(row)
+        ids = [row[columns[0]] for row in rows]
+        duplicated = sorted({i for i in ids if ids.count(i) > 1})
+        if duplicated:
+            fail(f"{where}에 같은 ID가 여러 번 있다: {duplicated[:5]}")
+        keys = [mapping_key(kind, row) for row in rows]
+        if len(keys) != len(set(keys)):
+            fail(f"{where}에 같은 원본 키가 여러 번 있다")
+        data[kind] = rows
+
+    def check_range(kind, row, id_column, cafe_id, where):
+        low, high = id_range(kind, cafe_id)
+        if not low <= row[id_column] <= high:
+            fail(f"{where}의 ID {row[id_column]}가 지점 {cafe_id}의 범위({low}~{high}) 밖이다")
+
+    for row in data["cafe"]:
+        approved = CAFES.get(row["source_cafe_id"])
+        if approved is None or approved["id"] != row["cafe_id"]:
+            fail(f"mapping/cafe.csv의 카페가 승인된 ID와 다르다: {row}")
+    category_cafe = {}
+    for row in data["category"]:
+        approved = CAFES.get(row["source_cafe_id"])
+        if approved is None or approved["id"] != row["cafe_id"]:
+            fail(f"mapping/menu_category.csv의 지점이 맞지 않다: {row}")
+        check_range("category", row, "category_id", row["cafe_id"], "mapping/menu_category.csv")
+        category_cafe[row["category_id"]] = row["cafe_id"]
+    menu_of = {}
+    for row in data["menu"]:
+        if row["category_id"] not in category_cafe:
+            fail(f"mapping/menu.csv가 없는 카테고리를 가리킨다: {row}")
+        cafe_id = category_cafe[row["category_id"]]
+        check_range("menu", row, "menu_id", cafe_id, "mapping/menu.csv")
+        menu_of[row["menu_id"]] = (cafe_id, (row["source_menu_id"], row["split_temperature"]))
+    group_of = {}
+    for row in data["group"]:
+        menu = menu_of.get(row["menu_id"])
+        if menu is None or menu[1] != (row["source_menu_id"], row["split_temperature"]):
+            fail(f"mapping/menu_option_group.csv가 없는 메뉴나 다른 원본 메뉴를 가리킨다: {row}")
+        check_range("group", row, "group_id", menu[0], "mapping/menu_option_group.csv")
+        group_of[row["group_id"]] = (menu[0], menu[1] + (row["name"],))
+    for row in data["option"]:
+        group = group_of.get(row["group_id"])
+        if group is None or group[1] != (row["source_menu_id"], row["split_temperature"], row["group_name"]):
+            fail(f"mapping/menu_option.csv가 없는 그룹이나 다른 원본 그룹을 가리킨다: {row}")
+        check_range("option", row, "option_id", group[0], "mapping/menu_option.csv")
+    return data
+
+
+class IdRegistry:
+    """기존 ID 매핑을 유지하고, 새 항목에만 범위 안의 다음 ID를 준다. --init에서는 기존 매핑 없이 시작한다."""
+
+    def __init__(self, mappings):
+        self.assigned = {kind: {} for kind in MAPPING_FILES}
         self.used = set()
-        for kind, (file_name, columns) in MAPPING_FILES.items():
-            path = os.path.join(MAPPING, file_name)
-            self.assigned[kind] = {}
-            if not os.path.exists(path):
-                continue
-            with open(path, encoding="utf-8", newline="") as f:
-                for row in csv.DictReader(f):
-                    self.assigned[kind][mapping_key(kind, row)] = int(row[columns[0]])
-                    self.used.add((kind, int(row[columns[0]])))
+        for kind, rows in (mappings or {}).items():
+            id_column = MAPPING_FILES[kind][1][0]
+            for row in rows:
+                self.assigned[kind][mapping_key(kind, row)] = row[id_column]
+                self.used.add((kind, row[id_column]))
         self.requested = {kind: set() for kind in MAPPING_FILES}
 
     def get(self, kind, key, cafe_id):
@@ -305,8 +393,8 @@ class IdRegistry:
                      "README의 '판매 중단' 절차를 따른다")
 
 
-def assign_ids(categories):
-    registry = IdRegistry()
+def assign_ids(categories, mappings):
+    registry = IdRegistry(mappings)
     rows = {kind: [] for kind in MAPPING_FILES}
     for source_cafe_id, cafe in CAFES.items():
         # 카페 ID는 승인된 값(CAFES)으로 고정한다. mapping과 다르면 중단한다.
@@ -500,13 +588,20 @@ def initial_load_sql(rows, combination_count, source_sha256):
     for row in option:
         row["is_active"] = True
 
-    def eq(columns, nullable=()):
-        return [f"t.{c} <=> v.{c}" if c in nullable else f"t.{c} = v.{c}" for c in columns]
+    # 같은 행인지 판단할 때 문자열은 바이트로 비교한다. 열의 Collation(utf8mb4_0900_ai_ci)으로 비교하면
+    # 'ICE'와 'ice'처럼 표시값이 다른 행을 같은 행으로 보고 건너뛴다. NULL끼리는 <=>로 같은 값으로 본다.
+    # 이름의 UNIQUE 충돌은 바꾸지 않은 DB 제약(열의 Collation)이 판단한다.
+    strings = {"name", "address"}
+
+    def eq(columns):
+        return [f"CAST(t.{c} AS BINARY) <=> CAST(v.{c} AS BINARY)" if c in strings else f"t.{c} = v.{c}"
+                for c in columns]
 
     header = f"""-- 카페·메뉴 실데이터 최초 등록 (지점 3곳)
 --
 -- 이 파일은 tools/generate.py가 만든다. 직접 고치지 않는다.
 -- 원본: source/SOURCE.txt (Excel SHA-256 {source_sha256})
+-- 이 파일의 무결성은 changes/checksums.csv의 SHA-256으로 확인한다(python tools/generate.py --check).
 -- 방법과 근거: backend/sql/cafe-menu-data/README.md
 --
 -- 등록 수량: 카페 {len(cafe)}, 카테고리 {len(category)}, 메뉴 {len(menu)}, 옵션 그룹 {len(group)}, 옵션 {len(option)}
@@ -515,7 +610,9 @@ def initial_load_sql(rows, combination_count, source_sha256):
 -- 동작 (개발용 샘플 SQL과 같다, cafe-menu-schema.md 8.1)
 --   - 전체를 하나의 트랜잭션으로 적재한다. 마지막 COMMIT 전에 오류가 나면 아무것도 반영되지 않는다.
 --   - 모든 컬럼이 같은 행이 이미 있으면 건너뛴다. 다시 실행해도 아무것도 바뀌지 않는다.
---   - 같은 ID(PK)나 같은 이름(UNIQUE)을 가진 다른 행이 있으면 Duplicate entry 오류로 중단한다.
+--     같은 행인지는 문자열을 바이트 단위로 비교해 판단한다. 대소문자, 악센트, 전각 문자처럼
+--     열의 Collation(utf8mb4_0900_ai_ci)에서 같게 취급되는 차이도 다른 값으로 본다.
+--   - 같은 ID(PK)나 같은 이름(UNIQUE, 열의 Collation 기준)을 가진 다른 행이 있으면 Duplicate entry 오류로 중단한다.
 --     기존 데이터(샘플, 주문 이력 포함)는 수정하지 않는다.
 --
 -- 반드시 오류에서 멈추는 방식으로 실행한다.
@@ -530,7 +627,7 @@ START TRANSACTION;
 """
     body = "\n".join([
         insert("cafe", ["id", "name", "address", "display_order", "is_active"], cafe,
-               eq(["id", "name", "address", "display_order", "is_active"], nullable=["address"])),
+               eq(["id", "name", "address", "display_order", "is_active"])),
         insert("menu_category", ["id", "cafe_id", "name", "display_order", "is_active"], category,
                eq(["id", "cafe_id", "name", "display_order", "is_active"])),
         insert("menu", ["id", "category_id", "name", "base_price", "display_order", "is_active"], menu,
@@ -551,69 +648,173 @@ def source_sha256():
     fail("source/SOURCE.txt에 sha256이 없다")
 
 
-def initial_load_is_frozen():
-    """최초 등록 SQL이 이미 있고, 그 SQL을 만든 원본(헤더의 SHA-256)이 지금 원본과 다른가."""
-    if not os.path.exists(INITIAL_LOAD):
-        return False
-    with open(INITIAL_LOAD, encoding="utf-8") as f:
-        return f"SHA-256 {source_sha256()})" not in f.read(2000)
+def file_sha256(path):
+    """줄바꿈을 LF로 맞춘 내용의 SHA-256. 체크아웃 설정(CRLF)과 무관하게 같은 값이 나온다."""
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read().replace(b"\r\n", b"\n")).hexdigest()
 
 
-def outputs(frozen):
+def read_checksums():
+    with open(CHECKSUMS, encoding="utf-8", newline="") as f:
+        records = list(csv.reader(f))
+    if not records or records[0] != CHECKSUM_COLUMNS:
+        fail("changes/checksums.csv의 헤더가 다르다(손상)")
+    entries = OrderedDict()
+    for line, values in enumerate(records[1:], start=2):
+        if (len(values) != len(CHECKSUM_COLUMNS) or not CHANGE_FILE.fullmatch(values[0])
+                or not re.fullmatch(r"[0-9a-f]{64}", values[1]) or values[0] in entries):
+            fail(f"changes/checksums.csv:{line}이 잘못되었다(손상)")
+        entries[values[0]] = {"sha256": values[1], "source_sha256": values[2]}
+    return entries
+
+
+def verify_changes():
+    """번호 붙은 변경분 SQL이 모두 checksums.csv에 기록되어 있고 SHA-256이 같은지 확인한다.
+    파일 안의 헤더는 보지 않는다. 비거나, 본문이나 헤더가 지워지거나, 일부가 바뀐 파일은 모두 해시가 달라진다."""
+    if not os.path.exists(CHECKSUMS):
+        fail("changes/checksums.csv가 없다. 최초 생성이면 산출물이 하나도 없는 상태에서 --init으로 실행한다")
+    entries = read_checksums()
+    initial = entries.get(INITIAL_LOAD_NAME)
+    if initial is None or not re.fullmatch(r"[0-9a-f]{64}", initial["source_sha256"]):
+        fail("changes/checksums.csv에 0001-initial-load.sql과 그 원본의 SHA-256이 없다(손상)")
+    unregistered = sorted(n for n in os.listdir(CHANGES) if CHANGE_FILE.fullmatch(n) and n not in entries)
+    if unregistered:
+        fail(f"체크섬이 기록되지 않은 변경분이 있다: {unregistered}. 검토한 뒤 --register로 기록한다")
+    for name, entry in entries.items():
+        path = os.path.join(CHANGES, name)
+        if not os.path.exists(path):
+            fail(f"checksums.csv에 있는 변경분이 없다: changes/{name}")
+        if file_sha256(path) != entry["sha256"]:
+            fail(f"changes/{name}이 기록된 SHA-256과 다르다(손상 또는 직접 수정). git에서 복구한다. "
+                 "이미 적용한 변경분은 고치지 않고 새 변경분으로 바로잡는다")
+    return entries
+
+
+def checksums_text(entries):
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(CHECKSUM_COLUMNS)
+    for name, entry in entries.items():
+        writer.writerow([name, entry["sha256"], entry["source_sha256"]])
+    return out.getvalue()
+
+
+def read_text(path):
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8", newline="") as f:
+        return f.read().replace("\r\n", "\n")
+
+
+def write_files(files):
+    for path, text in files.items():
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+    print("작성: " + ", ".join(os.path.relpath(p, ROOT) for p in files))
+
+
+def outputs(mappings, cross_check):
     menus, prices = load_source()
     categories = build_catalog(menus, prices)
-    rows = assign_ids(categories)
+    rows = assign_ids(categories, mappings)
     validate(rows)
-    if not frozen:
-        # 수집양식_8.3은 최초 원본과 함께 만든 시트라 최초 등록에서만 대조한다.
+    if cross_check:
+        # 수집양식_8.3은 최초 원본과 함께 만든 시트라 최초 원본에서만 대조한다.
         cross_check_form(categories, menus)
     combinations = sale_combinations(categories)
     files = OrderedDict()
     for kind, (file_name, columns) in MAPPING_FILES.items():
         files[os.path.join(MAPPING, file_name)] = csv_text(columns, rows[kind])
     files[os.path.join(MAPPING, SALE_COMBINATIONS[0])] = csv_text(SALE_COMBINATIONS[1], combinations)
-    if not frozen:
-        files[INITIAL_LOAD] = initial_load_sql(rows, len(combinations), source_sha256())
+    initial_load = initial_load_sql(rows, len(combinations), source_sha256())
     summary = {
         "cafe": len(rows["cafe"]), "category": len(rows["category"]), "menu": len(rows["menu"]),
         "group": len(rows["group"]), "option": len(rows["option"]), "sale_combination": len(combinations),
         "needs_reverification": sum(1 for c in combinations if c["needs_reverification"] == "Y"),
     }
-    return files, summary
+    return files, initial_load, summary
+
+
+def print_summary(summary):
+    print(", ".join(f"{k} {v}" for k, v in summary.items()))
+
+
+def run_init():
+    """최초 생성. 매핑, 판매 조합, 변경분 SQL, 체크섬이 하나도 없을 때만 실행한다."""
+    candidates = [os.path.join(MAPPING, name) for name, _ in list(MAPPING_FILES.values()) + [SALE_COMBINATIONS]]
+    candidates.append(CHECKSUMS)
+    if os.path.isdir(CHANGES):
+        candidates += [os.path.join(CHANGES, n) for n in sorted(os.listdir(CHANGES)) if CHANGE_FILE.fullmatch(n)]
+    existing = [os.path.relpath(p, ROOT) for p in candidates if os.path.exists(p)]
+    if existing:
+        fail(f"--init은 기존 산출물이 하나도 없을 때만 실행한다. 이미 있다: {existing}. "
+             "기존 데이터를 갱신할 때는 옵션 없이 실행한다")
+    files, initial_load, summary = outputs(None, cross_check=True)
+    print_summary(summary)
+    files[INITIAL_LOAD] = initial_load
+    files[CHECKSUMS] = checksums_text(OrderedDict([(INITIAL_LOAD_NAME, {
+        "sha256": hashlib.sha256(initial_load.encode("utf-8")).hexdigest(), "source_sha256": source_sha256()})]))
+    write_files(files)
+
+
+def run_update(check):
+    """갱신(check=False)과 검증(check=True). 모든 확인을 마친 뒤에만 mapping/을 쓴다. 0001은 쓰지 않는다."""
+    entries = verify_changes()
+    same_source = entries[INITIAL_LOAD_NAME]["source_sha256"] == source_sha256()
+    mappings = load_mappings()
+    files, initial_load, summary = outputs(mappings, cross_check=same_source)
+    print_summary(summary)
+    if same_source:
+        if read_text(INITIAL_LOAD) != initial_load:
+            fail("0001을 만든 원본과 같은 원본에서 다시 만든 0001이 저장소의 0001과 다르다. "
+                 "0001은 덮어쓰지 않는다. 변환 규칙을 바꿨다면 변경분 SQL로 반영한다")
+    else:
+        print("원본이 0001-initial-load.sql을 만든 원본과 다르다(정상적인 원본 버전 변경). "
+              "0001은 그대로 두고 mapping만 다룬다")
+    if check:
+        different = [os.path.relpath(p, ROOT) for p, text in files.items() if read_text(p) != text]
+        if different:
+            fail("다시 만든 결과가 저장소와 다르다: " + ", ".join(different))
+        print("변경분 SQL의 체크섬과 매핑이 모두 맞다")
+        return
+    write_files(files)
+
+
+def run_register(argument):
+    """직접 작성한 변경분 SQL의 SHA-256을 기록한다. 이미 기록된 파일은 다시 기록하지 않는다."""
+    name = os.path.basename(argument)
+    path = os.path.join(CHANGES, name)
+    if not CHANGE_FILE.fullmatch(name) or name == INITIAL_LOAD_NAME or not os.path.exists(path):
+        fail("등록할 수 있는 것은 이미 있는 changes/000N-설명.sql(0001 제외)이다")
+    if not os.path.exists(CHECKSUMS):
+        fail("changes/checksums.csv가 없다")
+    entries = read_checksums()
+    if name in entries:
+        fail(f"changes/{name}은 이미 기록되어 있다. 적용한 변경분은 고치지 않는다")
+    entries[name] = {"sha256": file_sha256(path), "source_sha256": ""}
+    original = read_text(CHECKSUMS)
+    write_files({CHECKSUMS: checksums_text(entries)})
+    try:
+        verify_changes()
+    except DataError:
+        write_files({CHECKSUMS: original})
+        raise
 
 
 def main():
-    check = sys.argv[1:] == ["--check"]
-    if sys.argv[1:] not in ([], ["--check"]):
-        sys.exit("사용법: python tools/generate.py [--check]")
-    # 최초 등록 SQL은 만든 원본(헤더의 SHA-256)이 지금 원본과 같을 때만 다시 쓰고 비교한다.
-    # 원본이 바뀐 뒤에는 이미 적용한 파일을 바꾸지 않고, mapping의 차이로 changes/000N-*.sql을 작성한다(README).
+    args = sys.argv[1:]
     try:
-        frozen = initial_load_is_frozen()
-        if frozen:
-            print("원본이 0001-initial-load.sql을 만든 원본과 다르다. 0001은 그대로 두고 mapping만 다룬다")
-        files, summary = outputs(frozen)
+        if args == ["--init"]:
+            run_init()
+        elif args in ([], ["--check"]):
+            run_update(check=bool(args))
+        elif len(args) == 2 and args[0] == "--register":
+            run_register(args[1])
+        else:
+            sys.exit("사용법: python tools/generate.py [--init | --check | --register <changes/000N-설명.sql>]")
     except DataError as e:
         sys.exit(f"오류: {e}")
-    print(", ".join(f"{k} {v}" for k, v in summary.items()))
-    if check:
-        different = []
-        for path, text in files.items():
-            current = None
-            if os.path.exists(path):
-                with open(path, encoding="utf-8", newline="") as f:
-                    current = f.read().replace("\r\n", "\n")
-            if current != text:
-                different.append(os.path.relpath(path, ROOT))
-        if different:
-            sys.exit("다시 만든 결과가 저장소와 다르다: " + ", ".join(different))
-        print("저장소의 매핑과 SQL이 원본에서 다시 만든 결과와 같다")
-        return
-    for path, text in files.items():
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8", newline="\n") as f:
-            f.write(text)
-    print("작성: " + ", ".join(os.path.relpath(p, ROOT) for p in files))
 
 
 if __name__ == "__main__":
