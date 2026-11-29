@@ -21,7 +21,7 @@
 | `tools/test_generate.py` | `generate.py` 회귀 테스트(unittest). Gradle 빌드와 따로 실행한다 | 표준 라이브러리만 사용 |
 | `mapping/*.csv` | 원본 ID ↔ DB ID 매핑과 등록한 값 | `tools/generate.py` |
 | `changes/0001-initial-load.sql` | 최초 등록 SQL (하나의 트랜잭션) | `generate.py --init` (한 번만) |
-| `changes/checksums.csv` | 변경분 SQL마다 SHA-256, 0001은 그 SQL을 만든 원본 Excel의 SHA-256도 기록 | `--init`, `--register` |
+| `changes/checksums.csv` | 변경분 SQL마다 SHA-256(0001은 그 SQL을 만든 원본 Excel의 SHA-256도), 5개 ID 매핑마다 'DB ID ↔ 원본 키' 관계의 SHA-256(`mapping/menu.csv:ids` 등) | `--init`, `--register`, 새 ID가 생긴 갱신 |
 | `changes/TEMPLATE-price-change.sql.example` | 이후 변경분 SQL 형식 | 직접 작성 |
 | `.gitattributes`, `.gitignore` | 이 폴더의 파일을 LF로 고정한다(`--check`가 내용을 비교한다). `__pycache__` 제외 | |
 
@@ -128,13 +128,16 @@ python -m unittest discover -s tools -p "test_*.py" -v
 | `--init` | 매핑·변경분·체크섬이 하나도 없을 때(최초 생성) 한 번 | 매핑, `0001`, `checksums.csv`를 만든다 | 산출물이 하나라도 이미 있음 |
 | 옵션 없음 | 원본이 바뀐 뒤(갱신) | 기존 ID를 유지하고 새 항목에만 새 ID를 줘 `mapping/`을 다시 쓴다 | 아래 확인 중 하나라도 실패 |
 | `--check` | 커밋 전, 검토할 때 | 쓰지 않고 확인만 한다. 저장소의 매핑이 다시 만든 결과와 다르면 실패 | 아래 확인 중 하나라도 실패 |
-| `--register 파일` | 변경분 SQL을 직접 쓴 뒤 | `changes/checksums.csv`에 그 파일의 SHA-256을 추가한다. 이미 기록된 파일은 거부 | 0001이거나 이미 기록됨 |
+| `--register changes/파일.sql` | 변경분 SQL을 직접 쓴 뒤 | `changes/checksums.csv`에 그 파일의 SHA-256을 추가한다. 넘긴 경로가 `changes/` 안의 그 파일이어야 하며, 다른 폴더의 같은 이름 파일, 없는 경로, 파일명 규칙 위반, 이미 기록된 파일, 0001은 거부한다 | 0001이거나 이미 기록됨 |
 
 갱신과 검증이 확인하는 것:
 
-1. **변경분 무결성.** `changes/`의 번호 붙은 SQL이 모두 `checksums.csv`에 있고 SHA-256(줄바꿈을 LF로 맞춘 내용)이 같다. 파일 안의 헤더는 보지 않는다. 비어 있거나, 본문·헤더가 지워졌거나, 일부가 바뀐 `0001`은 모두 실패한다.
+1. **변경분 무결성.** `changes/`의 `.sql` 파일이 모두 파일명 규칙에 맞고(맞지 않으면 오류) `checksums.csv`에 있으며 SHA-256(줄바꿈을 LF로 맞춘 내용)이 같다. 파일 안의 헤더는 보지 않는다. 비어 있거나, 본문·헤더가 지워졌거나, 일부가 바뀐 `0001`은 모두 실패한다.
 2. **원본 버전.** 원본(`source/SOURCE.txt`의 SHA-256)이 `checksums.csv`에 기록된 0001의 원본과 같으면, 다시 만든 0001이 저장소의 0001과 같아야 한다. 다르면 정상적인 원본 버전 변경으로 보고 0001을 그대로 둔다.
 3. **ID 매핑.** 5개 ID 매핑 파일(`cafe`, `menu_category`, `menu`, `menu_option_group`, `menu_option`)이 모두 있고, 헤더·열 수·양의 정수 ID·지점별 ID 범위·ID와 원본 키의 중복·부모 참조(카테고리→지점, 메뉴→카테고리, 그룹→메뉴, 옵션→그룹)가 맞다. 매핑이 빠졌을 때 새 항목으로 보고 ID를 다시 주지 않는다.
+4. **ID 기록.** 5개 ID 매핑마다 'DB ID ↔ 원본 키' 관계의 SHA-256이 `checksums.csv`의 기록과 같다. 형식이 맞는 파일 안에서 기존 행이 빠지거나(예: SB076 메뉴, PK001의 ICE 옵션) ID가 바뀌면 중단한다. 가격·순서 같은 값은 기록에 넣지 않아 정상적인 원본 갱신은 통과한다. 새 메뉴·옵션이 생긴 갱신은 기존 관계가 모두 그대로인지 확인한 뒤 매핑과 함께 기록을 새로 쓰므로 다음 갱신과 검증도 이어서 할 수 있다.
+
+**변경분 파일명 규칙.** `4자리 번호-영문·숫자·_·.·-.sql` (정규식 `[0-9]{4}-[A-Za-z0-9_.-]+\.sql`, 예: `0002-price-update.sql`, `0003-sb029-deactivate.sql`). 한글·공백이 들어간 이름, 확장자 대문자(`.SQL`), 번호가 없는 이름은 `--check`와 `--register` 모두 오류로 처리한다.
 
 - 정상 출력: `cafe 3, category 25, menu 381, group 449, option 735, sale_combination 700, needs_reverification 68`.
 - `extract_xlsx.py`의 결과는 openpyxl로 읽은 값과 12개 시트 모두 같음을 확인했다.
@@ -198,7 +201,7 @@ DB 검증은 Testcontainers(MySQL 8.4.13)에서만 했다. 개발 DB는 쓰지 �
 
 ## 8. 이후 변경 (가격·메뉴·옵션)
 
-`0001-initial-load.sql`은 적용한 뒤 고치지 않는다. 변경은 `changes/000N-설명.sql`로 따로 쓰고 번호 순서대로 한 번씩 실행한다.
+`0001-initial-load.sql`은 적용한 뒤 고치지 않는다. 변경은 파일명 규칙(5절)에 맞는 `changes/0002-price-update.sql` 같은 파일로 따로 쓰고 번호 순서대로 한 번씩 실행한다.
 
 1. 새 원본 Excel을 `source/`로 추출하고 `python tools/generate.py`를 실행한다. 원본이 바뀌면 도구는 `0001`을 그대로 두고 `mapping/`만 다시 쓴다(기존 ID 유지, 새 항목에만 새 ID).
 2. `git diff mapping/`으로 바뀐 값(가격, 기본값, 순서)과 새 행을 확인한다.
@@ -206,7 +209,7 @@ DB 검증은 Testcontainers(MySQL 8.4.13)에서만 했다. 개발 DB는 쓰지 �
    - 바꾸는 행: `UPDATE ... WHERE id = ? AND <바꾸기 전 값>`으로 바꾸고, 바꾼 값인지 확인하는 `SELECT`를 둔다. 기대 상태가 아니면 `Subquery returns more than 1 row` 오류로 중단되고 전체가 롤백된다. 다시 실행해도 바뀌지 않는다.
    - 새 행: `0001`과 같은 `INSERT ... WHERE NOT EXISTS` 형식에 매핑의 새 ID를 쓴다.
    - 판매 중단: `is_active = FALSE`로 바꾼다. 행을 지우지 않는다.
-4. 검토를 마친 변경분을 `python tools/generate.py --register changes/000N-설명.sql`로 기록한다. 기록한 뒤에는 고치지 않는다(고치면 `--check`가 실패한다).
+4. 검토를 마친 변경분을 `python tools/generate.py --register changes/0002-price-update.sql`로 기록한다. 기록한 뒤에는 고치지 않는다(고치면 `--check`가 실패한다).
 5. Testcontainers 테스트에 변경분 적용을 추가하고, 개발 DB에는 6절과 같은 방법으로 실행한 뒤 점검 SQL을 실행한다.
 
 - 변경분이 반영된 뒤 `0001`을 다시 실행하면 바뀐 행 때문에 `Duplicate entry`로 중단된다(변경 없음). 새 DB에는 `0001`부터 번호 순서대로 실행한다.
@@ -237,6 +240,7 @@ DB 검증은 Testcontainers(MySQL 8.4.13)에서만 했다. 개발 DB는 쓰지 �
 | ID 매핑 | 원본 쪽 키로 ID를 고정 | 원본 순서가 바뀌어도 ID가 유지되어 환경마다 같고, 주문 이력의 FK가 같은 메뉴를 가리킨다 |
 | 변경분 형식 | 이전 값 조건 + 결과 확인 SELECT | 저장 프로시저 없이 mysql 클라이언트만으로 "예상과 다른 상태면 전체 롤백"을 만든다 |
 | 변경분 무결성 (Codex 검증 P2-1) | 파일 밖 `checksums.csv`의 SHA-256 | 파일 안 헤더로 판단하면 헤더가 지워진 파일을 "원본 버전 변경"으로 오인해 검증을 건너뛰었다. 해시는 비거나 일부만 바뀐 파일도 잡는다. 서명까지는 하지 않으며 체크섬 파일의 변경은 git 리뷰로 확인한다 |
+| ID 기록 (2차 검증 P2-1) | 기존 `checksums.csv`에 ID 매핑별 'DB ID ↔ 원본 키' 해시 5줄 추가 | 매핑 파일 자체는 갱신 입력이라 그 안에서 행이 빠지면 새 항목과 구별할 수 없다. 기존 체크섬 구조를 그대로 쓰고, 값(가격·순서)은 빼서 정상 갱신이 기록을 깨지 않게 했다. 별도 원장 파일은 두지 않았다 |
 | 실행 모드 분리 (P2-2) | `--init`과 갱신을 나누고 갱신은 매핑이 모두 맞을 때만 | 매핑 파일이 빠진 것을 "처음 만드는 것"으로 보면 원본 순서대로 ID를 다시 줘 기존 ID가 다른 메뉴로 옮겨 간다(재현: 원본 앞에 메뉴 추가 시 PK001 1101→1102) |
 | 같은 행 판정 (P2-3) | 문자열은 `CAST(... AS BINARY) <=>`로 비교 | 열의 Collation으로 비교하면 `ICE`/`ice` 같은 표시값 차이를 같은 행으로 보고 건너뛴다. `utf8mb4_bin`은 PAD SPACE라 뒤 공백을 무시하므로 바이트 비교를 택했다. UNIQUE 충돌은 스키마의 Collation을 그대로 따른다 |
 | 기대값 | 원본 시트에서 테스트가 직접 계산 | 변환 도구의 오류를 같은 계산으로 통과시키지 않기 위해서다 |
