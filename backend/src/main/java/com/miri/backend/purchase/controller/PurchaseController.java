@@ -17,6 +17,9 @@ import com.miri.backend.purchase.dto.PurchaseSheetResponse;
 import com.miri.backend.purchase.service.PurchaseService;
 import com.miri.backend.recruitment.dto.RecruitmentResponse;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
@@ -25,6 +28,7 @@ import lombok.RequiredArgsConstructor;
  * 부분 수정은 PATCH(보완 3), 상태 전이와 일괄 반영은 행위별 POST다(모집 정책 12장).
  * 픽업 완료는 모집의 종료 행위라 구매 하위 경로가 아닌 {@code /complete}다(보완 2).
  */
+@Tag(name = "구매")
 @RestController
 @RequestMapping("/api/recruitments/{recruitmentId}")
 @RequiredArgsConstructor
@@ -32,42 +36,80 @@ public class PurchaseController {
 
 	private final PurchaseService purchaseService;
 
+	@Operation(summary = "구매 시작", description = "담당자만. CLOSED(수동 또는 시간 마감)이고 담당자 외 참여자가 있어야 한다. PURCHASING으로 바뀐다.")
+	@ApiResponse(responseCode = "200", description = "성공")
+	@ApiResponse(responseCode = "403", description = "`ACCESS_DENIED` 담당자가 아님")
+	@ApiResponse(responseCode = "404", description = "`RECRUITMENT_NOT_FOUND` 없는 모집글")
+	@ApiResponse(responseCode = "409", description = "`RECRUITMENT_NOT_CLOSED`, `NO_OTHER_PARTICIPANTS`")
 	@PostMapping("/purchase/start")
 	public RecruitmentResponse start(@AuthenticationPrincipal MemberPrincipal principal,
 			@PathVariable Long recruitmentId) {
 		return purchaseService.start(principal.memberId(), recruitmentId);
 	}
 
+	@Operation(summary = "구매 시트 조회", description = "담당자만. PURCHASING, PURCHASE_CONFIRMED, COMPLETED에서 볼 수 있다. `blockers`는 아직 충족하지 않은 확정 조건이다.")
+	@ApiResponse(responseCode = "200", description = "성공")
+	@ApiResponse(responseCode = "403", description = "`ACCESS_DENIED` 담당자가 아님")
+	@ApiResponse(responseCode = "404", description = "`RECRUITMENT_NOT_FOUND` 없는 모집글")
+	@ApiResponse(responseCode = "409", description = "`PURCHASE_NOT_IN_PROGRESS` 구매 시작 전이거나 취소된 모집")
 	@GetMapping("/purchase")
 	public PurchaseSheetResponse getSheet(@AuthenticationPrincipal MemberPrincipal principal,
 			@PathVariable Long recruitmentId) {
 		return purchaseService.getSheet(principal.memberId(), recruitmentId);
 	}
 
+	@Operation(summary = "실제 구매 수량 기록", description = "담당자만, PURCHASING. 요청에 담은 품목의 실제 구매 수량(0~주문 수량)과 미구매 사유(1~100자, 줄바꿈 불가)를 기록한다.")
+	@ApiResponse(responseCode = "200", description = "성공")
+	@ApiResponse(responseCode = "400", description = "`INVALID_INPUT`, `INVALID_ACTUAL_QUANTITY`, `INVALID_SHORTAGE_REASON`, `INVALID_PURCHASE_TARGET`")
+	@ApiResponse(responseCode = "403", description = "`ACCESS_DENIED` 담당자가 아님")
+	@ApiResponse(responseCode = "404", description = "`RECRUITMENT_NOT_FOUND` 없는 모집글")
+	@ApiResponse(responseCode = "409", description = "`PURCHASE_NOT_IN_PROGRESS`")
 	@PatchMapping("/purchase/items")
 	public PurchaseSheetResponse recordItems(@AuthenticationPrincipal MemberPrincipal principal,
 			@PathVariable Long recruitmentId, @Valid @RequestBody PurchaseItemsRequest request) {
 		return purchaseService.recordItems(principal.memberId(), recruitmentId, request);
 	}
 
+	@Operation(summary = "정상 구매 일괄 반영", description = "담당자만, PURCHASING. 모든 품목을 주문 수량대로 구매한 것으로 기록한다. 일부 구매나 미구매 기록이 있으면 `overwrite: true`일 때만 덮어쓴다. 확정하지는 않는다.")
+	@ApiResponse(responseCode = "200", description = "성공")
+	@ApiResponse(responseCode = "400", description = "`INVALID_INPUT`")
+	@ApiResponse(responseCode = "403", description = "`ACCESS_DENIED` 담당자가 아님")
+	@ApiResponse(responseCode = "404", description = "`RECRUITMENT_NOT_FOUND` 없는 모집글")
+	@ApiResponse(responseCode = "409", description = "`PURCHASE_NOT_IN_PROGRESS`, `PURCHASE_EXCEPTIONS_EXIST`")
 	@PostMapping("/purchase/apply-all")
 	public PurchaseSheetResponse applyAll(@AuthenticationPrincipal MemberPrincipal principal,
 			@PathVariable Long recruitmentId, @Valid @RequestBody ApplyAllRequest request) {
 		return purchaseService.applyAll(principal.memberId(), recruitmentId, request);
 	}
 
+	@Operation(summary = "요청 금액 저장", description = "담당자만, PURCHASING. 참여자별 요청 금액(0~1,000,000원)을 저장한다. 담당자 본인과 전량 미구매 참여자는 입력하지 않는다.")
+	@ApiResponse(responseCode = "200", description = "성공")
+	@ApiResponse(responseCode = "400", description = "`INVALID_INPUT`, `INVALID_REQUESTED_AMOUNT`, `INVALID_PURCHASE_TARGET`")
+	@ApiResponse(responseCode = "403", description = "`ACCESS_DENIED` 담당자가 아님")
+	@ApiResponse(responseCode = "404", description = "`RECRUITMENT_NOT_FOUND` 없는 모집글")
+	@ApiResponse(responseCode = "409", description = "`PURCHASE_NOT_IN_PROGRESS`, `AMOUNT_NOT_EDITABLE`")
 	@PatchMapping("/purchase/amounts")
 	public PurchaseSheetResponse saveAmounts(@AuthenticationPrincipal MemberPrincipal principal,
 			@PathVariable Long recruitmentId, @Valid @RequestBody PurchaseAmountsRequest request) {
 		return purchaseService.saveAmounts(principal.memberId(), recruitmentId, request);
 	}
 
+	@Operation(summary = "구매 확정", description = "담당자만, PURCHASING. 모든 품목의 구매 결과, 미구매 사유, 참여자별 요청 금액이 있어야 한다. PURCHASE_CONFIRMED로 바뀐다.")
+	@ApiResponse(responseCode = "200", description = "성공")
+	@ApiResponse(responseCode = "403", description = "`ACCESS_DENIED` 담당자가 아님")
+	@ApiResponse(responseCode = "404", description = "`RECRUITMENT_NOT_FOUND` 없는 모집글")
+	@ApiResponse(responseCode = "409", description = "`PURCHASE_NOT_IN_PROGRESS`, `ACTUAL_QUANTITY_UNCONFIRMED`, `SHORTAGE_REASON_MISSING`, `NOTHING_PURCHASED`, `REQUESTED_AMOUNT_MISSING`, `AMOUNT_RECHECK_REQUIRED`")
 	@PostMapping("/purchase/confirm")
 	public PurchaseSheetResponse confirm(@AuthenticationPrincipal MemberPrincipal principal,
 			@PathVariable Long recruitmentId) {
 		return purchaseService.confirm(principal.memberId(), recruitmentId);
 	}
 
+	@Operation(summary = "픽업 완료", description = "담당자만, PURCHASE_CONFIRMED. COMPLETED로 바뀐다. 전달할 음료가 없는 모집도 같은 API로 종료한다.")
+	@ApiResponse(responseCode = "200", description = "성공")
+	@ApiResponse(responseCode = "403", description = "`ACCESS_DENIED` 담당자가 아님")
+	@ApiResponse(responseCode = "404", description = "`RECRUITMENT_NOT_FOUND` 없는 모집글")
+	@ApiResponse(responseCode = "409", description = "`PURCHASE_NOT_CONFIRMED` 구매 확정 상태가 아님")
 	@PostMapping("/complete")
 	public PurchaseSheetResponse complete(@AuthenticationPrincipal MemberPrincipal principal,
 			@PathVariable Long recruitmentId) {
