@@ -191,6 +191,10 @@ docker compose exec mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql --default-cha
     ```
 - 실제 메뉴 데이터의 수집 양식과 SQL 작성 방법은 [카페·메뉴 DB 설계](../docs/design/database/cafe-menu-schema.md) 8장에 있습니다.
 
+## 카페·메뉴 실데이터
+
+지점 3곳(빽다방 성남가천대역점, 메가MGC커피 가천대역점, 스타벅스 가천대학교점)의 실제 메뉴 데이터 등록 SQL은 `sql/cafe-menu-data/`에 있습니다. 샘플과 같은 방식(컨테이너 안의 `mysql` 클라이언트, `--force` 없음)으로 실행하며 샘플과 함께 적재할 수 있습니다. 원본, 변환 도구, ID 매핑, 등록·검증·변경 절차는 [sql/cafe-menu-data/README.md](sql/cafe-menu-data/README.md)에 있습니다.
+
 ## 테스트
 
 ```bash
