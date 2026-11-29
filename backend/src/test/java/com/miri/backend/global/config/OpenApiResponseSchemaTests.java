@@ -16,6 +16,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.StreamSupport;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -159,6 +161,37 @@ class OpenApiResponseSchemaTests {
 		assertThat(schema.validate(jsonMapper.readTree("""
 				{"reason":null}
 				"""))).isNotEmpty();
+	}
+
+	@Test
+	void documentsLocationReturnedOnCreation() throws Exception {
+		MvcResult created = createRecruitment();
+		long id = body(created).required("recruitmentId").asLong();
+		assertThat(created.getResponse().getHeader(HttpHeaders.LOCATION)).isEqualTo(RECRUITMENTS + "/" + id);
+
+		JsonNode location = spec.at(RECRUITMENT_PATH + "/post/responses/201/headers/Location");
+		assertThat(location.path("required").asBoolean()).isTrue();
+		assertThat(location.at("/schema/type").asString()).isEqualTo("string");
+		assertThat(location.at("/schema/format").asString()).isEqualTo("uri-reference");
+	}
+
+	@Test
+	void documentsDefaultScopeThatReturnsOpenRecruitments() throws Exception {
+		long closedId = body(createRecruitment()).required("recruitmentId").asLong();
+		mockMvc.perform(post(RECRUITMENTS + "/" + closedId + "/close").with(member()).with(csrf()))
+				.andExpect(status().isOk());
+		long openId = body(createRecruitment()).required("recruitmentId").asLong();
+
+		JsonNode defaultScope = body(mockMvc.perform(get(RECRUITMENTS)).andExpect(status().isOk()).andReturn());
+		JsonNode explicitOpen = body(mockMvc.perform(get(RECRUITMENTS).param("scope", "open"))
+				.andExpect(status().isOk()).andReturn());
+		assertThat(defaultScope.required("items")).extracting(item -> item.required("recruitmentId").asLong())
+				.containsExactly(openId);
+		assertThat(defaultScope).isEqualTo(explicitOpen);
+
+		JsonNode scope = StreamSupport.stream(spec.requiredAt(RECRUITMENT_PATH + "/get/parameters").spliterator(), false)
+				.filter(parameter -> "scope".equals(parameter.path("name").asString())).findFirst().orElseThrow();
+		assertThat(scope.at("/schema/default").asString()).isEqualTo("open");
 	}
 
 	private MvcResult createRecruitment() throws Exception {

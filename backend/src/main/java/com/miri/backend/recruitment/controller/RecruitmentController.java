@@ -3,6 +3,7 @@ package com.miri.backend.recruitment.controller;
 import java.net.URI;
 
 import org.jspecify.annotations.Nullable;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -26,6 +27,7 @@ import com.miri.backend.recruitment.service.RecruitmentService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.headers.Header;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -44,7 +46,8 @@ public class RecruitmentController {
 	private final RecruitmentService recruitmentService;
 
 	@Operation(summary = "모집글 작성", description = "작성자가 담당자(HOST)가 된다. 마감 시각은 현재부터 24시간 이내, 예상 복귀 시각은 마감 이후 24시간 이내다. `Location` 헤더에 상세 경로를 준다.")
-	@ApiResponse(responseCode = "201", description = "작성한 모집글 상세")
+	@ApiResponse(responseCode = "201", description = "작성한 모집글 상세", headers = @Header(name = HttpHeaders.LOCATION,
+			description = "작성한 모집글의 상세 경로", required = true, schema = @Schema(type = "string", format = "uri-reference")))
 	@ApiResponse(responseCode = "400", description = "`INVALID_INPUT`, `INVALID_RECRUITMENT_TITLE`, `INVALID_PICKUP_PLACE`, `INVALID_EXPECTED_RETURN`, `INVALID_MAX_QUANTITY`, `INVALID_DEADLINE`, `INVALID_CAFE` (이 순서로 첫 오류만)")
 	@PostMapping
 	public ResponseEntity<RecruitmentResponse> create(@AuthenticationPrincipal MemberPrincipal principal,
@@ -58,7 +61,7 @@ public class RecruitmentController {
 	@ApiResponse(responseCode = "400", description = "`INVALID_INPUT` 잘못된 `scope`, `page`(0 이상), `size`(1~50)")
 	@GetMapping
 	public RecruitmentListResponse list(
-			@Parameter(schema = @Schema(allowableValues = { "open", "ongoing" })) @RequestParam(defaultValue = "open") String scope,
+			@Parameter(schema = @Schema(allowableValues = { "open", "ongoing" }, defaultValue = "open")) @RequestParam(defaultValue = "open") String scope,
 			@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
 		return recruitmentService.list(scope, page, size);
 	}
