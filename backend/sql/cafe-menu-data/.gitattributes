@@ -1,0 +1,2 @@
+# 생성 도구의 입력과 출력은 OS와 무관하게 LF로 둔다(generate.py --check가 바이트 단위로 비교한다).
+* text eol=lf

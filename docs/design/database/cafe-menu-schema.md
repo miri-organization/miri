@@ -313,8 +313,9 @@ Flyway는 스키마(V3)만 관리하고, 카페·메뉴 데이터는 SQL 파일�
 |---|---|
 | [backend/sql/sample-cafe-menu.sql](../../../backend/sql/sample-cafe-menu.sql) | 개발용 샘플 데이터. 가상 지점 2곳 |
 | [backend/sql/check-cafe-menu.sql](../../../backend/sql/check-cafe-menu.sql) | 데이터 정합성 점검. 모든 쿼리가 0행이어야 한다 |
+| [backend/sql/cafe-menu-data/](../../../backend/sql/cafe-menu-data/README.md) | 실데이터 원본(CSV), 변환 도구, ID 매핑, 등록·변경분 SQL. 8.5 |
 
-두 파일은 Flyway 위치(`db/migration`) 밖에 있어 애플리케이션이 실행하지 않는다. 운영 DB에 자동으로 들어가지 않는다.
+모두 Flyway 위치(`db/migration`) 밖에 있어 애플리케이션이 실행하지 않는다. 운영 DB에 자동으로 들어가지 않는다.
 
 ### 8.1 개발용 샘플 데이터 (M9)
 
@@ -383,8 +384,8 @@ Flyway는 스키마(V3)만 관리하고, 카페·메뉴 데이터는 SQL 파일�
 4. 판매 중단은 `is_active = FALSE`로 바꾼다. 행을 삭제하지 않는다(FK RESTRICT).
 5. 대상 DB에 실행한 뒤 점검 SQL로 0행을 확인한다.
 
-- SQL 파일의 저장 위치와 배포 DB 적재 절차는 배포 환경이 정해질 때 정한다. **(미결정)**
-- 수집 양식을 SQL로 바꾸는 도구는 만들지 않는다. 지점 몇 곳이면 수작업 또는 일회성 스크립트로 충분하다.
+- 개발 DB용 SQL의 위치와 적재 절차는 8.5에서 정했다. 배포 DB 적재 절차는 배포 환경이 정해질 때 정한다. **(미결정)**
+- ~~수집 양식을 SQL로 바꾸는 도구는 만들지 않는다.~~ 2026.11.29 결정으로 변환 과정을 다시 실행할 수 있게 표준 라이브러리 Python 변환 도구를 두었다(8.5).
 
 ### 8.4 정합성 점검 SQL
 
@@ -399,6 +400,21 @@ Flyway는 스키마(V3)만 관리하고, 카페·메뉴 데이터는 SQL 파일�
 | 5 | 기본 옵션이 없는 필수 단일 그룹 | 화면에서 처음 선택할 값이 없다 |
 | 6 | 최대 선택 개수 > 활성 옵션 수 (활성 옵션이 있을 때) | 옵션을 판매 중단한 뒤 최대값을 고치지 않았다 |
 | 7 | 기본 가격 + 고를 수 있는 가장 비싼 옵션 조합(그룹마다 추가 가격이 큰 활성 옵션을 최대 선택 개수만큼) > 2147483647 | 주문 품목의 한 잔 가격(INT)에 저장할 수 없다. 주문하면 400 `ORDER_PRICE_OUT_OF_RANGE` (Task 5-3) |
+
+### 8.5 실데이터 등록 (2026.11.29)
+
+방법, 결정 기록, 검증, 이후 변경 절차는 [backend/sql/cafe-menu-data/README.md](../../../backend/sql/cafe-menu-data/README.md)에 있다.
+
+| 항목 | 내용 |
+|---|---|
+| 등록 수량 | 지점 3(빽다방 성남가천대역점, 메가MGC커피 가천대역점, 스타벅스 가천대학교점), 카테고리 25, 메뉴 381, 옵션 그룹 449, 옵션 735. 원본 판매 조합 700개 |
+| 옵션 | 온도·사이즈 필수 단일 그룹만 등록. 잠정 추가 옵션 469개와 스타벅스 원두 옵션 72개는 등록하지 않음 |
+| 메뉴 분리 | 온도에 따라 파는 사이즈가 다른 스타벅스 12개 메뉴는 HOT·ICE 메뉴로 나눔(5.3의 M6 대안) |
+| ID | 8.3의 지점별 고정 범위. 원본 ID와의 매핑을 `mapping/*.csv`로 버전 관리 |
+| 원본 | Excel의 시트를 CSV로 추출해 보관(`source/`). Excel은 수정하지 않음 |
+| SQL | `changes/0001-initial-load.sql`. 8.1의 샘플과 같은 형식(하나의 트랜잭션, 같은 행은 건너뜀, 충돌하면 중단). 같은 행 판정은 문자열을 바이트로 비교한다(Collation이 같게 보는 `ICE`/`ice` 등도 다른 값). 이후 변경은 `changes/000N-*.sql`, 무결성은 `changes/checksums.csv`의 SHA-256 |
+| 검증 | `RealCafeMenuDataTests`, `RealCafeMenuOrderTests` (Testcontainers MySQL 8.4) |
+| 개발 DB 적재 | 아직 하지 않음 |
 
 ## 9. Flyway DDL 설계
 
