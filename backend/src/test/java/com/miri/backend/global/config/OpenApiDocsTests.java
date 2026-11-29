@@ -7,6 +7,7 @@ import static org.springframework.security.test.web.servlet.setup.SecurityMockMv
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -42,6 +43,8 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 import com.miri.backend.TestcontainersConfiguration;
 import com.miri.backend.global.security.MemberPrincipal;
 
+import io.swagger.v3.core.util.Json31;
+import io.swagger.v3.core.util.Yaml31;
 import jakarta.validation.Validator;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -92,10 +95,20 @@ class OpenApiDocsTests {
 				jsonPath("$.url").value("/v3/api-docs"));
 	}
 
+	@Test
+	void servesSameOpenApiAsYamlWithoutLogin() throws Exception {
+		byte[] yaml = mockMvc.perform(get("/v3/api-docs.yaml")).andExpectAll(status().isOk(),
+				content().contentTypeCompatibleWith("application/vnd.oai.openapi")).andReturn().getResponse()
+				.getContentAsByteArray();
+
+		assertThat(Yaml31.mapper().readTree(yaml)).isEqualTo(Json31.mapper().readTree(spec.toString()));
+	}
+
 	// 문서 경로는 GET만 공개한다. 다른 메서드는 CSRF 토큰이 있어도 거부한다.
 	@Test
 	void opensOnlyGetOnDocsPaths() throws Exception {
 		mockMvc.perform(post("/v3/api-docs").with(csrf())).andExpect(status().isForbidden());
+		mockMvc.perform(post("/v3/api-docs.yaml").with(member()).with(csrf())).andExpect(status().isForbidden());
 	}
 
 	// 명세의 API는 /api 아래의 컨트롤러 API와 로그인·로그아웃뿐이다. 빠지거나 더해진 API가 없다.

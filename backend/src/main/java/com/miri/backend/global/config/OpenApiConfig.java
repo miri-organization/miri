@@ -54,7 +54,7 @@ import io.swagger.v3.oas.models.tags.Tag;
  * false이고 local 프로필만 켜므로 운영 환경에서는 문서 경로가 없고 기존 보안 규칙(그 밖의 경로 거부)이 그대로 적용된다.
  *
  * <p>
- * 보안 규칙은 바꾸지 않는다. 문서 경로(명세 JSON, Swagger UI 정적 파일)의 GET만 별도 필터 체인에서 공개하고, Swagger UI에서 호출하는
+ * 보안 규칙은 바꾸지 않는다. 문서 경로(명세 JSON·YAML, Swagger UI 정적 파일)의 GET만 별도 필터 체인에서 공개하고, Swagger UI에서 호출하는
  * API는 기존 체인의 세션 인증과 CSRF 검사를 그대로 거친다. 세션 쿠키는 같은 출처라 브라우저가 보내고, CSRF 토큰은 사용자가
  * {@code GET /api/auth/csrf}로 받아 Authorize에 넣는다.
  */
@@ -140,7 +140,8 @@ public class OpenApiConfig {
 	@Bean
 	@Order(Ordered.HIGHEST_PRECEDENCE)
 	SecurityFilterChain apiDocsSecurityFilterChain(HttpSecurity http) throws Exception {
-		return http.securityMatcher("/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**")
+		return http.securityMatcher("/v3/api-docs", "/v3/api-docs.yaml", "/v3/api-docs/**",
+				"/swagger-ui.html", "/swagger-ui/**")
 				.authorizeHttpRequests(authorize -> authorize.requestMatchers(HttpMethod.GET).permitAll()
 						.anyRequest().denyAll())
 				.requestCache(AbstractHttpConfigurer::disable)

@@ -89,7 +89,10 @@ IntelliJ에서는 `BackendApplication` 실행 설정의 Active profiles에 `loca
 | 주소 | 내용 |
 |---|---|
 | http://localhost:8080/swagger-ui.html | Swagger UI |
-| http://localhost:8080/v3/api-docs | OpenAPI 명세(JSON). 프론트엔드 코드 생성이나 Postman 가져오기에 씁니다 |
+| http://localhost:8080/v3/api-docs | OpenAPI 명세(JSON) |
+| http://localhost:8080/v3/api-docs.yaml | OpenAPI 명세(YAML) |
+
+두 형식 모두 프론트엔드 코드 생성이나 Postman 가져오기에 사용할 수 있습니다. 서버를 `local` 프로필로 실행한 뒤 브라우저에서 위 주소를 열거나 `curl.exe http://localhost:8080/v3/api-docs.yaml -o openapi.yaml`로 YAML 파일을 저장할 수 있습니다.
 
 모집·주문을 시험하려면 [개발용 카페·메뉴 샘플 데이터](#개발용-카페메뉴-샘플-데이터)를 먼저 적재합니다. 요청 예시의 카페·메뉴·옵션 ID(900001, 902001 등)는 샘플 데이터 기준입니다.
 

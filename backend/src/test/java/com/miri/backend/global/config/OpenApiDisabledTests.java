@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springdoc.webmvc.api.OpenApiWebMvcResource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
@@ -50,10 +51,12 @@ class OpenApiDisabledTests {
 	void doesNotRegisterDocsBeans() {
 		assertThat(applicationContext.getBeanNamesForType(OpenAPI.class)).isEmpty();
 		assertThat(applicationContext.getBeanNamesForType(OpenApiConfig.class)).isEmpty();
+		assertThat(applicationContext.getBeanNamesForType(OpenApiWebMvcResource.class)).isEmpty();
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = { "/v3/api-docs", "/v3/api-docs/swagger-config", "/swagger-ui.html", "/swagger-ui/index.html" })
+	@ValueSource(strings = { "/v3/api-docs", "/v3/api-docs.yaml", "/v3/api-docs/swagger-config",
+			"/swagger-ui.html", "/swagger-ui/index.html" })
 	void rejectsDocsPaths(String path) throws Exception {
 		mockMvc.perform(get(path)).andExpectAll(status().isUnauthorized(), jsonPath("$.code").value("UNAUTHENTICATED"));
 		// 로그인해도 정의되지 않은 경로라 거부된다.
