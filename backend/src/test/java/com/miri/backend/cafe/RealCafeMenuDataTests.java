@@ -8,6 +8,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.text.Normalizer;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -22,6 +24,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.context.annotation.Import;
@@ -279,24 +284,71 @@ class RealCafeMenuDataTests {
 				.extracting(row -> row.get("source_menu_id")).hasSize(24)
 				.containsOnly(RealCafeMenuExpectation.SPLIT_MENUS.toArray(String[]::new));
 
-		// 판매 조합 매핑: 원본 가격 ID마다 DB의 메뉴와 옵션으로 계산한 가격이 원본 가격과 같다.
-		Map<List<Long>, Sale> salesByIds = new HashMap<>();
-		RealCafeMenuCatalog.sales(jdbcTemplate).forEach(sale -> salesByIds.put(ids(sale.menuId(), sale.optionIds()), sale));
+		// 판매 조합 매핑: 원본 가격 ID마다 매핑의 가격 값, 원본 가격, DB의 메뉴·옵션으로 계산한 가격이 모두 같다.
 		List<Map<String, String>> combinations = mapping("sale_combination.csv");
 		assertThat(combinations).extracting(row -> row.get("source_price_id"))
 				.containsExactlyInAnyOrderElementsOf(expected.byPriceId.keySet());
-		for (Map<String, String> row : combinations) {
-			List<Long> optionIds = Stream.of(row.get("temperature_option_id"), row.get("size_option_id"))
-					.filter(id -> !id.isEmpty()).map(Long::parseLong).toList();
-			Sale sale = salesByIds.get(ids(Long.parseLong(row.get("menu_id")), optionIds));
-			assertThat(sale).as(row.get("source_price_id")).isNotNull();
-			assertThat(sale.combination()).isEqualTo(expected.byPriceId.get(row.get("source_price_id")));
-			assertThat(sale.price()).isEqualTo(expected.priceById.get(row.get("source_price_id")));
-		}
+		assertThat(saleCombinationProblems(combinations)).isEmpty();
 		// 공식 앱·매장 확인 기록이 아닌 가격 68개를 재검증 대상으로 기록했다.
 		assertThat(combinations).filteredOn(row -> row.get("needs_reverification").equals("Y"))
 				.extracting(row -> row.get("source_price_id"))
 				.containsExactlyInAnyOrderElementsOf(expected.reverifyPriceIds);
+	}
+
+	// 매핑의 가격 값만 1원 바꿔도 위 검증이 잡아야 한다(Codex 실험 재현).
+	@Test
+	void detectsOneWonChangeInSaleCombinationMapping() throws Exception {
+		assertSucceeded(RealCafeMenuData.run(mysql, INITIAL_LOAD));
+		List<Map<String, String>> combinations = mapping("sale_combination.csv").stream()
+				.map(row -> (Map<String, String>) new HashMap<>(row)).toList();
+		Map<String, String> changed = combinations.get(450);
+		changed.put("price", Integer.toString(Integer.parseInt(changed.get("price")) + 1));
+
+		assertThat(saleCombinationProblems(combinations)).singleElement().asString()
+				.contains(changed.get("source_price_id"));
+	}
+
+	/**
+	 * 같은 ID의 기존 행이 표시값만 다르면(대소문자, 악센트, 전각, 한글 자모 분해, 뒤 공백, NULL) 같은 행으로 보고
+	 * 건너뛰지 않고 충돌로 중단해 전체를 롤백한다. 열의 Collation(utf8mb4_0900_ai_ci)은 이 중 여러 차이를 같은
+	 * 값으로 보므로, 등록 SQL이 문자열을 바이트로 비교해야 한다. {@code sameUnderCollation}은 이 Collation이
+	 * 두 값을 같다고 보는지(이전 등록 SQL이 놓쳤을 경우인지)다.
+	 */
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("displayVariants")
+	void treatsRowWithDifferentDisplayValueAsConflict(String label, String table, String column, String original,
+			String variant, boolean sameUnderCollation) throws Exception {
+		assertSucceeded(RealCafeMenuData.run(mysql, INITIAL_LOAD));
+		long id = jdbcTemplate.queryForObject("SELECT MIN(id) FROM " + table + " WHERE " + column + " = ?",
+				Long.class, original);
+		assertThat(jdbcTemplate.queryForObject("SELECT CAST(" + column + " AS BINARY) = CAST(? AS BINARY) FROM "
+				+ table + " WHERE id = ?", Boolean.class, original, id)).isTrue();
+		jdbcTemplate.update("UPDATE " + table + " SET " + column + " = ? WHERE id = ?", variant, id);
+		assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE id = ? AND " + column
+				+ " = ?", Integer.class, id, original)).as("Collation 비교").isEqualTo(sameUnderCollation ? 1 : 0);
+		Map<String, List<Map<String, Object>>> before = snapshot();
+
+		assertFailedWithDuplicate(RealCafeMenuData.run(mysql, INITIAL_LOAD));
+
+		assertThat(snapshot()).isEqualTo(before);
+		assertThat(jdbcTemplate.queryForObject("SELECT " + column + " FROM " + table + " WHERE id = ?", String.class,
+				id)).isEqualTo(variant);
+	}
+
+	static Stream<Arguments> displayVariants() {
+		String hot = "카페 아메리카노 (HOT)";
+		return Stream.of(
+				Arguments.of("옵션 ICE → ice (Codex 재현)", "menu_option", "name", "ICE", "ice", true),
+				Arguments.of("메뉴 대소문자", "menu", "name", hot, "카페 아메리카노 (hot)", true),
+				Arguments.of("지점 대소문자", "cafe", "name", "메가MGC커피 가천대역점", "메가mgc커피 가천대역점", true),
+				Arguments.of("옵션 악센트", "menu_option", "name", "Venti", "Ventí", true),
+				Arguments.of("옵션 전각 문자", "menu_option", "name", "Tall", "Ｔａｌｌ", true),
+				Arguments.of("메뉴 한글 자모 분해(NFD)", "menu", "name", hot, Normalizer.normalize(hot, Normalizer.Form.NFD),
+						true),
+				Arguments.of("카테고리 뒤 공백", "menu_category", "name", "커피", "커피 ", false),
+				Arguments.of("주소 전각 숫자", "cafe", "address", "경기도 성남시 수정구 성남대로 1342",
+						"경기도 성남시 수정구 성남대로 １３４２", true),
+				Arguments.of("주소 NULL", "cafe", "address", "경기도 성남시 수정구 성남대로 1330", null, false));
 	}
 
 	@Test
@@ -423,6 +475,27 @@ class RealCafeMenuDataTests {
 
 	private static List<String> optionNames(Menu menu) {
 		return menu.groups().stream().flatMap(group -> group.options().stream()).map(Option::name).toList();
+	}
+
+	/** 판매 조합 매핑의 행마다 매핑의 가격, 원본 가격, DB에서 계산한 가격이 다르면 문제로 돌려준다 */
+	private List<String> saleCombinationProblems(List<Map<String, String>> combinations) {
+		Map<List<Long>, Sale> salesByIds = new HashMap<>();
+		RealCafeMenuCatalog.sales(jdbcTemplate).forEach(sale -> salesByIds.put(ids(sale.menuId(), sale.optionIds()), sale));
+		List<String> problems = new ArrayList<>();
+		for (Map<String, String> row : combinations) {
+			String priceId = row.get("source_price_id");
+			List<Long> optionIds = Stream.of(row.get("temperature_option_id"), row.get("size_option_id"))
+					.filter(id -> !id.isEmpty()).map(Long::parseLong).toList();
+			Sale sale = salesByIds.get(ids(Long.parseLong(row.get("menu_id")), optionIds));
+			Integer sourcePrice = expected.priceById.get(priceId);
+			if (sale == null || !sale.combination().equals(expected.byPriceId.get(priceId))) {
+				problems.add(priceId + ": 매핑의 메뉴·옵션이 원본 판매 조합과 다르다");
+			}
+			else if (!row.get("price").equals(String.valueOf(sourcePrice)) || sale.price() != sourcePrice) {
+				problems.add(priceId + ": 매핑 " + row.get("price") + ", 원본 " + sourcePrice + ", DB " + sale.price());
+			}
+		}
+		return problems;
 	}
 
 	private static List<Long> ids(long menuId, List<Long> optionIds) {
