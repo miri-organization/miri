@@ -3,7 +3,8 @@
  * 실제 인증이나 상태 전이가 아니며, 기능 단계에서 제거한다.
  */
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
-import type { AnalysisState, RecruitmentStatus, Role } from '../domain/types';
+import type { AnalysisState, Order, Recruitment, RecruitmentStatus, Role } from '../domain/types';
+import { currentUser, ordersByRecruitment as initialOrders, recruitments as initialRecruitments } from '../mock/sampleData';
 
 export interface DemoState {
   role: Role;
@@ -12,10 +13,21 @@ export interface DemoState {
   analysis: AnalysisState;
 }
 
+export interface SubmittedOrderItem {
+  menu: string;
+  option: string;
+  quantity: number;
+}
+
 interface DemoContextValue extends DemoState {
   set: (patch: Partial<DemoState>) => void;
   toast: string | null;
   showToast: (message: string) => void;
+  recruitments: Recruitment[];
+  addRecruitment: (item: Recruitment) => void;
+  updateRecruitment: (id: string, patch: Partial<Recruitment>) => void;
+  ordersByRecruitment: Record<string, Order[]>;
+  saveMyOrder: (recruitmentId: string, items: SubmittedOrderItem[], memberId?: string) => void;
 }
 
 const DemoContext = createContext<DemoContextValue | null>(null);
@@ -23,6 +35,8 @@ const DemoContext = createContext<DemoContextValue | null>(null);
 export function DemoProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<DemoState>({ role: 'PARTICIPANT', status: null, analysis: 'DONE' });
   const [toast, setToast] = useState<string | null>(null);
+  const [recruitmentList, setRecruitmentList] = useState<Recruitment[]>(() => initialRecruitments);
+  const [ordersMap, setOrdersMap] = useState<Record<string, Order[]>>(() => initialOrders);
 
   const value = useMemo<DemoContextValue>(
     () => ({
@@ -33,8 +47,56 @@ export function DemoProvider({ children }: { children: ReactNode }) {
         setToast(message);
         window.setTimeout(() => setToast((t) => (t === message ? null : t)), 2600);
       },
+      recruitments: recruitmentList,
+      addRecruitment: (item) => {
+        setRecruitmentList((prev) => [item, ...prev]);
+        setOrdersMap((prev) => ({ ...prev, [item.id]: [] }));
+      },
+      updateRecruitment: (id, patch) =>
+        setRecruitmentList((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r))),
+      ordersByRecruitment: ordersMap,
+      saveMyOrder: (recruitmentId, items, memberId = currentUser.id) => {
+        const targetRec = recruitmentList.find((r) => r.id === recruitmentId);
+        const baseOrders = ordersMap[recruitmentId] ?? [];
+
+        const isHost = targetRec?.host.id === memberId;
+        const formattedItems = items.map((item, idx) => ({
+          id: `oi-${Date.now()}-${idx}`,
+          menu: item.menu.trim(),
+          option: item.option.trim() || '기본',
+          quantity: item.quantity,
+          actualQuantity: null,
+        }));
+
+        const othersOrders = baseOrders.filter((o) => o.member.id !== memberId);
+        const nextOrders: Order[] =
+          formattedItems.length === 0
+            ? othersOrders
+            : [
+                ...othersOrders,
+                {
+                  member: {
+                    id: memberId,
+                    nickname: memberId === currentUser.id ? currentUser.nickname : memberId,
+                  },
+                  isHost,
+                  items: formattedItems,
+                  requestedAmount: null,
+                },
+              ];
+
+        setOrdersMap((prev) => ({ ...prev, [recruitmentId]: nextOrders }));
+
+        const totalOrdered = nextOrders.reduce(
+          (sum, order) => sum + order.items.reduce((s, it) => s + it.quantity, 0),
+          0,
+        );
+        setRecruitmentList((prev) =>
+          prev.map((r) => (r.id === recruitmentId ? { ...r, orderedQuantity: totalOrdered } : r)),
+        );
+      },
     }),
-    [state, toast],
+    [state, toast, recruitmentList, ordersMap],
   );
 
   return <DemoContext.Provider value={value}>{children}</DemoContext.Provider>;

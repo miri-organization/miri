@@ -1,15 +1,37 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { ActionBar, MobileHeader } from '../components/AppShell';
+import { Icon } from '../components/Icon';
 import { CapacityMeter } from '../components/status';
 import { Button, Callout, Field, Stepper } from '../components/ui';
 import { useDemo } from '../demo/DemoContext';
 import { hm } from '../domain/format';
-import { editExample, newRecruitmentDefaults, recruitments } from '../mock/sampleData';
+import { currentUser, editExample, newRecruitmentDefaults } from '../mock/sampleData';
 import { LoginRequired } from './NotFoundPage';
 import L from './layout.module.css';
 import s from './NewRecruitmentPage.module.css';
 
+const REGISTERED_CAFES = [
+  { cafeId: 1, name: '빽다방 성남가천대역점', address: '경기도 성남시 수정구 성남대로 1330' },
+  { cafeId: 2, name: '메가MGC커피 가천대역점', address: '경기도 성남시 수정구 성남대로 1334 경원프라자 1층 108호' },
+  { cafeId: 3, name: '스타벅스 가천대학교점', address: '경기도 성남시 수정구 성남대로 1342' },
+];
+
+function getDefaultTimes() {
+  const now = new Date();
+  const baseMs = now.getTime() + 20 * 60_000;
+  const tenMinMs = 10 * 60_000;
+  const deadlineDate = new Date(Math.ceil(baseMs / tenMinMs) * tenMinMs);
+  const returnDate = new Date(deadlineDate.getTime() + 30 * 60_000);
+
+  const toHHMM = (d: Date) =>
+    `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+
+  return {
+    deadline: toHHMM(deadlineDate),
+    returnTime: toHHMM(returnDate),
+  };
+}
 export function NewRecruitmentPage() {
   const [params] = useSearchParams();
   const editId = params.get('edit');
@@ -19,17 +41,41 @@ export function NewRecruitmentPage() {
 function RecruitmentForm({ editId }: { editId: string | null }) {
   const demo = useDemo();
   const navigate = useNavigate();
-  const target = editId ? recruitments.find((r) => r.id === editId) : undefined;
+  const target = editId ? demo.recruitments.find((r) => r.id === editId) : undefined;
   const editing = Boolean(target);
   const hasOthers = editing && target?.id === editExample.recruitmentId;
 
+  const [defaults] = useState(() => getDefaultTimes());
   const [title, setTitle] = useState(target?.title ?? newRecruitmentDefaults.title);
   const [cafe, setCafe] = useState(target?.cafe ?? newRecruitmentDefaults.cafe);
   const [place, setPlace] = useState(target?.pickupPlace ?? newRecruitmentDefaults.pickupPlace);
-  const [deadline, setDeadline] = useState(target ? hm(target.deadlineAt) : newRecruitmentDefaults.deadline);
-  const [back, setBack] = useState(target ? hm(target.returnAt) : newRecruitmentDefaults.returnTime);
+  const [deadline, setDeadline] = useState(target ? hm(target.deadlineAt) : defaults.deadline);
+  const [back, setBack] = useState(target ? hm(target.returnAt) : defaults.returnTime);
   const [max, setMax] = useState(target?.maxQuantity ?? newRecruitmentDefaults.maxQuantity);
   const [tried, setTried] = useState(false);
+
+  const [cafeOpen, setCafeOpen] = useState(false);
+  const cafeWrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (cafeWrapRef.current && !cafeWrapRef.current.contains(e.target as Node)) {
+        setCafeOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  const filteredCafes = useMemo(() => {
+    const q = cafe.replace(/\s+/g, '').toLowerCase();
+    if (!q) return REGISTERED_CAFES;
+    return REGISTERED_CAFES.filter(
+      (c) =>
+        c.name.replace(/\s+/g, '').toLowerCase().includes(q) ||
+        c.address.replace(/\s+/g, '').toLowerCase().includes(q),
+    );
+  }, [cafe]);
 
   if (demo.role === 'GUEST') {
     return <LoginRequired title="모집 작성" message="커피를 사러 갈 때 모집글을 올리면 같은 건물 사람들이 주문을 담아요." />;
@@ -46,11 +92,47 @@ function RecruitmentForm({ editId }: { editId: string | null }) {
   const cafeErr = tried && !cafe.trim() ? '방문할 카페를 입력해 주세요' : undefined;
   const placeErr = tried && !place.trim() ? '픽업 장소를 입력해 주세요' : undefined;
 
+  const toTodayIso = (hhmm: string) => {
+    const [hh, mm] = hhmm.split(':').map(Number);
+    const d = new Date();
+    d.setHours(hh, mm, 0, 0);
+    return d.toISOString();
+  };
+
   const submit = () => {
     setTried(true);
     if (!title.trim() || !cafe.trim() || !place.trim() || deadlineErr || backErr) return;
-    demo.showToast(editing ? '수정 내용을 저장했어요 (프로토타입: 저장되지 않음)' : '모집을 올렸어요 (프로토타입: 저장되지 않음)');
-    navigate(editing && target ? `/r/${target.id}` : '/');
+
+    if (editing && target) {
+      demo.updateRecruitment(target.id, {
+        title: title.trim(),
+        cafe: cafe.trim(),
+        pickupPlace: place.trim(),
+        deadlineAt: toTodayIso(deadline),
+        returnAt: toTodayIso(back),
+        maxQuantity: max,
+      });
+      demo.showToast('수정 내용을 저장했어요');
+      navigate(`/r/${target.id}`);
+      return;
+    }
+
+    const newId = `r-${Date.now()}`;
+    demo.addRecruitment({
+      id: newId,
+      title: title.trim(),
+      cafe: cafe.trim(),
+      pickupPlace: place.trim(),
+      status: 'OPEN',
+      createdAt: new Date().toISOString(),
+      deadlineAt: toTodayIso(deadline),
+      returnAt: toTodayIso(back),
+      orderedQuantity: 0,
+      maxQuantity: max,
+      host: { id: currentUser.id, nickname: currentUser.nickname },
+    });
+    demo.showToast('모집을 올렸어요');
+    navigate('/');
   };
 
   return (
@@ -88,15 +170,69 @@ function RecruitmentForm({ editId }: { editId: string | null }) {
             <legend>카페와 픽업 장소</legend>
             <div className={s.route}>
               <div className={s.routeFields}>
-                <Field
-                  label="방문할 카페"
-                  icon="cup"
-                  value={cafe}
-                  onChange={(e) => setCafe(e.target.value)}
-                  placeholder="예: 메가MGC커피 가천대역점"
-                  locked={hasOthers ? '참여자가 있어 바꿀 수 없어요' : undefined}
-                  error={cafeErr}
-                />
+<div
+                  className={`${s.cafeCombo} ${cafe && !hasOthers ? s.cafeHasClear : ''}`}
+                  ref={cafeWrapRef}
+                >
+                  <Field
+                    label="방문할 카페"
+                    icon="cup"
+                    value={cafe}
+                    onFocus={() => {
+                      if (!hasOthers) setCafeOpen(true);
+                    }}
+                    onChange={(e) => {
+                      setCafe(e.target.value);
+                      if (!hasOthers) setCafeOpen(true);
+                    }}
+                    placeholder="예: 메가MGC커피 가천대역점"
+                    locked={hasOthers ? '참여자가 있어 바꿀 수 없어요' : undefined}
+                    error={cafeErr}
+                    autoComplete="off"
+                  />
+
+                  {cafe && !hasOthers && (
+                    <button
+                      type="button"
+                      className={s.cafeClearBtn}
+                      aria-label="선택한 카페 지우기"
+                      onClick={() => {
+                        setCafe('');
+                        setCafeOpen(true);
+                      }}
+                    >
+                      <Icon name="close" size={16} />
+                    </button>
+                  )}
+
+                  {cafeOpen && !hasOthers && (
+                    <ul className={s.cafeDropdown} role="listbox" aria-label="방문할 카페 목록">
+                      {filteredCafes.length > 0 ? (
+                        filteredCafes.map((item) => {
+                          const active = item.name === cafe.trim();
+                          return (
+                            <li key={item.cafeId}>
+                              <button
+                                type="button"
+                                className={`${s.cafeOption} ${active ? s.cafeOptionActive : ''}`}
+                                onClick={() => {
+                                  setCafe(item.name);
+                                  setCafeOpen(false);
+                                }}
+                              >
+                                <span className={s.cafeOptionName}>{item.name}</span>
+                                <span className={s.cafeOptionAddr}>{item.address}</span>
+                              </button>
+                            </li>
+                          );
+                        })
+                      ) : (
+                        <li className={s.cafeEmpty}>일치하는 등록 카페가 없어요 (직접 입력으로 등록 가능)</li>
+                      )}
+                    </ul>
+                  )}
+                </div>
+
                 <Field
                   label="픽업 장소"
                   icon="pin"
