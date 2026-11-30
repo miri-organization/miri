@@ -1,24 +1,160 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { Sheet } from '../components/Sheet';
 import { CapacityMeter } from '../components/status';
-import { Button, Callout, Field, IconButton, Stepper } from '../components/ui';
+import { Button, Callout, IconButton, Stepper } from '../components/ui';
+import { findMenusByCafeName, type CatalogMenu } from '../mock/cafeCatalog';
 import { menuPlaceholders } from '../mock/sampleData';
 import s from './OrderSheet.module.css';
+
+const OPTION_CHIPS = ['샷 추가', '얼음 적게', '얼음 없게', '시럽 적게'] as const;
+const ICE_OPTIONS = ['얼음 적게', '얼음 없게'];
 
 interface DraftItem {
   key: number;
   menu: string;
-  option: string;
+  selectedOptions: string[];
+  extraText: string;
   quantity: number;
 }
 
 let seq = 0;
-const blank = (): DraftItem => ({ key: ++seq, menu: '', option: '', quantity: 1 });
+const blank = (): DraftItem => ({
+  key: ++seq,
+  menu: '',
+  selectedOptions: [],
+  extraText: '',
+  quantity: 1,
+});
+
+function parseOptionString(optionStr: string): { selectedOptions: string[]; extraText: string } {
+  if (!optionStr.trim() || optionStr.trim() === '기본') {
+    return { selectedOptions: [], extraText: '' };
+  }
+  const parts = optionStr
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const selectedOptions: string[] = [];
+  const rest: string[] = [];
+
+  for (const part of parts) {
+    const normalized = part.replace(/\s+/g, '');
+    const matched = OPTION_CHIPS.find((chip) => chip.replace(/\s+/g, '') === normalized);
+    if (matched) {
+      if (!selectedOptions.includes(matched)) selectedOptions.push(matched);
+    } else {
+      rest.push(part);
+    }
+  }
+  return { selectedOptions, extraText: rest.join(', ') };
+}
+
+export function formatOptionString(item: Pick<DraftItem, 'selectedOptions' | 'extraText'>): string {
+  const combined = [...item.selectedOptions];
+  if (item.extraText.trim()) combined.push(item.extraText.trim());
+  return combined.join(', ');
+}
+
+function CafeMenuCombobox({
+  value,
+  menus,
+  onChange,
+}: {
+  value: string;
+  menus: CatalogMenu[];
+  onChange: (next: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  const filtered = useMemo(() => {
+    const q = value.replace(/\s+/g, '').toLowerCase();
+    if (!q) return menus;
+    return menus.filter((m) => {
+      const nameMatch = m.name.replace(/\s+/g, '').toLowerCase().includes(q);
+      const catMatch = m.category.replace(/\s+/g, '').toLowerCase().includes(q);
+      const aliasMatch = m.aliases.some((a) => a.replace(/\s+/g, '').toLowerCase().includes(q));
+      return nameMatch || catMatch || aliasMatch;
+    });
+  }, [menus, value]);
+
+  const exactMatch = menus.some((m) => m.name.trim() === value.trim());
+
+  return (
+    <div className={s.menuWrap} ref={wrapRef}>
+      <input
+        type="text"
+        className={s.menuInput}
+        placeholder={menuPlaceholders.menu}
+        value={value}
+        maxLength={40}
+        autoComplete="off"
+        onFocus={() => setOpen(true)}
+        onChange={(e) => {
+          onChange(e.target.value);
+          setOpen(true);
+        }}
+      />
+      {value && (
+        <button
+          type="button"
+          className={s.menuClear}
+          aria-label="메뉴 입력 지우기"
+          onClick={() => {
+            onChange('');
+            setOpen(true);
+          }}
+        >
+          <Icon name="close" size={14} />
+        </button>
+      )}
+
+      {open && (
+        <ul className={s.menuDropdown} role="listbox" aria-label="카페 메뉴 목록">
+          {filtered.map((item) => (
+            <li key={item.menuId}>
+              <button
+                type="button"
+                className={`${s.menuDropItem} ${item.name === value.trim() ? s.menuDropItemActive : ''}`}
+                onClick={() => {
+                  onChange(item.name);
+                  setOpen(false);
+                }}
+              >
+                <span>{item.name}</span>
+                <span className={s.menuDropCat}>{item.category}</span>
+              </button>
+            </li>
+          ))}
+
+          {value.trim() && !exactMatch && (
+            <li>
+              <button type="button" className={s.menuDropCustom} onClick={() => setOpen(false)}>
+                <Icon name="plus" size={14} />
+                <span>&lsquo;{value.trim()}&rsquo; 직접 입력으로 사용</span>
+              </button>
+            </li>
+          )}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 /**
- * 주문 입력 시트: 복수 품목, 메뉴·옵션 자유 입력, 수량 스테퍼, 남은 정원 표시.
- * 저장은 프로토타입에서 실제로 반영되지 않는다.
+ * 주문 입력 시트: 카페별 메뉴 콤보박스 + 멀티 셀렉트 옵션 칩 4종 + 수량 스테퍼
  */
 export function OrderSheet({
   open,
@@ -31,9 +167,8 @@ export function OrderSheet({
 }: {
   open: boolean;
   onClose: () => void;
-  onSubmit: (message: string) => void;
+  onSubmit: (items: { menu: string; option: string; quantity: number }[]) => void;
   maxQuantity: number;
-  /** 내 주문을 제외한 다른 사람들의 주문 수량 */
   othersQuantity: number;
   initial?: { menu: string; option: string; quantity: number }[];
   cafe: string;
@@ -41,21 +176,51 @@ export function OrderSheet({
   const editing = Boolean(initial?.length);
   const [items, setItems] = useState<DraftItem[]>([blank()]);
 
+  const cafeMenus = useMemo(() => findMenusByCafeName(cafe), [cafe]);
+
   const initialRef = useRef(initial);
   initialRef.current = initial;
   useEffect(() => {
     const init = initialRef.current;
-    if (open) setItems(init?.length ? init.map((i) => ({ ...i, key: ++seq })) : [blank()]);
+    if (open) {
+      setItems(
+        init?.length
+          ? init.map((i) => ({
+              key: ++seq,
+              menu: i.menu,
+              quantity: i.quantity,
+              ...parseOptionString(i.option),
+            }))
+          : [blank()],
+      );
+    }
   }, [open]);
 
   const mine = items.reduce((sum, i) => sum + i.quantity, 0);
-  const allowed = maxQuantity - othersQuantity; // 내가 담을 수 있는 최대
+  const allowed = maxQuantity - othersQuantity;
   const left = allowed - mine;
   const filled = items.filter((i) => i.menu.trim()).length;
   const withdrawing = editing && items.length === 0;
 
   const update = (key: number, patch: Partial<DraftItem>) =>
     setItems((list) => list.map((i) => (i.key === key ? { ...i, ...patch } : i)));
+
+  const toggleOptionChip = (key: number, chip: string) => {
+    setItems((list) =>
+      list.map((i) => {
+        if (i.key !== key) return i;
+        const already = i.selectedOptions.includes(chip);
+        if (already) {
+          return { ...i, selectedOptions: i.selectedOptions.filter((o) => o !== chip) };
+        }
+        // '얼음 적게'와 '얼음 없게'는 상호 배타 처리
+        const base = ICE_OPTIONS.includes(chip)
+          ? i.selectedOptions.filter((o) => !ICE_OPTIONS.includes(o))
+          : i.selectedOptions;
+        return { ...i, selectedOptions: [...base, chip] };
+      }),
+    );
+  };
 
   const submitLabel = withdrawing ? '참여 철회' : editing ? `주문 수정 저장 (${mine}잔)` : `주문 담기 (${mine}잔)`;
 
@@ -64,14 +229,18 @@ export function OrderSheet({
       open={open}
       onClose={onClose}
       title={editing ? '내 주문 수정' : '주문 담기'}
-      subtitle={`${cafe}에서 사 올 메뉴를 적어 주세요. 마감 전까지 고칠 수 있어요.`}
+      subtitle={`${cafe}에서 사 올 메뉴를 선택해 주세요. 마감 전까지 고칠 수 있어요.`}
       footer={
         <div className={s.footer}>
           <CapacityMeter
             ordered={othersQuantity}
             max={maxQuantity}
             adding={mine}
-            lead={<span className={left < 0 ? s.over : s.leftText}>{left < 0 ? `정원보다 ${-left}잔 많아요` : `담으면 ${left}잔 남아요`}</span>}
+            lead={
+              <span className={left < 0 ? s.over : s.leftText}>
+                {left < 0 ? `정원보다 ${-left}잔 많아요` : `담으면 ${left}잔 남아요`}
+              </span>
+            }
           />
           <Button
             block
@@ -79,7 +248,14 @@ export function OrderSheet({
             variant={withdrawing ? 'danger' : 'primary'}
             disabled={!withdrawing && (filled !== items.length || left < 0)}
             onClick={() => {
-              onSubmit(withdrawing ? '참여를 철회했어요 (프로토타입: 저장되지 않음)' : '주문을 담았어요 (프로토타입: 저장되지 않음)');
+              const payload = items
+                .filter((i) => i.menu.trim())
+                .map((i) => ({
+                  menu: i.menu.trim(),
+                  option: formatOptionString(i),
+                  quantity: i.quantity,
+                }));
+              onSubmit(payload);
               onClose();
             }}
           >
@@ -100,25 +276,50 @@ export function OrderSheet({
           <li key={item.key} className={s.item}>
             <div className={s.itemHead}>
               <span className={s.itemNo}>품목 {idx + 1}</span>
-              <IconButton icon="trash" label={`품목 ${idx + 1} 삭제`} onClick={() => setItems((l) => l.filter((i) => i.key !== item.key))} />
+              <IconButton
+                icon="trash"
+                label={`품목 ${idx + 1} 삭제`}
+                onClick={() => setItems((l) => l.filter((i) => i.key !== item.key))}
+              />
             </div>
+
             <div className={s.itemFields}>
-              <Field
-                label="메뉴"
-                placeholder={menuPlaceholders.menu}
-                value={item.menu}
-                onChange={(e) => update(item.key, { menu: e.target.value })}
-                maxLength={40}
-              />
-              <Field
-                label="옵션"
-                placeholder={menuPlaceholders.option}
-                value={item.option}
-                onChange={(e) => update(item.key, { option: e.target.value })}
-                maxLength={60}
-                hint="없으면 비워 두세요"
-              />
+              <div>
+                <label className={s.fieldLabel}>메뉴</label>
+                <CafeMenuCombobox
+                  value={item.menu}
+                  menus={cafeMenus}
+                  onChange={(nextMenu) => update(item.key, { menu: nextMenu })}
+                />
+              </div>
+
+              <div>
+                <label className={s.fieldLabel}>옵션</label>
+                <div className={s.chipList} role="group" aria-label="음료 옵션 선택">
+                  {OPTION_CHIPS.map((chip) => {
+                    const active = item.selectedOptions.includes(chip);
+                    return (
+                      <button
+                        key={chip}
+                        type="button"
+                        aria-pressed={active}
+                        className={`${s.chip} ${active ? s.chipSelected : ''}`}
+                        onClick={() => toggleOptionChip(item.key, chip)}
+                      >
+                        {active && <Icon name="check" size={14} />}
+                        {chip}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className={s.chipHint}>
+                  {item.selectedOptions.length > 0
+                    ? `선택됨: ${item.selectedOptions.join(', ')}`
+                    : '원하는 옵션을 여러 개 고를 수 있어요 (없으면 비워 두세요)'}
+                </p>
+              </div>
             </div>
+
             <div className={s.qtyRow}>
               <span>수량</span>
               <Stepper

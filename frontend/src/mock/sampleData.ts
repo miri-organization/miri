@@ -82,7 +82,7 @@ export const recruitments: Recruitment[] = [
     title: '세미나 끝나고 투썸 들러요',
     cafe: '투썸플레이스 가천대점',
     pickupPlace: 'AI공학관 2층 세미나실 앞',
-    deadlineAt: '2026-11-24T14:16:00+09:00',
+    deadlineAt: '2026-11-24T14:14:00+09:00',
     returnAt: '2026-11-24T14:45:00+09:00',
     maxQuantity: 6,
     orderedQuantity: 4,

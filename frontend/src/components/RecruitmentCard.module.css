@@ -28,9 +28,16 @@
   color: var(--text-secondary);
   white-space: nowrap;
 }
-.leftSoon {
-  color: var(--attention-fg);
+.leftWarn {
+  color: #dc2626;
+  font-size: var(--fs-15);
   font-weight: var(--fw-semibold);
+}
+.leftUrgent {
+  color: #b91c1c;
+  font-size: var(--fs-16);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--ls-tight);
 }
 .title {
   font-size: var(--fs-18);

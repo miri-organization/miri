@@ -19,7 +19,6 @@ import {
 } from '../domain/format';
 import { STATUS_LABEL, USAGE_LABEL } from '../domain/labels';
 import type { Order, Recruitment, RecruitmentStatus, Role } from '../domain/types';
-import { ordersByRecruitment, recruitments } from '../mock/sampleData';
 import { NotFoundPage } from './NotFoundPage';
 import { OrderSheet } from './OrderSheet';
 import L from './layout.module.css';
@@ -34,18 +33,22 @@ export function RecruitmentDetailPage() {
   const demo = useDemo();
   const [sheet, setSheet] = useState<SheetKind>(null);
 
-  const base = recruitments.find((r) => r.id === id);
-  const orders = useMemo<Order[]>(() => (id && ordersByRecruitment[id]) || ordersByRecruitment['r-101'], [id]);
+  const base = demo.recruitments.find((r) => r.id === id);
+  const orders = useMemo<Order[]>(() => {
+    if (!id) return [];
+    return demo.ordersByRecruitment[id] ?? [];
+  }, [id, demo.ordersByRecruitment]);
   if (!base) return <NotFoundPage />;
 
   const status: RecruitmentStatus = demo.status ?? base.status;
   const r: Recruitment = { ...base, status };
   const role: Role = demo.role;
+  const myMemberId = role === 'HOST' ? r.host.id : (r.viewerMemberId ?? 'u-me');
   const myOrder =
     role === 'HOST'
       ? orders.find((o) => o.isHost)
       : role === 'PARTICIPANT'
-        ? (orders.find((o) => o.member.id === (r.viewerMemberId ?? 'u-me')) ?? orders.find((o) => !o.isHost))
+        ? orders.find((o) => o.member.id === myMemberId)
         : undefined;
   const myCups = myOrder ? cupsOf(myOrder) : 0;
   const left = r.maxQuantity - r.orderedQuantity;
@@ -99,13 +102,34 @@ export function RecruitmentDetailPage() {
       <OrderSheet
         open={sheet === 'order'}
         onClose={() => setSheet(null)}
-        onSubmit={demo.showToast}
+        onSubmit={(submittedItems) => {
+          demo.saveMyOrder(r.id, submittedItems, myMemberId);
+          if (submittedItems.length === 0) {
+            if (role === 'PARTICIPANT') demo.set({ role: 'MEMBER' });
+            demo.showToast('참여를 철회했어요');
+          } else {
+            if (role === 'MEMBER') demo.set({ role: 'PARTICIPANT' });
+            demo.showToast('주문을 저장했어요');
+          }
+        }}
         maxQuantity={r.maxQuantity}
         othersQuantity={r.orderedQuantity - (role === 'PARTICIPANT' || role === 'HOST' ? myCups : 0)}
         initial={myOrder?.items}
         cafe={r.cafe}
       />
-      <ConfirmSheets kind={sheet} onClose={() => setSheet(null)} r={r} onDone={() => demo.showToast(PROTO_TOAST)} />
+      <ConfirmSheets
+        kind={sheet}
+        onClose={() => setSheet(null)}
+        r={r}
+        onDone={() => {
+          if (sheet === 'withdraw') {
+            demo.saveMyOrder(r.id, [], myMemberId);
+            demo.showToast('주문을 철회했어요');
+          } else {
+            demo.showToast(PROTO_TOAST);
+          }
+        }}
+      />
     </>
   );
 }
@@ -622,7 +646,7 @@ function OrderBoard({ orders }: { orders: Order[] }) {
   );
 }
 
-// ── 확인 시트들 (상태는 실제로 바뀌지 않음) ───────────────
+// ── 확인 시트들 ───────────────────────────────────────
 function ConfirmSheets({ kind, onClose, r, onDone }: { kind: SheetKind; onClose: () => void; r: Recruitment; onDone: () => void }) {
   const [reason, setReason] = useState('');
   const done = () => {

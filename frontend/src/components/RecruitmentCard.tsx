@@ -14,6 +14,8 @@ export function RecruitmentCard({ r, mine }: { r: Recruitment; mine?: string }) 
   const full = r.orderedQuantity >= r.maxQuantity;
   const left = minutesUntil(r.deadlineAt);
   const soon = open && left > 0 && left <= SOON_MINUTES;
+  const urgent = open && left > 0 && left <= 10;
+  const warn = open && left > 10 && left <= 20;
 
   return (
     <Link to={`/r/${r.id}`} className={`${s.card} ${open ? '' : s.quiet}`}>
@@ -21,7 +23,11 @@ export function RecruitmentCard({ r, mine }: { r: Recruitment; mine?: string }) 
         <StatusChip status={r.status} size="sm" />
         {soon ? <Badge tone="soon">마감 임박</Badge> : open && full ? <Badge tone="full">정원 도달</Badge> : null}
         {mine && <Badge tone="mine">{mine}</Badge>}
-        {open && <span className={`${s.left} ${soon ? s.leftSoon : ''}`}>{remainLabel(r.deadlineAt)}</span>}
+        {open && (
+          <span className={`${s.left} ${urgent ? s.leftUrgent : warn ? s.leftWarn : ''}`}>
+            {remainLabel(r.deadlineAt)}
+          </span>
+        )}
       </div>
 
       <h3 className={s.title}>{r.title}</h3>
