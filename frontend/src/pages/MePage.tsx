@@ -45,6 +45,24 @@ export function MePage() {
           <Icon name="chevron" size={18} />
         </button>
 
+        {/* 프로젝트 자료: public/presentations의 정적 HTML을 새 탭으로 연다(React로 재구현하지 않음). */}
+        <section className={s.docs} aria-labelledby="project-docs-title">
+          <h2 id="project-docs-title" className={s.sectionTitle}>
+            프로젝트 자료
+          </h2>
+          <a
+            className={s.row}
+            href={`${import.meta.env.BASE_URL}presentations/midterm.html`}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <Icon name="board" />
+            <span>중간발표 자료</span>
+            <span className={s.rowMeta}>새 탭에서 열기</span>
+            <Icon name="chevron" size={18} />
+          </a>
+        </section>
+
         <div className={s.logout}>
           <Button
             variant="secondary"
