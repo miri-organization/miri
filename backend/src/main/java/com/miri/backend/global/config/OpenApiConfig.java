@@ -126,7 +126,7 @@ public class OpenApiConfig {
 				.tags(List.of(tag(AUTH_TAG, "CSRF 토큰, 회원가입, 로그인, 로그아웃"), tag("회원", "내 정보"),
 						tag("카페·메뉴", "카페 지점과 메뉴 조회. 비로그인 가능"), tag("모집", "모집글 작성·조회·수정·마감·취소, 공지, 복귀 시각"),
 						tag("참여·주문", "내 주문 교체·철회·조회, 담당자의 주문 취합"), tag("구매", "구매 시작, 실제 구매 결과, 요청 금액, 확정, 픽업 완료"),
-						tag("내 활동", "작성하거나 참여한 모집 목록")))
+						tag("영수증", "영수증 이미지 등록·교체·조회"), tag("내 활동", "작성하거나 참여한 모집 목록")))
 				.components(new Components()
 						.addSecuritySchemes(SESSION, new SecurityScheme().type(SecurityScheme.Type.APIKEY)
 								.in(SecurityScheme.In.COOKIE).name("JSESSIONID")

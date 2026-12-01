@@ -31,11 +31,13 @@ public enum ErrorCode {
 	INVALID_SHORTAGE_REASON(HttpStatus.BAD_REQUEST, "미구매 사유는 줄바꿈 없이 1~100자로 입력해 주세요."),
 	INVALID_PURCHASE_TARGET(HttpStatus.BAD_REQUEST, "이 모집의 주문 품목이나 참여자가 아닙니다."),
 	INVALID_REQUESTED_AMOUNT(HttpStatus.BAD_REQUEST, "요청 금액은 0~1,000,000원의 정수로 입력해 주세요."),
+	INVALID_RECEIPT_IMAGE(HttpStatus.BAD_REQUEST, "손상되었거나 허용 해상도를 벗어난 영수증 이미지입니다."),
 	// 보안 필터의 403 응답(JsonAccessDeniedHandler)과 같은 코드와 문구다.
 	ACCESS_DENIED(HttpStatus.FORBIDDEN, "접근 권한이 없습니다."),
 	CAFE_NOT_FOUND(HttpStatus.NOT_FOUND, "카페를 찾을 수 없습니다."),
 	MENU_NOT_FOUND(HttpStatus.NOT_FOUND, "메뉴를 찾을 수 없습니다."),
 	RECRUITMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "모집글을 찾을 수 없습니다."),
+	RECEIPT_NOT_FOUND(HttpStatus.NOT_FOUND, "영수증을 찾을 수 없습니다."),
 	PARTICIPATION_NOT_FOUND(HttpStatus.NOT_FOUND, "참여한 주문이 없습니다."),
 	RECRUITMENT_NOT_OPEN(HttpStatus.CONFLICT, "모집 중인 모집글만 수정하거나 마감할 수 있습니다."),
 	RECRUITMENT_CANNOT_BE_CANCELLED(HttpStatus.CONFLICT, "현재 상태에서는 모집을 취소할 수 없습니다."),
@@ -61,10 +63,16 @@ public enum ErrorCode {
 	AMOUNT_RECHECK_REQUIRED(HttpStatus.CONFLICT, "구매 수량이 바뀌어 요청 금액을 다시 확인해야 합니다."),
 	DUPLICATE_EMAIL(HttpStatus.CONFLICT, "이미 사용 중인 이메일입니다."),
 	DUPLICATE_NICKNAME(HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다."),
+	RECEIPT_REVISION_CONFLICT(HttpStatus.CONFLICT, "영수증이 변경되었습니다. 다시 조회해 주세요."),
+	RECEIPT_IDEMPOTENCY_CONFLICT(HttpStatus.CONFLICT, "이미 사용한 요청 키의 영수증 정보가 다릅니다."),
+	RECEIPT_IMAGE_EXPIRED(HttpStatus.GONE, "영수증 이미지 보관 기간이 지났습니다."),
+	RECEIPT_IMAGE_TOO_LARGE(HttpStatus.valueOf(413), "영수증 이미지 또는 요청의 허용 크기를 초과했습니다."),
+	UNSUPPORTED_RECEIPT_IMAGE_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JPEG 또는 PNG 영수증 이미지를 보내 주세요."),
 	// Spring MVC의 415 응답(GlobalExceptionHandler)과 같은 형식이다.
 	UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "요청을 처리할 수 없습니다."),
 	TOO_MANY_LOGIN_ATTEMPTS(HttpStatus.TOO_MANY_REQUESTS, "로그인 시도 횟수를 초과했습니다. 잠시 후 다시 시도해 주세요."),
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "요청을 처리하지 못했습니다."),
+	RECEIPT_STORAGE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "영수증 파일을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요."),
 	SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.");
 
 	private final HttpStatus status;
