@@ -58,3 +58,12 @@
 .logout {
   margin-top: var(--sp-8);
 }
+.docs {
+  margin-top: var(--sp-6);
+}
+.sectionTitle {
+  margin: 0 var(--sp-1) var(--sp-2);
+  font-size: var(--fs-14);
+  font-weight: var(--fw-semibold);
+  color: var(--text-tertiary);
+}
