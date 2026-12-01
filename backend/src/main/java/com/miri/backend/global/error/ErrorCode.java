@@ -73,6 +73,7 @@ public enum ErrorCode {
 	TOO_MANY_LOGIN_ATTEMPTS(HttpStatus.TOO_MANY_REQUESTS, "로그인 시도 횟수를 초과했습니다. 잠시 후 다시 시도해 주세요."),
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "요청을 처리하지 못했습니다."),
 	RECEIPT_STORAGE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "영수증 파일을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요."),
+	RECEIPT_IMAGE_PROCESSING_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "영수증 이미지 처리 요청이 많습니다. 잠시 후 다시 시도해 주세요."),
 	SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.");
 
 	private final HttpStatus status;

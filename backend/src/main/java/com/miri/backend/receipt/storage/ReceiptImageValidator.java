@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.CRC32;
 import java.util.zip.DataFormatException;
@@ -41,13 +42,20 @@ public final class ReceiptImageValidator {
 	private final int minHeight;
 	private final int maxSide;
 	private final long maxPixels;
+	private final Semaphore processingPermits;
 
 	public ReceiptImageValidator(int maxBytes, int minWidth, int minHeight, int maxSide, long maxPixels) {
+		this(maxBytes, minWidth, minHeight, maxSide, maxPixels, new Semaphore(1));
+	}
+
+	public ReceiptImageValidator(int maxBytes, int minWidth, int minHeight, int maxSide, long maxPixels,
+			Semaphore processingPermits) {
 		this.maxBytes = maxBytes;
 		this.minWidth = minWidth;
 		this.minHeight = minHeight;
 		this.maxSide = maxSide;
 		this.maxPixels = maxPixels;
+		this.processingPermits = processingPermits;
 	}
 
 	public ValidatedImage validate(MultipartFile image) {
@@ -56,17 +64,24 @@ public final class ReceiptImageValidator {
 
 	public ValidatedImage validate(byte[] source) {
 		checkCompressedSize(source.length);
-		Format format = detectFormat(source);
-		if (format == Format.PNG) {
-			checkPngStructure(source);
-		} else if (source.length < 4 || source[source.length - 2] != (byte) 0xff
-				|| source[source.length - 1] != (byte) 0xd9) {
-			throw invalidImage();
+		if (!processingPermits.tryAcquire()) {
+			throw new BusinessException(ErrorCode.RECEIPT_IMAGE_PROCESSING_BUSY);
 		}
+		try {
+			Format format = detectFormat(source);
+			if (format == Format.PNG) {
+				checkPngStructure(source);
+			} else if (source.length < 4 || source[source.length - 2] != (byte) 0xff
+					|| source[source.length - 1] != (byte) 0xd9) {
+				throw invalidImage();
+			}
 
-		BufferedImage decoded = decode(source, format);
-		byte[] sanitized = encode(decoded, format);
-		return new ValidatedImage(sanitized, format.contentType, decoded.getWidth(), decoded.getHeight());
+			BufferedImage decoded = decode(source, format);
+			byte[] sanitized = encode(decoded, format);
+			return new ValidatedImage(sanitized, format.contentType, decoded.getWidth(), decoded.getHeight());
+		} finally {
+			processingPermits.release();
+		}
 	}
 
 	/** 바이트 상한은 지문을 계산하고 멱등 요청을 조회하기 전에 적용한다. */

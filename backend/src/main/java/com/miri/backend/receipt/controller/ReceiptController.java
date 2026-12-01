@@ -60,7 +60,7 @@ public class ReceiptController {
 	@ApiResponse(responseCode = "409", description = "`RECEIPT_REVISION_CONFLICT`, `RECEIPT_IDEMPOTENCY_CONFLICT`, `PURCHASE_NOT_IN_PROGRESS`")
 	@ApiResponse(responseCode = "413", description = "`RECEIPT_IMAGE_TOO_LARGE` 파일 또는 요청 크기 초과")
 	@ApiResponse(responseCode = "415", description = "`UNSUPPORTED_RECEIPT_IMAGE_TYPE` 지원하지 않는 포맷 또는 본문 타입")
-	@ApiResponse(responseCode = "503", description = "`RECEIPT_STORAGE_UNAVAILABLE` 파일 저장에 실패함")
+	@ApiResponse(responseCode = "503", description = "`RECEIPT_STORAGE_UNAVAILABLE` 파일 저장 실패. `RECEIPT_IMAGE_PROCESSING_BUSY` 이미지 처리 동시성 한도 초과")
 	@PutMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
 	public ResponseEntity<ReceiptResponse.Registered> upload(@AuthenticationPrincipal MemberPrincipal principal,
 			@PathVariable long recruitmentId, @Parameter(hidden = true) MultipartHttpServletRequest request) {

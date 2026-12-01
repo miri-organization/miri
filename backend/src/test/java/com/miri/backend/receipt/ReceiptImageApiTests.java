@@ -7,9 +7,11 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -43,8 +45,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.CRC32;
 
 import javax.imageio.ImageIO;
@@ -68,12 +73,14 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.convention.TestBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.mysql.MySQLContainer;
 
@@ -123,6 +130,9 @@ class ReceiptImageApiTests {
 	@MockitoSpyBean
 	private LocalReceiptImageStorage storage;
 
+	@MockitoBean(name = "receiptImageProcessingPermits")
+	private Semaphore processingPermits;
+
 	private RecruitmentFixture fixture;
 	private MockMvc mvc;
 	private long host;
@@ -141,19 +151,33 @@ class ReceiptImageApiTests {
 	@BeforeEach
 	void setUp() {
 		CLOCK.set(NOW);
+		// 기존 DB 경합 테스트는 두 요청이 이미지 처리를 지나도록 한다.
+		useProcessingPermits(new Semaphore(2));
 		fixture = new RecruitmentFixture(jdbc);
 		mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
 		host = fixture.member("receipt-host@example.com", "receipthost");
 		other = fixture.member("receipt-viewer@example.com", "receiptviewer");
 		OrderTestData.catalog(jdbc);
+		recruitment = createPurchasingRecruitment(host);
+	}
+
+	private long createPurchasingRecruitment(long owner) {
 		jdbc.update("""
 				INSERT INTO recruitment (host_id, cafe_id, title, pickup_place, deadline_at, expected_return_at,
 				  max_quantity, ordered_quantity, status, closed_at, purchase_started_at, created_at, updated_at)
 				VALUES (?, ?, '영수증 테스트', '도서관', '2026-12-01 04:00:00', '2026-12-01 08:00:00',
 				  10, 0, 'PURCHASING', '2026-12-01 04:00:00', '2026-12-01 04:10:00',
 				  '2026-12-01 03:00:00', '2026-12-01 04:10:00')
-				""", host, OrderTestData.CAFE);
-		recruitment = jdbc.queryForObject("SELECT id FROM recruitment WHERE host_id = ?", Long.class, host);
+				""", owner, OrderTestData.CAFE);
+		return jdbc.queryForObject("SELECT id FROM recruitment WHERE host_id = ?", Long.class, owner);
+	}
+
+	private void useProcessingPermits(Semaphore permits) {
+		doAnswer(invocation -> permits.tryAcquire()).when(processingPermits).tryAcquire();
+		doAnswer(invocation -> {
+			permits.release();
+			return null;
+		}).when(processingPermits).release();
 	}
 
 	@AfterEach
@@ -180,6 +204,88 @@ class ReceiptImageApiTests {
 				.andExpect(jsonPath("$.lastRevision").value(0))
 				.andExpect(jsonPath("$.image").value(org.hamcrest.Matchers.nullValue()))
 				.andExpect(jsonPath("$.remainingCalls").value(2));
+	}
+
+	@Test
+	void returnsBusyWithoutWritingAFileOrRowsWhenImageProcessingIsFull() throws Exception {
+		var permits = new Semaphore(1);
+		assertThat(permits.tryAcquire()).isTrue();
+		useProcessingPermits(permits);
+		register(0, UUID.randomUUID(), image("png")).andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.code").value("RECEIPT_IMAGE_PROCESSING_BUSY"));
+		verify(processingPermits).tryAcquire();
+		verify(processingPermits, never()).release();
+		verifyNoInteractions(storage);
+		assertThat(countImages()).isZero();
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM receipt", Long.class)).isZero();
+		try (var files = Files.list(STORAGE)) {
+			assertThat(files.toList()).isEmpty();
+		}
+	}
+
+	@Test
+	void differentRecruitmentsShareProcessingLimitAndCompletedReplayBypassesIt() throws Exception {
+		byte[] png = image("png");
+		UUID originalKey = UUID.randomUUID();
+		var original = register(0, originalKey, png).andExpect(status().isCreated()).andReturn().getResponse();
+		long otherRecruitment = createPurchasingRecruitment(other);
+		String otherUrl = "/api/recruitments/" + otherRecruitment + "/receipt";
+		clearInvocations(processingPermits, storage);
+
+		var permits = new Semaphore(1);
+		useProcessingPermits(permits);
+		var pauseFirst = new AtomicBoolean(true);
+		var acquired = new CountDownLatch(1);
+		var continueProcessing = new CountDownLatch(1);
+		doAnswer(invocation -> {
+			assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+			boolean entered = permits.tryAcquire();
+			if (entered && pauseFirst.getAndSet(false)) {
+				acquired.countDown();
+				assertThat(continueProcessing.await(10, TimeUnit.SECONDS)).isTrue();
+			}
+			return entered;
+		}).when(processingPermits).tryAcquire();
+
+		try (var executor = Executors.newSingleThreadExecutor()) {
+			var replacement = executor.submit(() -> register(1, UUID.randomUUID(), png));
+			try {
+				assertThat(acquired.await(10, TimeUnit.SECONDS)).isTrue();
+				mvc.perform(upload(otherUrl, 0, UUID.randomUUID(), png).with(member(other)).with(csrf().asHeader()))
+						.andExpect(status().isServiceUnavailable())
+						.andExpect(jsonPath("$.code").value("RECEIPT_IMAGE_PROCESSING_BUSY"));
+				var replay = register(0, originalKey, png).andExpect(status().isCreated()).andReturn().getResponse();
+				assertThat(replay.getContentAsString()).isEqualTo(original.getContentAsString());
+				verify(processingPermits, times(2)).tryAcquire();
+				verifyNoInteractions(storage);
+				assertThat(countImages()).isEqualTo(1);
+				assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM receipt", Long.class)).isEqualTo(1);
+				try (var files = Files.list(STORAGE)) {
+					assertThat(files.toList()).containsExactly(path(storageKey(1)));
+				}
+			} finally {
+				continueProcessing.countDown();
+			}
+			replacement.get(15, TimeUnit.SECONDS).andExpect(status().isOk());
+		}
+
+		assertThat(permits.availablePermits()).isEqualTo(1);
+		mvc.perform(upload(otherUrl, 0, UUID.randomUUID(), png).with(member(other)).with(csrf().asHeader()))
+				.andExpect(status().isCreated());
+		assertThat(permits.availablePermits()).isEqualTo(1);
+	}
+
+	@Test
+	void validationFailureReturnsPermitAndNextImageSucceeds() throws Exception {
+		var permits = new Semaphore(1);
+		useProcessingPermits(permits);
+		register(0, UUID.randomUUID(), new byte[] {(byte) 0xff, (byte) 0xd8, 0})
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_RECEIPT_IMAGE"));
+		assertThat(permits.availablePermits()).isEqualTo(1);
+		verifyNoInteractions(storage);
+		assertThat(countImages()).isZero();
+		register(0, UUID.randomUUID(), image("png")).andExpect(status().isCreated());
+		assertThat(permits.availablePermits()).isEqualTo(1);
 	}
 
 	@Test
@@ -554,7 +660,11 @@ class ReceiptImageApiTests {
 	}
 
 	private MockMultipartHttpServletRequestBuilder upload(long revision, UUID key, byte[] bytes) {
-		var request = multipart(HttpMethod.PUT, url()).file(
+		return upload(url(), revision, key, bytes);
+	}
+
+	private MockMultipartHttpServletRequestBuilder upload(String path, long revision, UUID key, byte[] bytes) {
+		var request = multipart(HttpMethod.PUT, path).file(
 				new MockMultipartFile("image", "original.txt", "text/plain", bytes));
 		request.param("expectedRevision", Long.toString(revision)).header("Idempotency-Key", key);
 		return request;

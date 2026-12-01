@@ -11,7 +11,7 @@ import org.springframework.util.unit.DataSize;
 public record ReceiptImageProperties(Path storageRoot, DataSize maxFileSize, int minWidth, int minHeight, int maxSide,
 		long maxPixels, Duration imageRetention, Duration detailRetention, Duration terminalRetention,
 		Duration replacementGrace, Duration orphanGrace, Duration deleteRetryDelay, int cleanupBatchSize,
-		int maxExternalAttempts) {
+		int maxExternalAttempts, int imageProcessingConcurrency) {
 
 	public ReceiptImageProperties {
 		Objects.requireNonNull(storageRoot, "Receipt storage root is required");
@@ -26,6 +26,9 @@ public record ReceiptImageProperties(Path storageRoot, DataSize maxFileSize, int
 				|| !positive(terminalRetention) || !positive(replacementGrace) || !positive(orphanGrace)
 				|| !positive(deleteRetryDelay) || cleanupBatchSize < 1 || maxExternalAttempts < 1) {
 			throw new IllegalArgumentException("Invalid receipt retention or cleanup settings");
+		}
+		if (imageProcessingConcurrency < 1) {
+			throw new IllegalArgumentException("Receipt image processing concurrency must be positive");
 		}
 	}
 

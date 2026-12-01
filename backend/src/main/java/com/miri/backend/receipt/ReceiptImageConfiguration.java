@@ -1,7 +1,9 @@
 package com.miri.backend.receipt;
 
 import java.io.IOException;
+import java.util.concurrent.Semaphore;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -21,9 +23,15 @@ public class ReceiptImageConfiguration {
 	}
 
 	@Bean
-	ReceiptImageValidator receiptImageValidator(ReceiptImageProperties properties) {
+	Semaphore receiptImageProcessingPermits(ReceiptImageProperties properties) {
+		return new Semaphore(properties.imageProcessingConcurrency());
+	}
+
+	@Bean
+	ReceiptImageValidator receiptImageValidator(ReceiptImageProperties properties,
+			@Qualifier("receiptImageProcessingPermits") Semaphore processingPermits) {
 		return new ReceiptImageValidator(properties.maxBytes(), properties.minWidth(), properties.minHeight(),
-				properties.maxSide(), properties.maxPixels());
+				properties.maxSide(), properties.maxPixels(), processingPermits);
 	}
 
 	@Configuration(proxyBeanMethods = false)

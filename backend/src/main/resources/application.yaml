@@ -29,6 +29,7 @@ miri:
     min-height: ${MIRI_RECEIPT_MIN_HEIGHT:64}
     max-side: ${MIRI_RECEIPT_MAX_SIDE:6000}
     max-pixels: ${MIRI_RECEIPT_MAX_PIXELS:12000000}
+    image-processing-concurrency: ${MIRI_RECEIPT_IMAGE_PROCESSING_CONCURRENCY:1}
     image-retention: ${MIRI_RECEIPT_IMAGE_RETENTION:30d}
     detail-retention: ${MIRI_RECEIPT_DETAIL_RETENTION:30d}
     terminal-retention: ${MIRI_RECEIPT_TERMINAL_RETENTION:7d}
