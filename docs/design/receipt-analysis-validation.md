@@ -36,6 +36,7 @@
 - **전용 `JsonMapper`를 쓴다.** Spring 전역 Jackson 설정을 바꾸지 않는다. 중복 키·깊이·추가 문서는 Jackson 기능 대신 토큰을 직접 읽어 검사해 위반 종류를 정확히 구분한다. Jackson 예외 메시지에는 응답 일부가 들어 있으므로 보관하지 않는다.
 - **공백뿐인 문자열**은 `String.isBlank()`보다 넓게 본다. NBSP, 전각 공백, 제로폭 공백·BOM 같은 서식 문자, 제어 문자만으로 된 값도 판독 근거가 될 수 없어 거절한다. 앞뒤 공백이 있는 정상 문자열은 원문 그대로 보존한다.
 - **불확실 이슈는 거절하지 않고 사용만 제한한다.** 원본은 최초본 저장과 담당자 검토에 쓰고, `usable*()`은 같은 필드의 이슈가 있으면 `null`이다. `NAME_UNCLEAR`→정규화 이름, `TEMPERATURE_UNCLEAR`→온도, `SIZE_UNCLEAR`→사이즈, `OPTIONS_UNCLEAR`·`OPTION_ATTACHMENT_UNCLEAR`→옵션, `QUANTITY_UNCLEAR`→수량이다. `CROPPED_OR_BLURRED`는 특정 필드가 없어 값을 지우지 않는다. `UNASSIGNED_OPTION`·`UNREADABLE_REGION`의 사용 가능 수량은 항상 `null`이다. 기본 수량 1이나 필수 옵션 기본값을 채우지 않는다.
+- **검증 완료 보장은 `Valid` 타입이 진다.** `ReceiptExtractionV1`·`ExtractedLineV1`은 누구나 만들 수 있는 원본 값 레코드다. record의 표준 생성자는 record와 같은 접근 범위를 가져야 해서(JLS §8.10.4) public record인 `Valid`는 검증하지 않은 값을 감쌀 수 있었다(독립 검증 P2). 그래서 `Valid`를 final 클래스로 바꾸고 생성자가 `ReceiptExtractionValidator.ValidationProof`를 요구하게 했다. `ValidationProof`의 생성자는 private이고 유일한 인스턴스는 검증기의 private 필드이므로, 같은 패키지에서도 `validate(byte[])`를 거치지 않고는 `Valid`를 만들 수 없다. 검증 규칙은 다른 클래스에 다시 구현하지 않는다. 8-4b는 `Valid`를 입력으로 받는다.
 - **로그에 내용을 남기지 않는다.** 새 클래스는 로깅하지 않고, 이미지·응답 본문·영수증 원문을 담는 타입의 `toString()`은 크기나 종류만 출력한다.
 
 ## Fake 분석기

@@ -24,7 +24,9 @@ import java.util.Objects;
  *
  * <p>{@code UNASSIGNED_OPTION}과 {@code UNREADABLE_REGION}의 최초 할당 가능 수량은 모델 보고와 관계없이 {@code null}이다.
  * {@code rawText}와 {@code rawItemName}은 근거 원문으로만 보존한다. {@code options}의 {@code []}는 관찰된 추가 옵션이
- * 없음, {@code null}은 옵션 소속이나 내용이 불명확함을 뜻한다. {@code toString()}은 영수증 원문을 출력하지 않는다.
+ * 없음, {@code null}은 옵션 소속이나 내용이 불명확함을 뜻한다. 범위·근거 원문 조건은 검증기가 보장하며, 직접 생성한
+ * 줄은 검증되지 않은 값이다. 검증 완료 줄은 {@link ExtractionValidationResult.Valid}에서 꺼낸다. {@code toString()}은
+ * 영수증 원문을 출력하지 않는다.
  *
  * @param kind 줄 종류
  * @param rawText 이미지에서 읽은 줄 원문. 1~500자 또는 null

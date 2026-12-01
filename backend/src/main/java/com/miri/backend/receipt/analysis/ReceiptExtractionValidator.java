@@ -25,6 +25,8 @@ import com.miri.backend.receipt.analysis.ReceiptExtractionParser.Rejection;
  */
 public final class ReceiptExtractionValidator {
 
+	private static final ValidationProof PROOF = new ValidationProof();
+
 	private ReceiptExtractionValidator() {
 	}
 
@@ -33,7 +35,7 @@ public final class ReceiptExtractionValidator {
 		try {
 			ReceiptExtractionV1 extraction = ReceiptExtractionParser.parse(jsonUtf8);
 			checkSemantics(extraction);
-			return new Valid(extraction);
+			return new Valid(extraction, PROOF);
 		}
 		catch (Rejection rejection) {
 			return new Invalid(rejection.violation());
@@ -54,6 +56,17 @@ public final class ReceiptExtractionValidator {
 	private static boolean reportsReading(ExtractedLineV1 line) {
 		return line.rawItemName() != null || line.normalizedMenuName() != null || line.temperature() != null
 				|| line.size() != null || line.options() != null || line.quantity() != null;
+	}
+
+	/**
+	 * {@link Valid} 생성 권한. 생성자가 private이므로 이 클래스(검증기) 밖에서는 인스턴스를 만들 수 없고, 유일한 인스턴스는
+	 * 공개하지 않는다. 검증 규칙을 다른 클래스에 다시 구현하지 않고 생성 경로만 검증기로 제한한다.
+	 */
+	static final class ValidationProof {
+
+		private ValidationProof() {
+		}
+
 	}
 
 }

@@ -15,7 +15,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import com.miri.backend.receipt.analysis.AnalysisOutcome.Failure;
 import com.miri.backend.receipt.analysis.AnalysisOutcome.Success;
 import com.miri.backend.receipt.analysis.ExtractedLineV1.Kind;
-import com.miri.backend.receipt.analysis.ExtractionValidationResult.Valid;
 import com.miri.backend.receipt.analysis.ReceiptExtractionV1.Coverage;
 
 /** 계약서 §3의 입력·결과 타입과 실패 코드 집합. */
@@ -101,14 +100,6 @@ class AnalysisContractTypesTests {
 
 		assertThat(line.toString()).doesNotContain("홍길동").doesNotContain("카페").doesNotContain("샷");
 		assertThat(extraction.toString()).doesNotContain("홍길동").contains("lines=1");
-	}
-
-	@Test
-	void validResultRequiresReadableLines() {
-		assertThatIllegalArgumentException()
-			.isThrownBy(() -> new Valid(new ReceiptExtractionV1(1, Coverage.UNREADABLE, List.of())));
-		assertThatIllegalArgumentException()
-			.isThrownBy(() -> new Valid(new ReceiptExtractionV1(1, Coverage.COMPLETE, List.of())));
 	}
 
 }
