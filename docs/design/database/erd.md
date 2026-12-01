@@ -2,7 +2,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 상태 | 논리 ERD. 기준 모델 확정, 카페·메뉴 반영(2026.11.27), 영수증·AI 4개 잠정(2차 마일스톤) |
+| 상태 | 논리 ERD. 기준 모델, 카페·메뉴, 영수증 이미지 V8 반영. AI 분석은 2차 마일스톤 후속 구현 |
 | 승인 | 2026.11.25 (Task 2-2a), 2026.11.27 카페·메뉴 (Task 3-1), 2026.11.27 모집 (Task 4-2) |
 | 관련 문서 | [DB 논리 설계](logical-model.md), [회원 DB 설계](member-schema.md), [카페·메뉴 DB 설계](cafe-menu-schema.md) |
 
@@ -10,7 +10,8 @@
 |---|---|
 | 기준 모델 | `member`, `local_credential`, `social_account`(Task 3), `recruitment`, `participation`, `order_item` |
 | 카페·메뉴 (2026.11.27) | `cafe`, `menu_category`, `menu`, `menu_option_group`, `menu_option`, `order_item_option` |
-| 잠정 모델 (2차 마일스톤) | `receipt`, `receipt_analysis`, `analysis_line`, `comparison_item` |
+| 영수증 이미지 (2차 마일스톤) | `receipt`, `receipt_image` ([V8 상세 설계](receipt-image-schema.md)) |
+| AI 분석 (후속 구현) | `receipt_analysis`, `analysis_line`, `comparison_item` |
 
 `member`, `local_credential`, 카페·메뉴 5개 테이블, `recruitment`(V4, [모집 DB 설계](recruitment-schema.md))를 제외한 테이블의 타입, 길이, 인덱스는 도메인별 구현 직전에 확정한다. 공개 여부와 초대 코드(P1)는 포함하지 않았다. `social_account`의 "Task 3" 표기는 회원 설계 당시의 번호이며, 현재 Task 3은 카페·메뉴와 모집이다.
 
@@ -30,12 +31,12 @@ erDiagram
     MENU ||--o{ ORDER_ITEM : "주문된 메뉴"
     ORDER_ITEM ||--o{ ORDER_ITEM_OPTION : "선택 옵션"
     MENU_OPTION ||--o{ ORDER_ITEM_OPTION : "선택된 옵션"
-    RECRUITMENT ||--o| RECEIPT : "현재 영수증 (잠정)"
-    RECEIPT ||--o{ RECEIPT_ANALYSIS : "분석 시도 (잠정)"
-    RECEIPT_ANALYSIS ||--o{ COMPARISON_ITEM : "비교 항목 (잠정)"
-    RECEIPT_ANALYSIS ||--o{ ANALYSIS_LINE : "추출 품목 (잠정)"
-    COMPARISON_ITEM |o--o{ ANALYSIS_LINE : "현재 매칭 (잠정)"
-    COMPARISON_ITEM |o--o{ ANALYSIS_LINE : "AI 최초 매칭 (잠정)"
+    RECRUITMENT ||--o| RECEIPT : "영수증 슬롯"
+    RECEIPT ||--o{ RECEIPT_IMAGE : "이미지 리비전"
+    RECEIPT_IMAGE ||--o{ RECEIPT_ANALYSIS : "분석 시도 (후속)"
+    RECEIPT_ANALYSIS ||--o{ COMPARISON_ITEM : "비교 항목 (후속)"
+    RECEIPT_ANALYSIS ||--o{ ANALYSIS_LINE : "추출 품목 (후속)"
+    COMPARISON_ITEM |o--o{ ANALYSIS_LINE : "같은 최초 또는 최신 슬롯 (후속)"
 
     MEMBER {
         bigint id PK
@@ -153,43 +154,52 @@ erDiagram
     RECEIPT {
         bigint id PK
         bigint recruitment_id FK, UK
-        int revision "교체마다 증가"
-        string file_key "삭제 후 NULL"
+        int last_revision "마지막 발급 리비전"
+        datetime created_at
+        datetime updated_at
+    }
+    RECEIPT_IMAGE {
+        bigint receipt_id PK, FK
+        int revision PK
+        boolean is_current
+        bigint current_receipt_id UK "현재일 때만 생성"
+        binary storage_key UK "삭제 후 NULL"
         string content_type
-        bigint file_size
+        int byte_size
         datetime uploaded_at
+        datetime file_expires_at
+        datetime detail_expires_at
         datetime file_deleted_at "NULL 허용"
     }
     RECEIPT_ANALYSIS {
         bigint id PK
         bigint receipt_id FK
-        int receipt_revision
-        string status "PROCESSING, COMPLETED, FAILED"
+        int receipt_revision FK
+        string status "PENDING, RUNNING, SUCCEEDED, FAILED, INVALIDATED"
         string failure_code "NULL 허용"
         datetime requested_at
         datetime finished_at "NULL 허용"
     }
     ANALYSIS_LINE {
-        bigint id PK
-        bigint analysis_id FK
-        int line_no
-        string ai_name
-        int ai_quantity "NULL 허용"
-        bigint ai_comparison_item_id FK "NULL 허용"
-        string ai_match_status
-        string item_name "담당자 수정값"
-        int quantity "담당자 수정값"
-        bigint comparison_item_id FK "NULL 허용"
+        bigint analysis_id PK, FK
+        string snapshot_slot PK "INITIAL, CURRENT"
+        int line_no PK
+        string raw_item_name
+        string normalized_menu_name
+        int quantity "NULL 허용"
+        binary target_key FK "NULL 허용"
         string match_status
     }
     COMPARISON_ITEM {
-        bigint id PK
-        bigint analysis_id FK
+        bigint analysis_id PK, FK
+        string snapshot_slot PK "INITIAL, CURRENT"
+        binary target_key PK
         string kind "ORDERED, EXTRA"
         string menu_name
-        string option_text
+        json option_ids
         int ordered_quantity
-        int extracted_quantity "NULL 허용"
+        int known_quantity
+        int receipt_quantity "NULL 허용"
         string result "MATCH, MISMATCH, UNKNOWN"
         string review_type "NULL = 미검토"
         string review_note

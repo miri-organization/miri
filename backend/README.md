@@ -123,7 +123,7 @@ IntelliJ에서는 `BackendApplication` 실행 설정의 Active profiles에 `loca
 
 ### 문서 구성
 
-- API는 인증, 회원, 카페·메뉴, 모집, 참여·주문, 구매, 내 활동으로 나눴습니다. 각 API에 접근 조건, 주요 오류 코드, 요청 예시가 있고 오류 응답은 모두 `{"code","message"}`입니다.
+- API는 인증, 회원, 카페·메뉴, 모집, 참여·주문, 구매, 영수증, 내 활동으로 나눴습니다. 오류 응답은 모두 `{"code","message"}`입니다.
 - 명세에는 `/api` 아래의 API만 넣습니다. 로그인·로그아웃은 Spring Security 필터가 처리하므로 `OpenApiConfig`에서 직접 추가했습니다.
 - 설정은 `global/config/OpenApiConfig`와 `application.yaml`의 `local` 프로필 문서에 있습니다. `application-local.yaml`은 개인 인증 정보용으로 Git에서 제외되므로 공용 설정을 넣지 않습니다. 문서 경로(`/swagger-ui/**`, `/v3/api-docs/**`)의 GET만 별도 보안 체인에서 공개하며, API의 인증·CSRF 규칙은 바꾸지 않았습니다.
 - `OpenApiDocsTests`가 명세와 구현이 같은지 확인합니다(API 목록, 보안 표시와 실제 401·403, 요청 예시의 유효성). `OpenApiDisabledTests`는 기본 설정에서 문서가 꺼지는지 확인합니다. API를 추가하거나 바꾸면 컨트롤러의 `@Operation`, `@ApiResponse`를 함께 고칩니다.
@@ -144,6 +144,29 @@ IntelliJ에서는 `BackendApplication` 실행 설정의 Active profiles에 `loca
 | V5 | `participation`, `order_item`, `order_item_option` |
 | V6 | 구매 컬럼 추가: `recruitment`의 구매 시각 3개, `participation`의 요청 금액·재확인, `order_item`의 실제 수량·사유 |
 | V7 | 공지 컬럼 추가: `recruitment.notice_body`, `notice_updated_at` |
+| V8 | 영수증 슬롯과 이미지 리비전 `receipt`, `receipt_image` |
+
+## 영수증 이미지 API
+
+기본 경로는 `/api/recruitments/{recruitmentId}/receipt`입니다. 현재 구매 담당자만 접근할 수 있으며 `PUT`에는 세션 CSRF 토큰을 `X-CSRF-TOKEN` 헤더로 보냅니다.
+
+| 메서드와 경로 | 요청과 응답 |
+|---|---|
+| `PUT /receipt` | `multipart/form-data` 파트 `image`(JPEG·PNG 바이너리)와 `expectedRevision`(텍스트). UUID `Idempotency-Key` 필수. 최초에는 `expectedRevision=0`, 교체는 `GET /receipt`의 `lastRevision`을 사용합니다. 최초 `201`과 `Location`, 교체 `200`. 본문 `{receiptId, revision, uploadedAt}`. |
+| `GET /receipt` | `200`에 `receiptId`, `lastRevision`, `image`를 제공합니다. 등록 전에는 ID·이미지가 `null`, 리비전이 `0`입니다. 이미지 메타데이터에는 `revision`, `availability`, `contentType`, `byteSize`, 해상도, 등록·만료 시각이 포함됩니다. |
+| `GET /receipt/image?revision=…` | `200`으로 현재 이미지를 비공개 스트리밍합니다. 실제 저장 MIME과 `private, no-store`가 적용됩니다. |
+
+등록·교체는 `PURCHASING` 동안 가능합니다. 조회는 `PURCHASING`, `PURCHASE_CONFIRMED`, `COMPLETED`, `CANCELLED`에서 담당자에게 허용됩니다. 이전 리비전·버전 충돌은 `409 RECEIPT_REVISION_CONFLICT`, 같은 요청 키로 다른 바이트나 기대 리비전을 보내면 `409 RECEIPT_IDEMPOTENCY_CONFLICT`입니다. 같은 키·같은 요청은 기존 등록 응답을 재사용합니다. 현재 이미지가 만료되면 파일 조회는 `410 RECEIPT_IMAGE_EXPIRED`입니다. 업로드 용량 초과는 `413 RECEIPT_IMAGE_TOO_LARGE`, 지원하지 않는 이미지나 요청 타입은 `415 UNSUPPORTED_RECEIPT_IMAGE_TYPE`, 손상·해상도·애니메이션 문제는 `400 INVALID_RECEIPT_IMAGE`입니다. 미등록은 `404 RECEIPT_NOT_FOUND`, 저장소 I/O 실패는 `503 RECEIPT_STORAGE_UNAVAILABLE`입니다. 이미지 응답에 저장 키나 원본 파일명이 포함되지 않습니다.
+
+`GET /receipt`의 `latestAttempt`, `effectiveAnalysisId`는 분석 연동 전 `null`, `analysisEditable`은 `false`입니다. `remainingCalls`는 초기 설정값 2입니다. 자세한 제약과 후속 연결은 [영수증 이미지 DB 설계](../docs/design/database/receipt-image-schema.md)를 참고하세요.
+
+### 파일 볼륨 설정
+
+백엔드 프로세스의 `MIRI_RECEIPT_STORAGE_ROOT` 기본값은 `./data/receipts`입니다. 컨테이너에서는 전용 영속 볼륨을 예를 들어 `--mount type=volume,source=miri-receipts,target=/var/lib/miri/receipts`로 마운트하고, `MIRI_RECEIPT_STORAGE_ROOT=/var/lib/miri/receipts`를 설정합니다. 컨테이너를 다시 만들 때 같은 볼륨을 연결해야 합니다. 앱 계정에만 읽기·쓰기를 허용하고 공개 정적 파일 경로와 분리합니다. 볼륨은 같은 디렉터리에서 하드 링크 생성이 가능해야 합니다. 앱은 시작할 때 게시·조회·삭제를 확인합니다.
+
+`MIRI_RECEIPT_MAX_FILE_SIZE`와 `MIRI_RECEIPT_MAX_REQUEST_SIZE`의 기본값은 각각 5 MiB, 6 MiB입니다. Tomcat은 거절된 업로드의 본문을 최대 7 MiB까지 소비해 6 MiB 경계에서 클라이언트가 `413`을 받을 수 있게 합니다. 이 버퍼의 상한은 `MIRI_RECEIPT_MAX_SWALLOW_SIZE`로 조정합니다. [Tomcat HTTP Connector 설정](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html#Standard_Implementation)
+
+해상도·보관·정리 주기는 `application.yaml`의 `miri.receipt` 설정과 환경변수로 관리합니다. 파일·해상도 제한을 V8의 DB 저장 범위보다 넓힐 때는 스키마 변경이 필요합니다. 구매 확정·취소의 7일 단축 시계는 설정으로 준비했으며 연결은 후속 Task에서 적용합니다.
 
 ## 개발용 카페·메뉴 샘플 데이터
 
