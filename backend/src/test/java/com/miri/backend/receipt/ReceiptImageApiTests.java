@@ -4,9 +4,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -27,16 +32,20 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
-import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.CRC32;
 
 import javax.imageio.ImageIO;
 
@@ -105,7 +114,7 @@ class ReceiptImageApiTests {
 	@Autowired
 	private ReceiptImageTransactions transactions;
 
-	@Autowired
+	@MockitoSpyBean
 	private ReceiptImageValidator validator;
 
 	@Autowired
@@ -221,6 +230,105 @@ class ReceiptImageApiTests {
 		register(0, key, image("jpeg")).andExpect(status().isConflict())
 				.andExpect(jsonPath("$.code").value("RECEIPT_IDEMPOTENCY_CONFLICT"));
 		assertThat(countImages()).isEqualTo(2);
+	}
+
+	@Test
+	void committedReplaySkipsDecodingAndStorageDuringWriteOutage() throws Exception {
+		byte[] png = image("png");
+		UUID key = UUID.randomUUID();
+		var original = register(0, key, png).andExpect(status().isCreated()).andReturn().getResponse();
+		StorageKey stored = storageKey(1);
+		MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
+		byte[] imageHash = sha256.digest(png);
+		byte[] expectedHash = sha256.digest(ByteBuffer.allocate(Long.BYTES + imageHash.length)
+				.putLong(0).put(imageHash).array());
+		assertThat(jdbc.queryForObject("SELECT upload_request_hash FROM receipt_image", byte[].class))
+				.isEqualTo(expectedHash);
+		clearInvocations(storage, validator);
+		doThrow(new IOException("test: storage writes unavailable")).when(storage).put(any(), any(), anyLong());
+
+		var replay = register(0, key, png).andExpect(status().isCreated()).andReturn().getResponse();
+		assertThat(replay.getContentAsString()).isEqualTo(original.getContentAsString());
+		assertThat(replay.getHeader("Location")).isEqualTo(original.getHeader("Location"));
+		register(0, key, new byte[] {1, 2, 3}).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("RECEIPT_IDEMPOTENCY_CONFLICT"));
+		register(1, key, png).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("RECEIPT_IDEMPOTENCY_CONFLICT"));
+		mvc.perform(upload(0, key, png).with(member(other)).with(csrf().asHeader()))
+				.andExpect(status().isForbidden());
+		verify(validator, never()).validate(any(byte[].class));
+		verifyNoInteractions(storage);
+		assertThat(countImages()).isEqualTo(1);
+		try (var files = Files.list(STORAGE)) {
+			assertThat(files.toList()).containsExactly(path(stored));
+		}
+	}
+
+	@Test
+	void simultaneousFirstCopiesRetainOneRevisionAndFile() throws Exception {
+		byte[] png = image("png");
+		UUID key = UUID.randomUUID();
+		var bothPublished = new java.util.concurrent.CyclicBarrier(2);
+		org.mockito.Mockito.doAnswer(invocation -> {
+			invocation.callRealMethod();
+			bothPublished.await(10, TimeUnit.SECONDS);
+			return null;
+		}).when(storage).put(any(), any(), anyLong());
+		try (var executor = Executors.newFixedThreadPool(2)) {
+			var first = executor.submit(() -> register(0, key, png).andExpect(status().isCreated()).andReturn().getResponse());
+			var second = executor.submit(() -> register(0, key, png).andExpect(status().isCreated()).andReturn().getResponse());
+			assertThat(first.get(15, TimeUnit.SECONDS).getContentAsString())
+					.isEqualTo(second.get(15, TimeUnit.SECONDS).getContentAsString());
+		}
+		assertThat(countImages()).isEqualTo(1);
+		try (var files = Files.list(STORAGE)) {
+			assertThat(files.toList()).containsExactly(path(storageKey(1)));
+		}
+	}
+
+	@Test
+	void truncatedPngZlibTrailerDoesNotPublishAnImageOrCreateRows() throws Exception {
+		byte[] png = image("png");
+		int idat = 33; // signature and IHDR
+		int length = ByteBuffer.wrap(png).getInt(idat);
+		int shortened = length - 4;
+		assertThat(ByteBuffer.wrap(png).getInt(idat + 4)).isEqualTo(0x49444154);
+		var crc = new CRC32();
+		crc.update(png, idat + 4, 4 + shortened);
+		int afterIdat = idat + 12 + length;
+		byte[] truncated = ByteBuffer.allocate(png.length - 4).put(png, 0, idat).putInt(shortened)
+				.put(png, idat + 4, 4 + shortened).putInt((int) crc.getValue())
+				.put(png, afterIdat, png.length - afterIdat).array();
+
+		register(0, UUID.randomUUID(), truncated).andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("INVALID_RECEIPT_IMAGE"));
+		verifyNoInteractions(storage);
+		assertThat(countImages()).isZero();
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM receipt", Long.class)).isZero();
+		try (var files = Files.list(STORAGE)) {
+			assertThat(files.toList()).isEmpty();
+		}
+	}
+
+	@Test
+	void mysqlChecksExactMimeBytesOnDirectInsertAndUpdate() throws Exception {
+		register(0, UUID.randomUUID(), image("png")).andExpect(status().isCreated());
+		String insert = """
+				INSERT INTO receipt_image (receipt_id, revision, is_current, storage_key, content_type, byte_size,
+				  width, height, uploaded_at, file_expires_at, detail_expires_at, next_delete_at)
+				SELECT receipt_id, 2, 0, UUID_TO_BIN(UUID()), ?, byte_size, width, height, uploaded_at,
+				  file_expires_at, detail_expires_at, next_delete_at FROM receipt_image WHERE revision = 1
+				""";
+		String update = "UPDATE receipt_image SET content_type = ? WHERE revision = 1";
+		for (String invalid : List.of("image/png ", " image/png", "IMAGE/PNG", "image/JPEG", "image/gif")) {
+			assertThatThrownBy(() -> jdbc.update(insert, invalid)).hasMessageContaining("ck_receipt_image_type");
+			assertThatThrownBy(() -> jdbc.update(update, invalid)).hasMessageContaining("ck_receipt_image_type");
+		}
+		assertThat(jdbc.update(insert, "image/jpeg")).isEqualTo(1);
+		assertThat(jdbc.update(update, "image/jpeg")).isEqualTo(1);
+		assertThat(jdbc.update(update, "image/png")).isEqualTo(1);
+		assertThat(jdbc.update("UPDATE receipt_image SET revision = 3 WHERE revision = 2")).isEqualTo(1);
+		assertThat(jdbc.update(insert, "image/png")).isEqualTo(1);
 	}
 
 	@Test

@@ -7,19 +7,24 @@ import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.Random;
 import java.util.zip.CRC32;
+import java.util.zip.DeflaterOutputStream;
 
 import javax.imageio.ImageIO;
+import javax.imageio.IIOImage;
+import javax.imageio.ImageWriteParam;
+import javax.imageio.stream.MemoryCacheImageOutputStream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockMultipartFile;
 
 import com.miri.backend.global.error.BusinessException;
@@ -39,7 +44,6 @@ class ReceiptImageValidatorTests {
 		assertThat(result.contentType()).isEqualTo(contentType);
 		assertThat(result.width()).isEqualTo(128);
 		assertThat(result.height()).isEqualTo(64);
-		assertThat(result.sourceHash()).isEqualTo(MessageDigest.getInstance("SHA-256").digest(original));
 		assertThat(ImageIO.read(new ByteArrayInputStream(result.bytes())).getWidth()).isEqualTo(128);
 	}
 
@@ -65,6 +69,56 @@ class ReceiptImageValidatorTests {
 		original[32] ^= 1; // IHDR checksum
 
 		assertRejected(original, ErrorCode.INVALID_RECEIPT_IMAGE);
+	}
+
+	@Test
+	void acceptsConsecutiveIdatChunksWithSplitTrailerAndUnusedPadding() throws IOException {
+		byte[] png = image("PNG", 128, 64);
+		int length = ByteBuffer.wrap(png).getInt(33);
+		int payload = 41;
+		byte[] first = Arrays.copyOfRange(png, payload, payload + length - 2);
+		byte[] last = Arrays.copyOfRange(png, payload + length - 2, payload + length + 2);
+		last[2] = 0;
+		last[3] = 0;
+		var result = validator.validate(upload(withImageData(png, first, new byte[0], last)));
+		assertThat(ImageIO.read(new ByteArrayInputStream(result.bytes())).getRGB(0, 0)).isEqualTo(Color.BLUE.getRGB());
+	}
+
+	@Test
+	void acceptsAdam7WithPackedScanlines() throws IOException {
+		var indexed = new BufferedImage(131, 67, BufferedImage.TYPE_BYTE_BINARY);
+		indexed.getRaster().setSample(130, 66, 0, 1);
+		var bytes = new ByteArrayOutputStream();
+		var writer = ImageIO.getImageWritersByFormatName("PNG").next();
+		try (var output = new MemoryCacheImageOutputStream(bytes)) {
+			writer.setOutput(output);
+			var parameters = writer.getDefaultWriteParam();
+			parameters.setProgressiveMode(ImageWriteParam.MODE_DEFAULT);
+			writer.write(null, new IIOImage(indexed, null, null), parameters);
+		} finally {
+			writer.dispose();
+		}
+		byte[] png = bytes.toByteArray();
+		assertThat(png[24]).isEqualTo((byte) 1); // bit depth
+		assertThat(png[28]).isEqualTo((byte) 1); // Adam7
+		var result = validator.validate(upload(png));
+		assertThat(result.width()).isEqualTo(131);
+		assertThat(result.height()).isEqualTo(67);
+		assertThat(ImageIO.read(new ByteArrayInputStream(result.bytes())).getRGB(130, 66))
+				.isEqualTo(Color.WHITE.getRGB());
+	}
+
+	@ParameterizedTest
+	@ValueSource(ints = {-1, 1})
+	void rejectsWrongScanlineByteCountEvenWithACompleteZlibStream(int difference) throws IOException {
+		byte[] png = image("PNG", 128, 64);
+		assertThat(png[24]).isEqualTo((byte) 8);
+		assertThat(png[25]).isEqualTo((byte) 2); // three color samples
+		var bytes = new ByteArrayOutputStream();
+		try (var deflate = new DeflaterOutputStream(bytes)) {
+			deflate.write(new byte[(128 * 3 + 1) * 64 + difference]);
+		}
+		assertRejected(withImageData(png, bytes.toByteArray()), ErrorCode.INVALID_RECEIPT_IMAGE);
 	}
 
 	@Test
@@ -171,6 +225,30 @@ class ReceiptImageValidatorTests {
 				.putInt(data.length).put(name).put(data).putInt((int) crc.getValue())
 				.put(original, afterImageHeader, original.length - afterImageHeader)
 				.array();
+	}
+
+	private static byte[] withImageData(byte[] png, byte[]... dataChunks) throws IOException {
+		int idatOffset = 33;
+		int length = ByteBuffer.wrap(png).getInt(idatOffset);
+		assertThat(ByteBuffer.wrap(png).getInt(idatOffset + 4)).isEqualTo(0x49444154);
+		int afterIdat = idatOffset + 12 + length;
+		assertThat(ByteBuffer.wrap(png).getInt(afterIdat + 4)).isEqualTo(0x49454e44);
+		var bytes = new ByteArrayOutputStream();
+		bytes.write(png, 0, idatOffset);
+		try (var output = new DataOutputStream(bytes)) {
+			byte[] type = "IDAT".getBytes(StandardCharsets.US_ASCII);
+			for (byte[] data : dataChunks) {
+				var crc = new CRC32();
+				crc.update(type);
+				crc.update(data);
+				output.writeInt(data.length);
+				output.write(type);
+				output.write(data);
+				output.writeInt((int) crc.getValue());
+			}
+			output.write(png, afterIdat, png.length - afterIdat);
+		}
+		return bytes.toByteArray();
 	}
 
 }

@@ -6,11 +6,11 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.CRC32;
+import java.util.zip.DataFormatException;
+import java.util.zip.Inflater;
 
 import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
@@ -31,6 +31,10 @@ public final class ReceiptImageValidator {
 	private static final int PNG_ANIMATION_CONTROL = 0x6163544c; // acTL
 	private static final int PNG_FRAME_CONTROL = 0x6663544c; // fcTL
 	private static final int PNG_FRAME_DATA = 0x66644154; // fdAT
+	private static final int[][] ADAM7_PASSES = {
+			{0, 0, 8, 8}, {4, 0, 8, 8}, {0, 4, 4, 8}, {2, 0, 4, 4},
+			{0, 2, 2, 4}, {1, 0, 2, 2}, {0, 1, 1, 2}
+	};
 
 	private final int maxBytes;
 	private final int minWidth;
@@ -47,7 +51,11 @@ public final class ReceiptImageValidator {
 	}
 
 	public ValidatedImage validate(MultipartFile image) {
-		byte[] source = readUpload(image);
+		return validate(readUpload(image));
+	}
+
+	public ValidatedImage validate(byte[] source) {
+		checkCompressedSize(source.length);
 		Format format = detectFormat(source);
 		if (format == Format.PNG) {
 			checkPngStructure(source);
@@ -58,13 +66,12 @@ public final class ReceiptImageValidator {
 
 		BufferedImage decoded = decode(source, format);
 		byte[] sanitized = encode(decoded, format);
-		return new ValidatedImage(sanitized, format.contentType, decoded.getWidth(), decoded.getHeight(), sha256(source));
+		return new ValidatedImage(sanitized, format.contentType, decoded.getWidth(), decoded.getHeight());
 	}
 
-	private byte[] readUpload(MultipartFile image) {
-		if (image.getSize() > maxBytes) {
-			throw new BusinessException(ErrorCode.RECEIPT_IMAGE_TOO_LARGE);
-		}
+	/** 바이트 상한은 지문을 계산하고 멱등 요청을 조회하기 전에 적용한다. */
+	public byte[] readUpload(MultipartFile image) {
+		checkCompressedSize(image.getSize());
 		try (var input = image.getInputStream()) {
 			byte[] source = input.readNBytes(maxBytes);
 			if (input.read() != -1) {
@@ -79,6 +86,12 @@ public final class ReceiptImageValidator {
 		}
 	}
 
+	private void checkCompressedSize(long size) {
+		if (size > maxBytes) {
+			throw new BusinessException(ErrorCode.RECEIPT_IMAGE_TOO_LARGE);
+		}
+	}
+
 	private static Format detectFormat(byte[] source) {
 		if (source.length >= PNG_SIGNATURE.length
 				&& Arrays.equals(source, 0, PNG_SIGNATURE.length, PNG_SIGNATURE, 0, PNG_SIGNATURE.length)) {
@@ -90,28 +103,37 @@ public final class ReceiptImageValidator {
 		throw new BusinessException(ErrorCode.UNSUPPORTED_RECEIPT_IMAGE_TYPE);
 	}
 
-	// ImageIO can read APNG's default frame and ignore PNG chunk checksums.
-	private static void checkPngStructure(byte[] source) {
+	private void checkPngStructure(byte[] source) {
+		Inflater inflater = new Inflater();
+		try {
+			checkPngChunks(source, inflater);
+		} catch (DataFormatException exception) {
+			throw new BusinessException(ErrorCode.INVALID_RECEIPT_IMAGE, exception);
+		} finally {
+			inflater.end();
+		}
+	}
+
+	// ImageIO는 청크 CRC와 이미 읽을 수 있는 픽셀 뒤의 zlib 종료·체크섬까지 보장하지 않는다.
+	private void checkPngChunks(byte[] source, Inflater inflater) throws DataFormatException {
 		ByteBuffer chunks = ByteBuffer.wrap(source).position(PNG_SIGNATURE.length);
 		CRC32 checksum = new CRC32();
+		byte[] inflated = new byte[8192];
+		long remaining = 0;
 		boolean hasHeader = false;
 		boolean hasData = false;
+		boolean dataEnded = false;
 
 		while (chunks.remaining() >= 12) {
 			int length = chunks.getInt();
 			int typeOffset = chunks.position();
 			int type = chunks.getInt();
+			int dataOffset = chunks.position();
 			if (length < 0 || length > chunks.remaining() - Integer.BYTES) {
 				throw invalidImage();
 			}
 			if (!hasHeader && type != PNG_HEADER) {
 				throw invalidImage();
-			}
-			if (type == PNG_HEADER) {
-				if (hasHeader || length != 13) {
-					throw invalidImage();
-				}
-				hasHeader = true;
 			}
 			if (type == PNG_ANIMATION_CONTROL || type == PNG_FRAME_CONTROL || type == PNG_FRAME_DATA) {
 				throw invalidImage();
@@ -123,17 +145,87 @@ public final class ReceiptImageValidator {
 			if (checksum.getValue() != Integer.toUnsignedLong(chunks.getInt())) {
 				throw invalidImage();
 			}
+			if (type == PNG_HEADER) {
+				if (hasHeader || length != 13) {
+					throw invalidImage();
+				}
+				remaining = pngScanlineBytes(chunks, dataOffset);
+				hasHeader = true;
+			}
 			if (type == PNG_DATA) {
+				if (dataEnded) {
+					throw invalidImage();
+				}
+				if (!inflater.finished()) {
+					inflater.setInput(source, dataOffset, length);
+					remaining = consumePngData(inflater, inflated, remaining);
+				}
 				hasData = true;
+			} else if (hasData) {
+				dataEnded = true;
 			}
 			if (type == PNG_END) {
-				if (hasData && length == 0 && !chunks.hasRemaining()) {
+				if (hasData && length == 0 && !chunks.hasRemaining() && inflater.finished() && remaining == 0) {
 					return;
 				}
 				throw invalidImage();
 			}
 		}
 		throw invalidImage();
+	}
+
+	private static long consumePngData(Inflater inflater, byte[] buffer, long remaining) throws DataFormatException {
+		// 픽셀 한도 내 scanline 길이보다 한 바이트라도 더 나오면 중지한다. 출력은 보관하지 않는다.
+		while (!inflater.finished()) {
+			int produced = inflater.inflate(buffer, 0, (int) Math.min(buffer.length, remaining + 1));
+			if (produced > remaining || inflater.needsDictionary()) {
+				throw invalidImage();
+			}
+			if (produced == 0 && !inflater.finished()) {
+				if (inflater.needsInput()) {
+					break;
+				}
+				throw invalidImage();
+			}
+			remaining -= produced;
+		}
+		return remaining;
+	}
+
+	private long pngScanlineBytes(ByteBuffer chunks, int offset) {
+		int width = chunks.getInt(offset);
+		int height = chunks.getInt(offset + 4);
+		checkDimensions(width, height);
+		int depth = Byte.toUnsignedInt(chunks.get(offset + 8));
+		int colorType = Byte.toUnsignedInt(chunks.get(offset + 9));
+		boolean fullDepth = depth == 8 || depth == 16;
+		boolean indexedDepth = depth == 1 || depth == 2 || depth == 4 || depth == 8;
+		int bitsPerPixel = switch (colorType) {
+			case 0 -> indexedDepth || depth == 16 ? depth : 0;
+			case 2 -> fullDepth ? 3 * depth : 0;
+			case 3 -> indexedDepth ? depth : 0;
+			case 4 -> fullDepth ? 2 * depth : 0;
+			case 6 -> fullDepth ? 4 * depth : 0;
+			default -> 0;
+		};
+		int interlace = Byte.toUnsignedInt(chunks.get(offset + 12));
+		if (bitsPerPixel == 0 || chunks.get(offset + 10) != 0 || chunks.get(offset + 11) != 0 || interlace > 1) {
+			throw invalidImage();
+		}
+		if (interlace == 0) {
+			return scanlineBytes(width, height, bitsPerPixel);
+		}
+		long total = 0;
+		for (int[] pass : ADAM7_PASSES) {
+			int passWidth = Math.max(0, (width - pass[0] + pass[2] - 1) / pass[2]);
+			int passHeight = Math.max(0, (height - pass[1] + pass[3] - 1) / pass[3]);
+			total += scanlineBytes(passWidth, passHeight, bitsPerPixel);
+		}
+		return total;
+	}
+
+	private static long scanlineBytes(int width, int height, int bitsPerPixel) {
+		return width == 0 ? 0 : (((long) width * bitsPerPixel + 7) / 8 + 1) * height;
 	}
 
 	private BufferedImage decode(byte[] source, Format format) {
@@ -148,10 +240,7 @@ public final class ReceiptImageValidator {
 			reader.setInput(input, false, true);
 			int width = reader.getWidth(0);
 			int height = reader.getHeight(0);
-			if (width < minWidth || height < minHeight || width > maxSide || height > maxSide
-					|| (long) width * height > maxPixels) {
-				throw invalidImage();
-			}
+			checkDimensions(width, height);
 			if (format == Format.JPEG && reader.getNumImages(true) != 1) {
 				throw invalidImage();
 			}
@@ -198,11 +287,10 @@ public final class ReceiptImageValidator {
 		return copy;
 	}
 
-	private static byte[] sha256(byte[] source) {
-		try {
-			return MessageDigest.getInstance("SHA-256").digest(source);
-		} catch (NoSuchAlgorithmException exception) {
-			throw new IllegalStateException("SHA-256 is required by the Java runtime", exception);
+	private void checkDimensions(int width, int height) {
+		if (width < minWidth || height < minHeight || width > maxSide || height > maxSide
+				|| (long) width * height > maxPixels) {
+			throw invalidImage();
 		}
 	}
 
@@ -210,7 +298,7 @@ public final class ReceiptImageValidator {
 		return new BusinessException(ErrorCode.INVALID_RECEIPT_IMAGE);
 	}
 
-	public record ValidatedImage(byte[] bytes, String contentType, int width, int height, byte[] sourceHash) {
+	public record ValidatedImage(byte[] bytes, String contentType, int width, int height) {
 	}
 
 	private enum Format {

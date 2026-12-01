@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -56,6 +57,16 @@ public class ReceiptImageTransactions {
 		hostedRecruitment(memberId, recruitmentId);
 	}
 
+	/** 담당자 확인과 요청 지문 계산 이후, 파일 I/O 전에 이미 커밋된 요청을 확인한다. */
+	@Transactional(readOnly = true)
+	public Optional<ReceiptResponse.Registered> findReplay(long recruitmentId, UUID requestKey, byte[] requestHash) {
+		Instant now = now();
+		return receipts.findByRecruitmentId(recruitmentId)
+				.flatMap(receipt -> images.findByIdReceiptIdAndUploadRequestKey(receipt.getId(), requestKey))
+				.filter(image -> now.isBefore(image.getDetailExpiresAt()))
+				.map(image -> replay(image, requestHash));
+	}
+
 	@Transactional(readOnly = true)
 	public ReceiptResponse getReceipt(long memberId, long recruitmentId) {
 		Instant now = now();
@@ -100,10 +111,7 @@ public class ReceiptImageTransactions {
 			ReceiptImage previousRequest = images.findByIdReceiptIdAndUploadRequestKey(receipt.getId(), requestKey)
 					.orElse(null);
 			if (previousRequest != null && now.isBefore(previousRequest.getDetailExpiresAt())) {
-				if (!MessageDigest.isEqual(previousRequest.getUploadRequestHash(), requestHash)) {
-					throw new BusinessException(ErrorCode.RECEIPT_IDEMPOTENCY_CONFLICT);
-				}
-				return new Registration(registered(previousRequest), false);
+				return new Registration(replay(previousRequest, requestHash), false);
 			}
 			if (previousRequest != null) {
 				previousRequest.purgeUploadRequest();
@@ -218,6 +226,13 @@ public class ReceiptImageTransactions {
 	private static ReceiptResponse.Registered registered(ReceiptImage image) {
 		return new ReceiptResponse.Registered(image.getId().receiptId(), image.getId().revision(),
 				image.getUploadedAt());
+	}
+
+	private static ReceiptResponse.Registered replay(ReceiptImage image, byte[] requestHash) {
+		if (!MessageDigest.isEqual(image.getUploadRequestHash(), requestHash)) {
+			throw new BusinessException(ErrorCode.RECEIPT_IDEMPOTENCY_CONFLICT);
+		}
+		return registered(image);
 	}
 
 	private Instant now() {

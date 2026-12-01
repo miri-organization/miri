@@ -39,8 +39,14 @@ public class ReceiptImageService {
 	public ReceiptResponse.Registered upload(long memberId, long recruitmentId, long expectedRevision,
 			UUID requestKey, MultipartFile file) {
 		transactions.checkHost(memberId, recruitmentId);
-		var image = validator.validate(file);
-		byte[] requestHash = fingerprint(expectedRevision, image.sourceHash());
+		byte[] source = validator.readUpload(file);
+		byte[] requestHash = fingerprint(expectedRevision, source);
+		var replay = transactions.findReplay(recruitmentId, requestKey, requestHash);
+		if (replay.isPresent()) {
+			return replay.get();
+		}
+
+		var image = validator.validate(source);
 		StorageKey key = new StorageKey(UUID.randomUUID());
 		uploadsInProgress.add(key);
 		try {
@@ -106,9 +112,10 @@ public class ReceiptImageService {
 		}
 	}
 
-	private static byte[] fingerprint(long expectedRevision, byte[] sourceHash) {
+	private static byte[] fingerprint(long expectedRevision, byte[] source) {
 		try {
 			MessageDigest digest = MessageDigest.getInstance("SHA-256");
+			byte[] sourceHash = digest.digest(source);
 			digest.update(ByteBuffer.allocate(Long.BYTES).putLong(expectedRevision).array());
 			return digest.digest(sourceHash);
 		} catch (NoSuchAlgorithmException failure) {

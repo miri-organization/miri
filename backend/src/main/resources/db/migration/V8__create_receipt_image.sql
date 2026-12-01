@@ -40,7 +40,8 @@ CREATE TABLE receipt_image (
   CONSTRAINT fk_receipt_image_receipt FOREIGN KEY (receipt_id)
     REFERENCES receipt (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT ck_receipt_image_current CHECK (is_current IN (0, 1)),
-  CONSTRAINT ck_receipt_image_type CHECK (content_type IN ('image/jpeg', 'image/png')),
+  CONSTRAINT ck_receipt_image_type CHECK (
+    CAST(content_type AS BINARY) IN (_binary'image/jpeg', _binary'image/png')),
   CONSTRAINT ck_receipt_image_bytes CHECK (byte_size BETWEEN 1 AND 5242880),
   CONSTRAINT ck_receipt_image_dimensions CHECK (width BETWEEN 128 AND 6000
     AND height BETWEEN 64 AND 6000 AND width * height <= 12000000),
