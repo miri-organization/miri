@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
+import { GuestOnly, RequireAuth } from './auth/routes';
 import { AppShell } from './components/AppShell';
 import { ActivityPage } from './pages/ActivityPage';
 import { BoardPage } from './pages/BoardPage';
@@ -26,12 +27,54 @@ export function App() {
         <Route element={<AppShell />}>
           <Route index element={<BoardPage />} />
           <Route path="r/:id" element={<RecruitmentDetailPage />} />
-          <Route path="r/:id/purchase" element={<PurchasePage />} />
-          <Route path="new" element={<NewRecruitmentPage />} />
-          <Route path="me" element={<MePage />} />
-          <Route path="me/activity" element={<ActivityPage />} />
-          <Route path="login" element={<LoginPage />} />
-          <Route path="signup" element={<SignupPage />} />
+          <Route
+            path="r/:id/purchase"
+            element={
+              <RequireAuth title="구매 관리" message="구매 관리는 모집 담당자가 로그인한 뒤 사용할 수 있어요.">
+                <PurchasePage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="new"
+            element={
+              <RequireAuth title="모집 작성" message="커피를 사러 갈 때 모집글을 올리면 같은 건물 사람들이 주문을 담아요.">
+                <NewRecruitmentPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="me"
+            element={
+              <RequireAuth title="내 정보" message="로그인하면 닉네임과 내 활동을 확인할 수 있어요.">
+                <MePage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="me/activity"
+            element={
+              <RequireAuth title="내 활동" message="작성하거나 참여한 모집을 다시 볼 수 있어요.">
+                <ActivityPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="login"
+            element={
+              <GuestOnly>
+                <LoginPage />
+              </GuestOnly>
+            }
+          />
+          <Route
+            path="signup"
+            element={
+              <GuestOnly>
+                <SignupPage />
+              </GuestOnly>
+            }
+          />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>

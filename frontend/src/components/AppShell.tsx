@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
-import { useDemo } from '../demo/DemoContext';
+import { useAuth } from '../auth/AuthContext';
 import { DemoSwitch } from '../demo/DemoSwitch';
-import { currentUser } from '../mock/sampleData';
 import { Icon, type IconName } from './Icon';
 import { Logo } from './Logo';
+import { useToast } from './toast';
 import s from './AppShell.module.css';
 
 const NAV: { to: string; label: string; icon: IconName; match: (p: string) => boolean }[] = [
@@ -24,8 +24,8 @@ export function Brand({ size = 28 }: { size?: number }) {
 
 export function AppShell() {
   const { pathname } = useLocation();
-  const { role, toast } = useDemo();
-  const loggedIn = role !== 'GUEST';
+  const { state: auth, retry } = useAuth();
+  const { toast } = useToast();
   const authPage = pathname === '/login' || pathname === '/signup';
 
   return (
@@ -48,16 +48,23 @@ export function AppShell() {
         </nav>
         {/* 하단: 사용자 정보 (향후 테마 설정 자리 포함) */}
         <div className={s.sideBottom}>
-          {loggedIn ? (
+          {auth.status === 'restoring' ? null : auth.status === 'authenticated' ? (
             <Link to="/me" className={s.me}>
               <span className={s.avatar} aria-hidden>
-                {currentUser.nickname.slice(0, 1)}
+                {auth.member.nickname.slice(0, 1)}
               </span>
               <span className={s.meText}>
-                <b>{currentUser.nickname}</b>
-                <span>{currentUser.email}</span>
+                <b>{auth.member.nickname}</b>
+                <span>{auth.member.email}</span>
               </span>
             </Link>
+          ) : auth.status === 'error' ? (
+            <div className={s.guest}>
+              <p>서버에 연결하지 못해 로그인 상태를 확인하지 못했어요.</p>
+              <button type="button" className={s.sideCta} onClick={retry}>
+                다시 시도
+              </button>
+            </div>
           ) : (
             <div className={s.guest}>
               <p>로그인하면 주문을 담고 모집을 올릴 수 있어요.</p>

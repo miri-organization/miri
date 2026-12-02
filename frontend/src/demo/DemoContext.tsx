@@ -2,7 +2,9 @@
  * 데모 전용 상태: 화면 확인을 위해 역할·모집 상태·AI 분석 상태를 바꿔 본다.
  * 실제 인증이나 상태 전이가 아니며, 기능 단계에서 제거한다.
  */
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useAuth } from '../auth/AuthContext';
+import { useToast } from '../components/toast';
 import type { AnalysisState, RecruitmentStatus, Role } from '../domain/types';
 
 export interface DemoState {
@@ -14,7 +16,6 @@ export interface DemoState {
 
 interface DemoContextValue extends DemoState {
   set: (patch: Partial<DemoState>) => void;
-  toast: string | null;
   showToast: (message: string) => void;
 }
 
@@ -22,19 +23,24 @@ const DemoContext = createContext<DemoContextValue | null>(null);
 
 export function DemoProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<DemoState>({ role: 'PARTICIPANT', status: null, analysis: 'DONE' });
-  const [toast, setToast] = useState<string | null>(null);
+  // 토스트는 공통 토스트로 표시한다.
+  const { showToast } = useToast();
+  const { state: auth } = useAuth();
+
+  // 아직 Mock으로 동작하는 화면(F-3 이후 전환)이 실제 로그인 여부와 어긋나지 않도록 데모 역할을 맞춘다.
+  // 비로그인은 GUEST, 로그인했는데 GUEST이면 MEMBER. 로그인 상태에서의 담당자·참여자 전환은 데모 스위치로 확인한다.
+  useEffect(() => {
+    if (auth.status === 'guest') setState((s) => (s.role === 'GUEST' ? s : { ...s, role: 'GUEST' }));
+    if (auth.status === 'authenticated') setState((s) => (s.role === 'GUEST' ? { ...s, role: 'MEMBER' } : s));
+  }, [auth.status]);
 
   const value = useMemo<DemoContextValue>(
     () => ({
       ...state,
       set: (patch) => setState((s) => ({ ...s, ...patch })),
-      toast,
-      showToast: (message) => {
-        setToast(message);
-        window.setTimeout(() => setToast((t) => (t === message ? null : t)), 2600);
-      },
+      showToast,
     }),
-    [state, toast],
+    [state, showToast],
   );
 
   return <DemoContext.Provider value={value}>{children}</DemoContext.Provider>;
