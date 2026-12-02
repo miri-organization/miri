@@ -1,19 +1,42 @@
+import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
+import { errorMessage } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
 import { MobileHeader } from '../components/AppShell';
 import { Icon } from '../components/Icon';
+import { useToast } from '../components/toast';
 import { Button } from '../components/ui';
-import { useDemo } from '../demo/DemoContext';
-import { currentUser, myActivity } from '../mock/sampleData';
-import { LoginRequired } from './NotFoundPage';
+import { myActivity } from '../mock/sampleData';
 import L from './layout.module.css';
 import s from './MePage.module.css';
 
+/** 회원 전용 경로(RequireAuth) 안에서만 표시된다. */
 export function MePage() {
-  const demo = useDemo();
+  const { member, logout } = useAuth();
+  const { showToast } = useToast();
   const navigate = useNavigate();
-  if (demo.role === 'GUEST') {
-    return <LoginRequired title="내 정보" message="로그인하면 닉네임과 내 활동을 확인할 수 있어요." />;
-  }
+  const [loggingOut, setLoggingOut] = useState(false);
+  const inFlight = useRef(false);
+  if (!member) return null;
+
+  const onLogout = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setLoggingOut(true);
+    try {
+      await logout();
+      showToast('로그아웃했어요');
+      navigate('/');
+    } catch (err) {
+      // 실패를 로그아웃 성공처럼 표시하지 않는다.
+      showToast(errorMessage(err));
+    } finally {
+      inFlight.current = false;
+      setLoggingOut(false);
+    }
+  };
+
+  // 작성·참여 요약은 F-6에서 내 활동 API(counts)로 전환한다.
   const hosted = myActivity.filter((a) => a.relation === 'HOSTED').length;
   const joined = myActivity.filter((a) => a.relation === 'JOINED').length;
 
@@ -26,12 +49,12 @@ export function MePage() {
         </header>
         <section className={s.profile}>
           <span className={s.avatar} aria-hidden>
-            {currentUser.nickname.slice(0, 1)}
+            {member.nickname.slice(0, 1)}
           </span>
           <div>
             <p className={s.nickLabel}>닉네임</p>
-            <p className={s.nick}>{currentUser.nickname}</p>
-            <p className={s.email}>{currentUser.email}</p>
+            <p className={s.nick}>{member.nickname}</p>
+            <p className={s.email}>{member.email}</p>
           </div>
         </section>
         <p className={s.note}>닉네임은 모집글과 픽업 장소에서 다른 사람에게 보여요. 이메일은 나만 볼 수 있어요.</p>
@@ -64,17 +87,8 @@ export function MePage() {
         </section>
 
         <div className={s.logout}>
-          <Button
-            variant="secondary"
-            icon="logout"
-            block
-            onClick={() => {
-              demo.set({ role: 'GUEST' });
-              demo.showToast('로그아웃했어요');
-              navigate('/');
-            }}
-          >
-            로그아웃
+          <Button variant="secondary" icon="logout" block disabled={loggingOut} aria-busy={loggingOut} onClick={onLogout}>
+            {loggingOut ? '로그아웃 중…' : '로그아웃'}
           </Button>
         </div>
       </div>
