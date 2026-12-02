@@ -174,6 +174,8 @@ IntelliJ에서는 `BackendApplication` 실행 설정의 Active profiles에 `loca
 
 `receipt.analysis` 패키지에 공급자 독립 분석 계약, JSON Schema V1 응답 검증, 고정 fixture를 돌려주는 Fake 분석기가 있습니다. 아직 분석 API와 Worker에 연결되지 않았습니다. Fake는 `miri.receipt.analysis.analyzer=fake`를 명시할 때만 등록되며 시나리오는 `miri.receipt.analysis.fake-scenario`(기본 `NORMAL`)로 고릅니다. 기본 설정에는 이 값이 없어 운영 실행에서 Fake가 쓰이지 않습니다. 검증 순서와 결정 근거는 [영수증 분석 응답 검증 설계](../docs/design/receipt-analysis-validation.md)를 참고하세요.
 
+`receipt.comparison` 패키지는 검증 완료 결과(`ExtractionValidationResult.Valid`)를 모집 카페의 카탈로그·마감 주문 스냅샷과 대조해 메뉴·옵션 조합을 식별하고 `MATCH`·`MISMATCH`·`UNKNOWN`을 판정합니다. DB 조회와 결과 저장은 아직 연결되지 않았습니다. 규칙은 [영수증 매칭·비교 설계](../docs/design/receipt-comparison.md)를 참고하세요.
+
 ## 개발용 카페·메뉴 샘플 데이터
 
 카페·메뉴 데이터는 Flyway가 넣지 않습니다. 로컬 개발과 프론트 연동에 필요하면 샘플 SQL을 직접 적재합니다. 샘플은 지점 2곳(메가커피 가천대역점, 스타벅스 가천대점)입니다. **지점명만 실제 이름이고 메뉴, 가격, 옵션은 개발용 가상 데이터**이며 주소는 넣지 않았습니다. 실제 메뉴 데이터를 확보하면 별도 SQL로 등록합니다.
