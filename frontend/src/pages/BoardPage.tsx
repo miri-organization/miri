@@ -3,7 +3,6 @@ import { MobileHeader } from '../components/AppShell';
 import { RecruitmentCard } from '../components/RecruitmentCard';
 import { Button } from '../components/ui';
 import { useDemo } from '../demo/DemoContext';
-import { recruitments } from '../mock/sampleData';
 import L from './layout.module.css';
 import s from './BoardPage.module.css';
 
@@ -11,7 +10,7 @@ const byDeadline = (a: { deadlineAt: string }, b: { deadlineAt: string }) =>
   new Date(a.deadlineAt).getTime() - new Date(b.deadlineAt).getTime();
 
 export function BoardPage() {
-  const { role } = useDemo();
+  const { role, recruitments } = useDemo();
   const open = recruitments.filter((r) => r.status === 'OPEN').sort(byDeadline);
   const ongoing = recruitments
     .filter((r) => r.status === 'CLOSED' || r.status === 'PURCHASING' || r.status === 'PURCHASE_CONFIRMED')

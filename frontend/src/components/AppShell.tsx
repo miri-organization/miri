@@ -2,7 +2,6 @@ import type { ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useDemo } from '../demo/DemoContext';
 import { DemoSwitch } from '../demo/DemoSwitch';
-import { currentUser } from '../mock/sampleData';
 import { Icon, type IconName } from './Icon';
 import { Logo } from './Logo';
 import s from './AppShell.module.css';
@@ -24,8 +23,8 @@ export function Brand({ size = 28 }: { size?: number }) {
 
 export function AppShell() {
   const { pathname } = useLocation();
-  const { role, toast } = useDemo();
-  const loggedIn = role !== 'GUEST';
+  const { role, toast, user } = useDemo();
+  const loggedIn = role !== 'GUEST' && Boolean(user);
   const authPage = pathname === '/login' || pathname === '/signup';
 
   return (
@@ -48,14 +47,14 @@ export function AppShell() {
         </nav>
         {/* 하단: 사용자 정보 (향후 테마 설정 자리 포함) */}
         <div className={s.sideBottom}>
-          {loggedIn ? (
+          {loggedIn && user ? (
             <Link to="/me" className={s.me}>
               <span className={s.avatar} aria-hidden>
-                {currentUser.nickname.slice(0, 1)}
+                {user.nickname.slice(0, 1)}
               </span>
               <span className={s.meText}>
-                <b>{currentUser.nickname}</b>
-                <span>{currentUser.email}</span>
+                <b>{user.nickname}</b>
+                <span>{user.email}</span>
               </span>
             </Link>
           ) : (

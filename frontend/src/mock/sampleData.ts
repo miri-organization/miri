@@ -82,7 +82,7 @@ export const recruitments: Recruitment[] = [
     title: '세미나 끝나고 투썸 들러요',
     cafe: '투썸플레이스 가천대점',
     pickupPlace: 'AI공학관 2층 세미나실 앞',
-    deadlineAt: '2026-11-24T14:16:00+09:00',
+    deadlineAt: '2026-11-24T14:14:00+09:00',
     returnAt: '2026-11-24T14:45:00+09:00',
     maxQuantity: 6,
     orderedQuantity: 4,
@@ -218,10 +218,10 @@ export const recruitments: Recruitment[] = [
 
 // ── 주문 (모집글별) ─────────────────────────────────
 /**
- * r-101은 '구매 진행 중' 화면의 초기 상태를 겸한다.
- * 4가지 구매 결과(미확인·정상·일부·미구매)가 모두 보이도록 섞어 두었다.
+ * 각 모집글의 카페 브랜드와 orderedQuantity에 맞춘 개별 주문 데이터
  */
 export const ordersByRecruitment: Record<string, Order[]> = {
+  // 메가MGC커피 (9 / 10잔)
   'r-101': [
     {
       member: members.caffeine,
@@ -261,7 +261,7 @@ export const ordersByRecruitment: Record<string, Order[]> = {
       isHost: false,
       requestedAmount: null,
       items: [
-        { id: 'o-5', menu: '디카페인 아메리카노', option: '따뜻하게', quantity: 1, actualQuantity: null },
+        { id: 'o-5', menu: '디카페인 아메리카노', option: '기본', quantity: 1, actualQuantity: null },
       ],
     },
     {
@@ -281,7 +281,7 @@ export const ordersByRecruitment: Record<string, Order[]> = {
         {
           id: 'o-8',
           menu: '민트초코 프라페',
-          option: '휘핑 없이',
+          option: '기본',
           quantity: 1,
           actualQuantity: 0,
           shortReason: '프라페 블렌더 점검 중이라 주문을 받지 않았어요.',
@@ -289,6 +289,128 @@ export const ordersByRecruitment: Record<string, Order[]> = {
       ],
     },
   ],
+
+  // 컴포즈커피 (12 / 12잔)
+  'r-102': [
+    {
+      member: members.deadline,
+      isHost: true,
+      requestedAmount: null,
+      items: [{ id: 'o-21', menu: '아이스 아메리카노', option: '샷 추가', quantity: 2, actualQuantity: null }],
+    },
+    {
+      member: members.me,
+      isHost: false,
+      requestedAmount: null,
+      items: [{ id: 'o-22', menu: '아이스 카페라떼', option: '얼음 적게', quantity: 2, actualQuantity: null }],
+    },
+    {
+      member: members.iceAll,
+      isHost: false,
+      requestedAmount: null,
+      items: [{ id: 'o-23', menu: '리얼초코자바칩프라페', option: '기본', quantity: 3, actualQuantity: null }],
+    },
+    {
+      member: members.window3f,
+      isHost: false,
+      requestedAmount: null,
+      items: [{ id: 'o-24', menu: '바닐라라떼', option: '시럽 적게', quantity: 5, actualQuantity: null }],
+    },
+  ],
+
+  // 투썸플레이스 (4 / 6잔)
+  'r-110': [
+    {
+      member: members.lab502,
+      isHost: true,
+      requestedAmount: null,
+      items: [{ id: 'o-110-1', menu: '아이스 아메리카노', option: '기본', quantity: 1, actualQuantity: null }],
+    },
+    {
+      member: members.me,
+      isHost: false,
+      requestedAmount: null,
+      items: [{ id: 'o-110-2', menu: '아이스 스페니쉬 연유 라떼', option: '얼음 적게', quantity: 1, actualQuantity: null }],
+    },
+    {
+      member: members.decaf,
+      isHost: false,
+      requestedAmount: null,
+      items: [{ id: 'o-110-3', menu: '디카페인 콜드브루', option: '기본', quantity: 2, actualQuantity: null }],
+    },
+  ],
+
+  // 빽다방 (3 / 8잔)
+  'r-105': [
+    {
+      member: members.me,
+      isHost: true,
+      requestedAmount: null,
+      items: [{ id: 'o-105-1', menu: '원조커피(ICED)', option: '얼음 적게', quantity: 1, actualQuantity: null }],
+    },
+    {
+      member: members.iceAll,
+      isHost: false,
+      requestedAmount: null,
+      items: [{ id: 'o-105-2', menu: '앗!메리카노(ICED)', option: '샷 추가', quantity: 2, actualQuantity: null }],
+    },
+  ],
+
+  // 스타벅스 (1 / 6잔)
+  'r-106': [
+    {
+      member: members.coldFoam,
+      isHost: true,
+      requestedAmount: null,
+      items: [{ id: 'o-106-1', menu: '아이스 카페 아메리카노', option: '샷 추가', quantity: 1, actualQuantity: null }],
+    },
+  ],
+
+  // 이디야커피 (7 / 8잔)
+  'r-107': [
+    {
+      member: members.iceAll,
+      isHost: true,
+      requestedAmount: null,
+      items: [{ id: 'o-107-1', menu: '아이스 아메리카노', option: '기본', quantity: 2, actualQuantity: null }],
+    },
+    {
+      member: members.me,
+      isHost: false,
+      requestedAmount: null,
+      items: [{ id: 'o-107-2', menu: '토피 넛 라떼', option: '시럽 적게', quantity: 2, actualQuantity: null }],
+    },
+    {
+      member: members.mintChoco,
+      isHost: false,
+      requestedAmount: null,
+      items: [{ id: 'o-107-3', menu: '복숭아 아이스티', option: '얼음 없게', quantity: 3, actualQuantity: null }],
+    },
+  ],
+
+  // 메가MGC커피 3층 연구실 (6 / 6잔)
+  'r-108': [
+    {
+      member: members.window3f,
+      isHost: true,
+      requestedAmount: null,
+      items: [{ id: 'o-108-1', menu: '큐브라떼', option: '기본', quantity: 2, actualQuantity: null }],
+    },
+    {
+      member: members.me,
+      isHost: false,
+      requestedAmount: null,
+      items: [{ id: 'o-108-2', menu: '딸기쿠키프라페', option: '기본', quantity: 2, actualQuantity: null }],
+    },
+    {
+      member: members.caffeine,
+      isHost: false,
+      requestedAmount: null,
+      items: [{ id: 'o-108-3', menu: '할메가커피', option: '얼음 적게', quantity: 2, actualQuantity: null }],
+    },
+  ],
+
+  // 취소된 모집 (r-103)
   'r-103': [
     {
       member: members.me,
@@ -297,6 +419,8 @@ export const ordersByRecruitment: Record<string, Order[]> = {
       items: [{ id: 'o-31', menu: '아이스 카페라떼', option: '기본', quantity: 1, actualQuantity: null }],
     },
   ],
+
+  // 완료된 모집 (r-104)
   'r-104': [
     {
       member: members.me,

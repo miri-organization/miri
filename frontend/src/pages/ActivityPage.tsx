@@ -1,13 +1,12 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { MobileHeader } from '../components/AppShell';
 import { Icon } from '../components/Icon';
 import { StatusChip } from '../components/status';
 import { Button, Segmented, Tabs } from '../components/ui';
 import { useDemo } from '../demo/DemoContext';
-import { whenLabel } from '../domain/format';
+import { cupsOf, whenLabel } from '../domain/format';
 import type { ActivityRelation, RecruitmentStatus } from '../domain/types';
-import { myActivity, recruitments } from '../mock/sampleData';
 import { LoginRequired } from './NotFoundPage';
 import L from './layout.module.css';
 import s from './ActivityPage.module.css';
@@ -23,14 +22,32 @@ export function ActivityPage() {
   const [relation, setRelation] = useState<ActivityRelation>('JOINED');
   const [bucket, setBucket] = useState<Bucket>('ongoing');
 
-  if (demo.role === 'GUEST') {
+  const rows = useMemo(() => {
+    if (!demo.user) return [];
+    const uid = demo.user.id;
+
+    return demo.recruitments
+      .map((r) => {
+        const orders = demo.ordersByRecruitment[r.id] ?? [];
+        const myOrder = orders.find((o) => o.member.id === uid);
+        const myQty = myOrder ? cupsOf(myOrder) : 0;
+
+        if (r.host.id === uid) {
+          return { r, relation: 'HOSTED' as ActivityRelation, myQuantity: myQty };
+        }
+        if (myOrder) {
+          return { r, relation: 'JOINED' as ActivityRelation, myQuantity: myQty };
+        }
+        return null;
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x))
+      .filter((x) => x.relation === relation);
+  }, [demo.user, demo.recruitments, demo.ordersByRecruitment, relation]);
+
+  if (demo.role === 'GUEST' || !demo.user) {
     return <LoginRequired title="내 활동" message="작성하거나 참여한 모집을 다시 볼 수 있어요." />;
   }
 
-  const rows = myActivity
-    .filter((a) => a.relation === relation)
-    .map((a) => ({ a, r: recruitments.find((r) => r.id === a.recruitmentId)! }))
-    .filter((x) => x.r);
   const count = (b: Bucket) => rows.filter((x) => bucketOf(x.r.status) === b).length;
   const shown = rows.filter((x) => bucketOf(x.r.status) === bucket);
 
@@ -72,13 +89,13 @@ export function ActivityPage() {
           </div>
         ) : (
           <ul className={s.list}>
-            {shown.map(({ a, r }) => (
+            {shown.map(({ r, relation: rel, myQuantity }) => (
               <li key={r.id}>
                 <button
                   type="button"
                   className={s.row}
                   onClick={() => {
-                    demo.set({ role: a.relation === 'HOSTED' ? 'HOST' : 'PARTICIPANT', status: null });
+                    demo.set({ role: rel === 'HOSTED' ? 'HOST' : 'PARTICIPANT', status: null });
                     navigate(`/r/${r.id}`);
                   }}
                 >
@@ -89,7 +106,7 @@ export function ActivityPage() {
                   <p className={s.title}>{r.title}</p>
                   <p className={s.meta}>
                     {r.cafe}
-                    <span>{a.relation === 'HOSTED' ? `전체 ${r.orderedQuantity}잔 중 내 주문 ${a.myQuantity}잔` : `내 주문 ${a.myQuantity}잔`}</span>
+                    <span>{rel === 'HOSTED' ? `전체 ${r.orderedQuantity}잔 중 내 주문 ${myQuantity}잔` : `내 주문 ${myQuantity}잔`}</span>
                   </p>
                   <Icon name="chevron" size={18} className={s.chev} />
                 </button>

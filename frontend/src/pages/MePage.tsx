@@ -3,7 +3,6 @@ import { MobileHeader } from '../components/AppShell';
 import { Icon } from '../components/Icon';
 import { Button } from '../components/ui';
 import { useDemo } from '../demo/DemoContext';
-import { currentUser, myActivity } from '../mock/sampleData';
 import { LoginRequired } from './NotFoundPage';
 import L from './layout.module.css';
 import s from './MePage.module.css';
@@ -11,11 +10,17 @@ import s from './MePage.module.css';
 export function MePage() {
   const demo = useDemo();
   const navigate = useNavigate();
-  if (demo.role === 'GUEST') {
+  if (demo.role === 'GUEST' || !demo.user) {
     return <LoginRequired title="내 정보" message="로그인하면 닉네임과 내 활동을 확인할 수 있어요." />;
   }
-  const hosted = myActivity.filter((a) => a.relation === 'HOSTED').length;
-  const joined = myActivity.filter((a) => a.relation === 'JOINED').length;
+
+  const me = demo.user;
+  const hosted = demo.recruitments.filter((r) => r.host.id === me.id).length;
+  const joined = demo.recruitments.filter((r) => {
+    if (r.host.id === me.id) return false;
+    const orders = demo.ordersByRecruitment[r.id] ?? [];
+    return orders.some((o) => o.member.id === me.id);
+  }).length;
 
   return (
     <>
@@ -26,12 +31,12 @@ export function MePage() {
         </header>
         <section className={s.profile}>
           <span className={s.avatar} aria-hidden>
-            {currentUser.nickname.slice(0, 1)}
+            {me.nickname.slice(0, 1)}
           </span>
           <div>
             <p className={s.nickLabel}>닉네임</p>
-            <p className={s.nick}>{currentUser.nickname}</p>
-            <p className={s.email}>{currentUser.email}</p>
+            <p className={s.nick}>{me.nickname}</p>
+            <p className={s.email}>{me.email}</p>
           </div>
         </section>
         <p className={s.note}>닉네임은 모집글과 픽업 장소에서 다른 사람에게 보여요. 이메일은 나만 볼 수 있어요.</p>
@@ -45,31 +50,13 @@ export function MePage() {
           <Icon name="chevron" size={18} />
         </button>
 
-        {/* 프로젝트 자료: public/presentations의 정적 HTML을 새 탭으로 연다(React로 재구현하지 않음). */}
-        <section className={s.docs} aria-labelledby="project-docs-title">
-          <h2 id="project-docs-title" className={s.sectionTitle}>
-            프로젝트 자료
-          </h2>
-          <a
-            className={s.row}
-            href={`${import.meta.env.BASE_URL}presentations/midterm.html`}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Icon name="board" />
-            <span>중간발표 자료</span>
-            <span className={s.rowMeta}>새 탭에서 열기</span>
-            <Icon name="chevron" size={18} />
-          </a>
-        </section>
-
         <div className={s.logout}>
           <Button
             variant="secondary"
             icon="logout"
             block
             onClick={() => {
-              demo.set({ role: 'GUEST' });
+              demo.logout();
               demo.showToast('로그아웃했어요');
               navigate('/');
             }}

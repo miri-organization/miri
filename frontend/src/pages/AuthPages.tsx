@@ -27,12 +27,11 @@ export function LoginPage() {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    const ok = email === authExamples.demoLogin.email && password === authExamples.demoLogin.password;
-    if (!ok) {
+    const res = demo.login(email, password);
+    if (!res.ok) {
       setFailed(true);
       return;
     }
-    demo.set({ role: 'MEMBER' });
     demo.showToast('로그인했어요');
     navigate('/');
   };
@@ -60,7 +59,10 @@ export function LoginPage() {
               autoComplete="email"
               inputMode="email"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                setFailed(false);
+              }}
               placeholder="name@example.com"
             />
             <Field
@@ -68,7 +70,10 @@ export function LoginPage() {
               type="password"
               autoComplete="current-password"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                setFailed(false);
+              }}
             />
             <Button type="submit" size="lg" block disabled={!email || !password}>
               로그인
@@ -79,7 +84,7 @@ export function LoginPage() {
           </p>
 
           <DemoHint>
-            성공 예시: {authExamples.demoLogin.email} / {authExamples.demoLogin.password}. 다른 값을 넣으면 로그인 실패 오류가 보여요.
+            기본 계정: {authExamples.demoLogin.email} / {authExamples.demoLogin.password} (새로 가입한 계정으로도 바로 로그인할 수 있어요)
             <div className={s.demoBtns}>
               <button
                 type="button"
@@ -116,38 +121,44 @@ export function SignupPage() {
   const [nickname, setNickname] = useState('');
   const [password, setPassword] = useState('');
   const [tried, setTried] = useState(false);
+  const [serverError, setServerError] = useState<{ field?: 'email' | 'nickname'; message: string } | null>(null);
 
-  const emailErr = !tried
-    ? undefined
-    : !email
-      ? '이메일을 입력해 주세요'
-      : !EMAIL_RE.test(email)
-        ? '이메일 형식을 확인해 주세요'
-        : authExamples.takenEmails.includes(email.trim().toLowerCase())
-          ? '이미 사용 중인 이메일이에요'
+  const emailErr =
+    serverError?.field === 'email'
+      ? serverError.message
+      : !tried
+        ? undefined
+        : !email
+          ? '이메일을 입력해 주세요'
+          : !EMAIL_RE.test(email)
+            ? '이메일 형식을 확인해 주세요'
+            : undefined;
+
+  const nickErr =
+    serverError?.field === 'nickname'
+      ? serverError.message
+      : !tried
+        ? undefined
+        : !nickname.trim()
+          ? '닉네임을 입력해 주세요'
           : undefined;
-  const nickErr = !tried
-    ? undefined
-    : !nickname.trim()
-      ? '닉네임을 입력해 주세요'
-      : authExamples.takenNicknames.includes(nickname.trim())
-        ? '이미 사용 중인 닉네임이에요. 다른 닉네임을 정해 주세요'
-        : undefined;
+
   const pwErr = !tried ? undefined : password.length < 8 ? '비밀번호는 8자 이상으로 정해 주세요' : undefined;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
-    const hasErr =
-      !email ||
-      !EMAIL_RE.test(email) ||
-      authExamples.takenEmails.includes(email.trim().toLowerCase()) ||
-      !nickname.trim() ||
-      authExamples.takenNicknames.includes(nickname.trim()) ||
-      password.length < 8;
-    if (hasErr) return;
-    demo.set({ role: 'MEMBER' });
-    demo.showToast('가입했어요 (프로토타입: 저장되지 않음)');
+    setServerError(null);
+
+    if (!email || !EMAIL_RE.test(email) || !nickname.trim() || password.length < 8) return;
+
+    const res = demo.signup({ email, nickname, password });
+    if (!res.ok) {
+      setServerError({ field: res.field, message: res.error ?? '가입 정보를 확인해 주세요' });
+      return;
+    }
+
+    demo.showToast(`${nickname.trim()}님, 가입 및 로그인되었어요`);
     navigate('/');
   };
 
@@ -169,7 +180,10 @@ export function SignupPage() {
               autoComplete="email"
               inputMode="email"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (serverError?.field === 'email') setServerError(null);
+              }}
               placeholder="name@example.com"
               error={emailErr}
               hint="로그인할 때 사용해요"
@@ -177,7 +191,10 @@ export function SignupPage() {
             <Field
               label="닉네임"
               value={nickname}
-              onChange={(e) => setNickname(e.target.value)}
+              onChange={(e) => {
+                setNickname(e.target.value);
+                if (serverError?.field === 'nickname') setServerError(null);
+              }}
               maxLength={12}
               placeholder="예: 4층커피러"
               error={nickErr}
@@ -210,6 +227,7 @@ export function SignupPage() {
                   setNickname(authExamples.takenNicknames[0]);
                   setPassword('miri12345');
                   setTried(true);
+                  setServerError(null);
                 }}
               >
                 중복 오류 보기
