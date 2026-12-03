@@ -97,7 +97,8 @@ export function AppShell() {
           {toast}
         </div>
       )}
-      <DemoSwitch />
+      {/* 데모 전환은 샘플 ID로 이동하므로 개발 서버에서만 보여 준다(빌드·배포 화면에는 없음). */}
+      {import.meta.env.DEV && <DemoSwitch />}
     </div>
   );
 }

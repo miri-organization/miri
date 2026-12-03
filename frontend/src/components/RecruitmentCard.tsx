@@ -54,8 +54,9 @@ export function RecruitmentCard({ r, now, mine }: { r: RecruitmentSummary; now: 
             <span>취소된 모집</span>
           ) : (
             <>
+              {/* 목록 응답에는 실제 마감 시각(closedAt)이 없으므로 마감 후에는 원래 정한 시각을 '예정 마감'으로 표시한다. */}
               <span>
-                마감 <b>{whenSeoul(r.deadlineAt, now)}</b>
+                {open ? '마감' : '예정 마감'} <b>{whenSeoul(r.deadlineAt, now)}</b>
               </span>
               <span>
                 복귀 <b>{whenSeoul(r.expectedReturnAt, now)}</b>

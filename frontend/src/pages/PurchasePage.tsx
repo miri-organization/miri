@@ -17,6 +17,7 @@ import { ANALYSIS_LABEL, RESULT_LABEL, STATUS_LABEL } from '../domain/labels';
 import type { ConfirmPath, Order, PurchaseResult } from '../domain/types';
 import { ordersByRecruitment, receiptAnalysis, recruitments } from '../mock/sampleData';
 import { NotFoundPage } from './NotFoundPage';
+import { PendingFeature } from './PendingFeature';
 import { ReceiptModal } from './ReceiptModal';
 import L from './layout.module.css';
 import s from './PurchasePage.module.css';
@@ -29,7 +30,22 @@ interface Blocker {
   target: string;
 }
 
+/** 구매 관리(F-5에서 구매 API로 연결). 그 전에는 저장되지 않는 구매 결과·성공 안내를 보여 주지 않는다. */
 export function PurchasePage() {
+  const { id } = useParams();
+  return (
+    <PendingFeature
+      title="구매 관리"
+      heading="구매 관리는 준비 중이에요"
+      message="실제 구매 수량·요청 금액 기록과 구매 확정은 구매 연동(F-5) 이후에 사용할 수 있어요."
+      back={id ? `/r/${id}` : '/'}
+      backLabel="모집 상세로"
+    />
+  );
+}
+
+/** 기존 프로토타입(샘플 데이터, 저장하지 않음). F-5에서 실제 API로 옮긴다. */
+export function PurchasePagePrototype() {
   const { id } = useParams();
   const demo = useDemo();
   const base = recruitments.find((r) => r.id === id);

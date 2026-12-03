@@ -6,7 +6,6 @@ import { MobileHeader } from '../components/AppShell';
 import { Icon } from '../components/Icon';
 import { useToast } from '../components/toast';
 import { Button } from '../components/ui';
-import { myActivity } from '../mock/sampleData';
 import L from './layout.module.css';
 import s from './MePage.module.css';
 
@@ -36,9 +35,7 @@ export function MePage() {
     }
   };
 
-  // 작성·참여 요약은 F-6에서 내 활동 API(counts)로 전환한다.
-  const hosted = myActivity.filter((a) => a.relation === 'HOSTED').length;
-  const joined = myActivity.filter((a) => a.relation === 'JOINED').length;
+  // 작성·참여 요약 숫자는 F-6에서 내 활동 API(counts)로 연결한다. 그 전에는 샘플 숫자를 보여 주지 않는다.
 
   return (
     <>
@@ -62,9 +59,7 @@ export function MePage() {
         <button type="button" className={s.row} onClick={() => navigate('/me/activity')}>
           <Icon name="activity" />
           <span>내 활동</span>
-          <span className={s.rowMeta}>
-            작성 {hosted}, 참여 {joined}
-          </span>
+          <span className={s.rowMeta}>준비 중</span>
           <Icon name="chevron" size={18} />
         </button>
 

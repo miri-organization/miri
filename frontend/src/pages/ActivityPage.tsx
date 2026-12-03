@@ -9,6 +9,7 @@ import { whenLabel } from '../domain/format';
 import type { ActivityRelation, RecruitmentStatus } from '../domain/types';
 import { myActivity, recruitments } from '../mock/sampleData';
 import { LoginRequired } from './NotFoundPage';
+import { PendingFeature } from './PendingFeature';
 import L from './layout.module.css';
 import s from './ActivityPage.module.css';
 
@@ -17,7 +18,19 @@ type Bucket = 'ongoing' | 'done' | 'cancelled';
 const bucketOf = (st: RecruitmentStatus): Bucket =>
   st === 'COMPLETED' ? 'done' : st === 'CANCELLED' ? 'cancelled' : 'ongoing';
 
+/** 내 활동(F-6에서 GET /api/members/me/recruitments로 연결). 그 전에는 샘플 기록을 보여 주지 않는다. */
 export function ActivityPage() {
+  return (
+    <PendingFeature
+      title="내 활동"
+      heading="내 활동은 준비 중이에요"
+      message="작성하거나 참여한 모집 기록은 내 활동 연동(F-6) 이후에 보여요. 지금은 게시판에서 모집을 확인해 주세요."
+    />
+  );
+}
+
+/** 기존 프로토타입(샘플 데이터). F-6에서 실제 API로 옮긴다. */
+export function ActivityPagePrototype() {
   const demo = useDemo();
   const navigate = useNavigate();
   const [relation, setRelation] = useState<ActivityRelation>('JOINED');
