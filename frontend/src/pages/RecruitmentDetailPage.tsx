@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useParams } from 'react-router';
 import { ApiError, errorMessage, isAccountChanged } from '../api/client';
+import { fetchHostOrders, fetchMyOrder, replaceMyOrder, withdrawMyOrder, type HostOrders, type MyOrder, type OrderLineRequest } from '../api/orders';
 import {
   cancelRecruitment,
   changeExpectedReturn,
@@ -23,13 +24,15 @@ import { STATUS_LABEL } from '../domain/labels';
 import { addHours, isHm, hmSeoul, minutesLeft, needsDeadlineCheck, nextOccurrence, remainText, SOON_MINUTES, toSeoulIso, whenSeoul } from '../domain/time';
 import type { RecruitmentStatus, Role } from '../domain/types';
 import { NotFoundPage } from './NotFoundPage';
+import { HostOrderSection, MyOrderSection } from './OrderSummary';
+import { OrderSheet } from './OrderSheet';
 import L from './layout.module.css';
 import s from './RecruitmentDetailPage.module.css';
 
 type SheetKind = null | 'order' | 'cancel' | 'close' | 'start' | 'pickup' | 'withdraw' | 'return';
+type ManagementSheet = Exclude<SheetKind, 'order' | 'withdraw'>;
 
-/** 참여·주문(F-4)과 구매·픽업(F-5) 연동 전까지 쓰는 안내 */
-const ORDER_PENDING = '주문 저장은 참여·주문 연동(F-4) 이후에 동작해요.';
+/** 구매·픽업(F-5) 연동 전까지 쓰는 안내 */
 const PURCHASE_PENDING = '구매·픽업은 구매 연동(F-5) 이후에 동작해요.';
 
 /** 종료 전(공지·복귀 시각을 바꿀 수 있는 상태) */
@@ -76,10 +79,23 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
   // 마감 전에 출발한 OPEN 응답이 마감 뒤에 도착해도 제한된 횟수만 다시 확인한다.
   useAt(deadline, query.reload, r);
   const reconciling = useAuthReconcile(query, auth, authAttempts);
+  const memberCanRead = auth.status === 'authenticated' && Boolean(r && r.viewerRole !== 'GUEST') && !reconciling;
+  const myOrder = useApiQuery((signal) => fetchMyOrder(id, signal), [id], { enabled: memberCanRead, refetchOnVisible: true });
+  const hostOrders = useApiQuery((signal) => fetchHostOrders(id, signal), [id], { enabled: memberCanRead && r?.viewerRole === 'HOST', refetchOnVisible: true });
+  const orderInFlight = useRef(false);
+  const viewMounted = useRef(false);
+  const [withdrawError, setWithdrawError] = useState<unknown>(null);
+  const [withdrawing, setWithdrawing] = useState(false);
+  const orderSheet = sheet === 'order' || sheet === 'withdraw';
 
   useEffect(() => {
-    if (deadlinePending && sheet && sheet !== 'cancel') setSheet(null);
-  }, [deadlinePending, sheet]);
+    viewMounted.current = true;
+    return () => { viewMounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    if (sheet && sheet !== 'cancel' && (deadlinePending || (orderSheet && (r?.status !== 'OPEN' || reconciling)))) setSheet(null);
+  }, [deadlinePending, orderSheet, r?.status, reconciling, sheet]);
 
   if (reconciling) return <AuthPending title="모집 상세" back="/" />;
   if (!r) {
@@ -110,6 +126,11 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
   const status = r.status;
   const role = r.viewerRole;
   const full = r.remainingQuantity <= 0;
+  const orderInconsistent = (r.viewerRole === 'PARTICIPANT' && myOrder.data === null) || (r.viewerRole === 'MEMBER' && Boolean(myOrder.data))
+    || (myOrder.data?.totalQuantity ?? 0) > r.orderedQuantity;
+  const orderBlocked = deadlinePending || query.loading || Boolean(query.error) || !memberCanRead || myOrder.loading || Boolean(myOrder.error)
+    || myOrder.data === undefined || orderInconsistent;
+  const managementSheet = sheet === 'order' || sheet === 'withdraw' || (deadlinePending && sheet !== 'cancel') ? null : sheet;
   const soon = status === 'OPEN' && minutesLeft(r.deadlineAt, now) <= SOON_MINUTES;
   const cancelledFrom: RecruitmentStatus = r.purchaseStartedAt ? 'PURCHASING' : r.closedAt ? 'CLOSED' : 'OPEN';
   const resultFirst = (role === 'PARTICIPANT' || role === 'HOST') && (status === 'PURCHASE_CONFIRMED' || status === 'COMPLETED' || status === 'CANCELLED');
@@ -118,6 +139,57 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
   const onUpdated = (next: RecruitmentDetail, message: string) => {
     query.setData(next);
     showToast(message);
+  };
+
+  const refreshOrders = () => {
+    query.reload();
+    myOrder.reload();
+    if (role === 'HOST') hostOrders.reload();
+  };
+
+  const openSheet = (kind: SheetKind) => {
+    setWithdrawError(null);
+    setSheet(kind);
+  };
+
+  const commitOrder = async (items?: OrderLineRequest[]) => {
+    if (orderInFlight.current) return;
+    if (orderBlocked || r.status !== 'OPEN' || needsDeadlineCheck(r, new Date())) {
+      throw new ApiError(0, 'ORDER_STATE_UNVERIFIED', '최신 모집과 주문 상태를 확인한 뒤 다시 시도해 주세요.');
+    }
+    orderInFlight.current = true;
+    try {
+      let next: MyOrder | null = null;
+      if (items) next = await replaceMyOrder(id, items);
+      else await withdrawMyOrder(id);
+      if (!viewMounted.current) return;
+      myOrder.setData(next);
+      query.reload();
+      if (role === 'HOST') hostOrders.reload();
+      setSheet(null);
+      showToast(items ? '주문을 저장했어요' : '주문을 철회했어요');
+    } catch (error) {
+      if (viewMounted.current) {
+        if (shouldReload(error) || error instanceof ApiError && (error.isNetworkError || error.status >= 500)) refreshOrders();
+        if (error instanceof ApiError && error.code === 'RECRUITMENT_NOT_OPEN') showToast(errorMessage(error));
+      }
+      throw error;
+    } finally {
+      orderInFlight.current = false;
+    }
+  };
+
+  const confirmWithdraw = async () => {
+    if (orderInFlight.current) return;
+    setWithdrawing(true);
+    setWithdrawError(null);
+    try {
+      await commitOrder();
+    } catch (error) {
+      setWithdrawError(error);
+    } finally {
+      setWithdrawing(false);
+    }
   };
 
   return (
@@ -154,17 +226,24 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
                 <StepProgress status={status} cancelledFrom={cancelledFrom} caption={runCaption(r, role, now)} />
               </div>
             )}
+            {!deadlinePending && (Boolean(query.error) || orderInconsistent) && (
+              <Callout tone="warn" icon="alert" title="최신 모집과 주문 상태를 확인해 주세요"
+                action={<Button variant="secondary" disabled={query.loading} onClick={refreshOrders}>모집 상태 다시 조회</Button>}>
+                {query.error ? errorMessage(query.error) : '조회한 모집과 내 주문 정보가 달라요.'}
+              </Callout>
+            )}
           </div>
 
           {/* ── 요약 패널 (PC 오른쪽 고정) ── */}
           <aside className={L.splitAside}>
             <SummaryPanel r={r} now={now} deadlinePending={deadlinePending} />
-            <DetailActions r={r} role={role} full={full} deadlinePending={deadlinePending} onOpen={setSheet} />
+            <DetailActions r={r} role={role} full={full} deadlinePending={deadlinePending} orderBlocked={orderBlocked} onOpen={openSheet} />
           </aside>
 
           {/* ── 본문: 역할별 섹션 ── */}
           <div className={L.splitBody}>
-            <RoleSections r={r} role={role} now={now} deadlinePending={deadlinePending} onOpen={setSheet} onUpdated={onUpdated} onStale={query.reload} />
+            <RoleSections r={r} role={role} now={now} deadlinePending={deadlinePending} orderBlocked={orderBlocked}
+              myOrder={myOrder} hostOrders={hostOrders} onOpen={openSheet} onUpdated={onUpdated} onStale={query.reload} />
           </div>
         </div>
       </div>
@@ -172,7 +251,7 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
       <ActionSheets
         // 열 때마다 입력값(취소 사유, 복귀 시각)을 최신 상세로 다시 시작한다.
         key={`${sheet ?? 'none'}-${r.expectedReturnAt}`}
-        kind={deadlinePending && sheet !== 'cancel' ? null : sheet}
+        kind={managementSheet}
         onClose={() => setSheet(null)}
         r={r}
         now={now}
@@ -180,6 +259,20 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
         onStale={query.reload}
         onPending={(message) => showToast(message)}
       />
+      {sheet === 'order' && myOrder.data !== undefined && status === 'OPEN' && !deadlinePending && (
+        <OrderSheet cafe={r.cafe} order={myOrder.data} orderedQuantity={r.orderedQuantity} maxQuantity={r.maxQuantity}
+          blocked={orderBlocked} onClose={() => setSheet(null)} onWithdraw={() => openSheet('withdraw')} onSubmit={commitOrder} />
+      )}
+      {sheet === 'withdraw' && status === 'OPEN' && !deadlinePending && (
+        <Sheet open title="주문을 철회할까요?" onClose={() => { if (!withdrawing) setSheet(null); }}
+          footer={<>
+            {Boolean(withdrawError) && <Callout tone="danger" icon="alert">{errorMessage(withdrawError)}</Callout>}
+            <Button block size="lg" variant="danger" disabled={orderBlocked || withdrawing || !myOrder.data}
+              aria-busy={withdrawing} onClick={() => void confirmWithdraw()}>주문 철회</Button>
+          </>}>
+          <p className={s.sheetText}>내 주문의 모든 품목이 지워져요. 마감 전이면 다시 주문할 수 있어요.</p>
+        </Sheet>
+      )}
     </>
   );
 }
@@ -278,11 +371,12 @@ function SummaryPanel({ r, now, deadlinePending }: { r: RecruitmentDetail; now: 
 }
 
 // ── 핵심 행동 ─────────────────────────────────────
-function DetailActions({ r, role, full, deadlinePending, onOpen }: {
+function DetailActions({ r, role, full, deadlinePending, orderBlocked, onOpen }: {
   r: RecruitmentDetail;
   role: Role;
   full: boolean;
   deadlinePending: boolean;
+  orderBlocked: boolean;
   onOpen: (k: SheetKind) => void;
 }) {
   const st = r.status;
@@ -310,7 +404,7 @@ function DetailActions({ r, role, full, deadlinePending, onOpen }: {
           </Button>
         </ActionBar>
       );
-    const blocked = deadlinePending || full || !r.cafe.active;
+    const blocked = orderBlocked || full || !r.cafe.active;
     return (
       <ActionBar note={!r.cafe.active ? '판매가 중단된 카페라 새로 주문할 수 없어요.' : full ? '정원이 다 차서 새로 참여할 수 없어요.' : undefined}>
         <Button size="lg" block icon="plus" disabled={blocked} onClick={() => onOpen('order')}>
@@ -323,10 +417,10 @@ function DetailActions({ r, role, full, deadlinePending, onOpen }: {
     if (st === 'OPEN')
       return (
         <ActionBar>
-          <Button size="lg" variant="secondary" disabled={deadlinePending} onClick={() => onOpen('withdraw')}>
+          <Button size="lg" variant="secondary" disabled={orderBlocked} onClick={() => onOpen('withdraw')}>
             철회
           </Button>
-          <Button size="lg" icon="edit" disabled={deadlinePending} onClick={() => onOpen('order')}>
+          <Button size="lg" icon="edit" disabled={orderBlocked} onClick={() => onOpen('order')}>
             내 주문 수정
           </Button>
         </ActionBar>
@@ -393,17 +487,21 @@ interface SectionProps {
   role: Role;
   now: Date;
   deadlinePending: boolean;
+  orderBlocked: boolean;
+  myOrder: QueryState<MyOrder | null>;
+  hostOrders: QueryState<HostOrders>;
   onOpen: (k: SheetKind) => void;
   onUpdated: (next: RecruitmentDetail, message: string) => void;
   onStale: () => void;
 }
 
-function RoleSections({ r, role, now, deadlinePending, onOpen, onUpdated, onStale }: SectionProps) {
+function RoleSections({ r, role, now, deadlinePending, orderBlocked, myOrder, hostOrders, onOpen, onUpdated, onStale }: SectionProps) {
   const st = r.status;
 
   if (role === 'GUEST' || role === 'MEMBER') {
     return (
       <>
+        {role === 'MEMBER' && Boolean(myOrder.error) && <MyOrderSection query={myOrder} />}
         {st !== 'OPEN' && (
           <Callout tone="muted" icon="lock" title="주문을 더 받지 않는 모집이에요">
             참여자에게만 공지와 구매 결과가 보여요.
@@ -441,9 +539,7 @@ function RoleSections({ r, role, now, deadlinePending, onOpen, onUpdated, onStal
         {st === 'COMPLETED' && <CompletedBlock r={r} now={now} />}
         {(st === 'PURCHASE_CONFIRMED' || st === 'COMPLETED') && <PickupInfo r={r} now={now} />}
         <NoticeView r={r} now={now} />
-        <Section title="내 사전 주문" tone="private">
-          <p className={s.muted}>내 주문과 구매 결과는 참여·주문 연동(F-4)·구매 연동(F-5) 이후에 표시돼요.</p>
-        </Section>
+        <MyOrderSection query={myOrder} />
         {(st === 'CLOSED' || st === 'PURCHASING') && (
           <Callout tone="muted" icon="clock" title="구매 결과는 확정 후에 보여요">
             담당자가 구매를 확정하면 실제로 산 수량, 사지 못한 이유, 요청 금액이 여기에 표시돼요.
@@ -464,9 +560,13 @@ function RoleSections({ r, role, now, deadlinePending, onOpen, onUpdated, onStal
         </Callout>
       )}
       {isActive(st) ? <NoticeEditor key={r.notice?.updatedAt ?? 'none'} r={r} now={now} onUpdated={onUpdated} onStale={onStale} /> : <NoticeView r={r} now={now} />}
-      <Section title="모인 주문" tone="host" description={`모두 ${r.orderedQuantity}잔 / 최대 ${r.maxQuantity}잔`}>
-        <p className={s.muted}>참여자별·메뉴별 주문 내역은 참여·주문 연동(F-4) 이후에 표시돼요.</p>
-      </Section>
+      <MyOrderSection query={myOrder} actions={st === 'OPEN' && <div className={s.orderActions}>
+        {myOrder.data ? <>
+          <Button variant="secondary" icon="edit" disabled={orderBlocked} onClick={() => onOpen('order')}>내 주문 수정</Button>
+          <Button variant="ghost" disabled={orderBlocked} onClick={() => onOpen('withdraw')}>철회</Button>
+        </> : <Button variant="secondary" icon="plus" disabled={orderBlocked || !r.cafe.active || r.remainingQuantity <= 0} onClick={() => onOpen('order')}>내 주문 담기</Button>}
+      </div>} />
+      <HostOrderSection query={hostOrders} maxQuantity={r.maxQuantity} />
       {isActive(st) && (
         <Section title="모집 관리" tone="host">
           <div className={s.manage}>
@@ -626,7 +726,7 @@ function ActionSheets({
   onStale,
   onPending,
 }: {
-  kind: SheetKind;
+  kind: ManagementSheet;
   onClose: () => void;
   r: RecruitmentDetail;
   now: Date;
@@ -678,7 +778,7 @@ function ActionSheets({
       : undefined;
   const reasonLen = [...reason.trim()].length;
 
-  const content: Partial<Record<Exclude<SheetKind, null>, { title: string; body: ReactNode; cta: ReactNode }>> = {
+  const content: Record<Exclude<ManagementSheet, null>, { title: string; body: ReactNode; cta: ReactNode }> = {
     close: {
       title: '지금 마감할까요?',
       body: (
@@ -753,36 +853,13 @@ function ActionSheets({
         </Button>
       ),
     },
-    // 아래는 F-4·F-5에서 API에 연결한다. 지금은 상태를 바꾸지 않는다.
-    // 주문은 수량·정원을 계산하지 않고 안내만 한다(서버 주문 수량과 섞인 잘못된 값을 보여 주지 않기 위해).
-    order: {
-      title: r.viewerRole === 'PARTICIPANT' ? '내 주문 수정' : '주문 담기',
-      body: (
-        <p className={s.sheetText}>
-          메뉴·옵션 선택과 주문 저장은 참여·주문 연동(F-4) 이후에 열려요. 지금은 이 화면에서 주문을 담거나 고칠 수 없어요.
-        </p>
-      ),
-      cta: (
-        <Button block size="lg" variant="secondary" onClick={onClose}>
-          닫기
-        </Button>
-      ),
-    },
+    // 구매와 픽업은 F-5에서 연결한다.
     start: {
       title: '구매를 시작할까요?',
       body: <p className={s.sheetText}>카페에 도착했다면 구매를 시작하세요. {PURCHASE_PENDING}</p>,
       cta: (
         <Button block size="lg" onClick={() => (onPending(PURCHASE_PENDING), onClose())}>
           구매 시작
-        </Button>
-      ),
-    },
-    withdraw: {
-      title: '주문을 철회할까요?',
-      body: <p className={s.sheetText}>내 주문 품목이 모두 지워지고 참여가 철회돼요. {ORDER_PENDING}</p>,
-      cta: (
-        <Button block size="lg" variant="danger" onClick={() => (onPending(ORDER_PENDING), onClose())}>
-          주문 철회
         </Button>
       ),
     },

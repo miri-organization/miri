@@ -16,6 +16,8 @@ export interface QueryState<T> {
 }
 
 export interface QueryOptions {
+  /** 인증·역할이 확인된 화면에서만 조회한다 */
+  enabled?: boolean;
   /** 탭으로 돌아오면 다시 읽는다(다른 사람·다른 탭의 변경 반영) */
   refetchOnVisible?: boolean;
 }
@@ -30,6 +32,7 @@ export function useApiQuery<T>(
   deps: readonly unknown[],
   options: QueryOptions = {},
 ): QueryState<T> {
+  const enabled = options.enabled ?? true;
   const [data, setData] = useState<T | undefined>(undefined);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
@@ -41,6 +44,12 @@ export function useApiQuery<T>(
   const inFlight = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    if (!enabled) {
+      setData(undefined);
+      setError(null);
+      setLoading(true);
+      return;
+    }
     const controller = new AbortController();
     inFlight.current = controller;
     const mine = ++epoch.current;
@@ -60,9 +69,14 @@ export function useApiQuery<T>(
       },
     );
     return () => controller.abort();
-  }, [...deps, version]);
+  }, [...deps, enabled, version]);
 
-  const reload = useCallback(() => setVersion((v) => v + 1), []);
+  const reload = useCallback(() => {
+    epoch.current += 1;
+    inFlight.current?.abort();
+    setLoading(true);
+    setVersion((v) => v + 1);
+  }, []);
   const set = useCallback((next: T) => {
     epoch.current += 1;
     inFlight.current?.abort();
@@ -71,9 +85,9 @@ export function useApiQuery<T>(
     setLoading(false);
   }, []);
 
-  useOnVisible(options.refetchOnVisible ? reload : undefined);
+  useOnVisible(enabled && options.refetchOnVisible ? reload : undefined);
 
-  return { data, error, loading, reload, setData: set };
+  return { data: enabled ? data : undefined, error: enabled ? error : null, loading: enabled && loading, reload, setData: set };
 }
 
 /** 탭이 다시 보이면(다른 탭에서 돌아오거나 창이 앞으로 오면) `callback`을 부른다. 연달아 오는 이벤트는 한 번으로 묶는다. */

@@ -142,6 +142,34 @@
   font-size: var(--fs-15);
   color: var(--text-tertiary);
 }
+.orderTotal {
+  margin-top: var(--sp-3);
+  font-size: var(--fs-14);
+  color: var(--text-secondary);
+}
+.orderActions,
+.orderGroups {
+  display: flex;
+  gap: var(--sp-3);
+}
+.orderActions {
+  flex-wrap: wrap;
+  margin-top: var(--sp-3);
+}
+.orderGroups {
+  flex-direction: column;
+}
+.orderGroups h3 {
+  margin-bottom: var(--sp-2);
+  font-size: var(--fs-15);
+}
+.orderPerson {
+  padding: var(--sp-2) 0;
+  border-top: 1px solid var(--border-default);
+}
+.orderPerson summary {
+  cursor: pointer;
+}
 .stamp {
   font-size: var(--fs-13);
   color: var(--text-tertiary);
