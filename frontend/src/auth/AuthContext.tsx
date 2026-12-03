@@ -25,8 +25,15 @@ interface AuthContextValue {
   member: Member | null;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
-  /** 로그인 상태를 다시 확인한다 */
+  /** 로그인 상태를 다시 확인한다(확인 중 화면 표시) */
   retry: () => void;
+  /**
+   * 화면을 유지한 채 서버 세션을 다시 확인한다. 회원이 바뀌었으면(만료·다른 탭 전환) 상태를 갱신하고 true.
+   * 서버 재시작·만료 뒤 공개 화면의 응답(viewerRole)과 셸이 어긋날 때, 보호 화면에 들어올 때 쓴다.
+   */
+  revalidate: () => Promise<boolean>;
+  /** 마지막 세션 확인이 `maxAgeMs`보다 오래됐는지 */
+  isStale: (maxAgeMs: number) => boolean;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -92,8 +99,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [apply, showToast],
   );
 
+  /** 세션을 확인한다. 회원이 바뀌었으면 true(실패·중단·지난 응답은 false) */
   const check = useCallback(
-    async (mode: 'initial' | 'background') => {
+    async (mode: 'initial' | 'background'): Promise<boolean> => {
       const id = begin();
       const controller = new AbortController();
       checkAbort.current = controller;
@@ -103,11 +111,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const current = () => id === seq.current && gen === generation.current;
       try {
         const me = await fetchMe(controller.signal);
-        if (current()) applyServerMember(me);
+        if (!current()) return false;
+        applyServerMember(me);
+        return generation.current !== gen;
       } catch (error) {
-        if (isAbortError(error) || !current()) return;
+        if (isAbortError(error) || !current()) return false;
         // 백그라운드 확인 실패는 현재 상태를 유지한다(다음 요청에서 다시 판단).
         if (mode === 'initial') apply({ status: 'error' });
+        return false;
       } finally {
         if (checkAbort.current === controller) checkAbort.current = null;
       }
@@ -176,6 +187,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void check('initial');
   }, [check]);
 
+  const revalidate = useCallback(async () => {
+    // 첫 복원 중이면 그 결과를 기다리면 된다.
+    if (stateRef.current.status === 'restoring') return false;
+    return check(stateRef.current.status === 'error' ? 'initial' : 'background');
+  }, [check]);
+
+  const isStale = useCallback((maxAgeMs: number) => Date.now() - lastChecked.current > maxAgeMs, []);
+
   // 공통 API 계층에 현재 로그인 상태와 세션 확인 결과를 연결한다.
   useEffect(() => {
     setAuthHooks({
@@ -217,8 +236,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       logout,
       retry,
+      revalidate,
+      isStale,
     }),
-    [state, login, logout, retry],
+    [state, login, logout, retry, revalidate, isStale],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
