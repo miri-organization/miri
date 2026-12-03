@@ -10,7 +10,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { fetchMe, login as apiLogin, logout as apiLogout, type Member } from '../api/auth';
-import { ApiError, clearCsrfToken, ensureCsrfToken, isAbortError, isAccountChanged, setAuthHooks, type AuthSnapshot } from '../api/client';
+import { ApiError, clearCsrfToken, ensureCsrfToken, isAbortError, isAccountChanged, setAuthHooks, type ConfirmedActor } from '../api/client';
 import { useToast } from '../components/toast';
 
 export type AuthState =
@@ -21,9 +21,7 @@ export type AuthState =
   | { status: 'error' };
 
 /** 회원·인증 세대와 가장 최근 탭 복귀 확인에 묶인 조회 범위. */
-export interface ConfirmedSession extends AuthSnapshot {
-  isCurrent: () => boolean;
-}
+export type ConfirmedSession = ConfirmedActor;
 
 interface AuthContextValue {
   state: AuthState;
@@ -72,6 +70,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // 객체를 교체해 같은 회원으로 확인된 뒤에도 재확인 전에 시작한 조회를 구별한다.
   const [verification, setVerification] = useState({ pending: false });
   const verificationRef = useRef(verification);
+  const actorRecoveries = useRef(new Set<string>());
+
+  const confirmedActor = useCallback((memberId: number | null | undefined, authGeneration: number, check: typeof verification): ConfirmedActor | null => {
+    if (check.pending || memberId === undefined) return null;
+    return {
+      memberId,
+      generation: authGeneration,
+      isCurrent: () => generation.current === authGeneration && memberIdOf(stateRef.current) === memberId
+        && verificationRef.current === check,
+    };
+  }, []);
 
   const setSessionPending = useCallback((pending: boolean) => {
     const current = verificationRef.current;
@@ -175,6 +184,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         );
       }
       lastChecked.current = Date.now();
+      actorRecoveries.current.clear();
       apply({ status: 'authenticated', member: me });
       // 다음 변경 요청을 위해 새 세션의 토큰을 미리 받는다. 실패하면 그 요청에서 다시 받는다.
       ensureCsrfToken().catch(() => undefined);
@@ -203,10 +213,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     begin();
     lastChecked.current = Date.now();
+    actorRecoveries.current.clear();
     apply({ status: 'guest' });
   }, [apply, begin]);
 
   const retry = useCallback(() => {
+    actorRecoveries.current.clear();
     void check('initial');
   }, [check]);
 
@@ -233,6 +245,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     setAuthHooks({
       snapshot: () => ({ memberId: memberIdOf(stateRef.current) ?? null, generation: generation.current }),
+      confirmedActor: () => confirmedActor(memberIdOf(stateRef.current), generation.current, verificationRef.current),
+      onActorRejected: (actor, request, reason) => {
+        if (!actor.isCurrent()) return;
+        if (reason === 'unverified' || actorRecoveries.current.has(request)) {
+          begin();
+          apply({ status: 'error' });
+          return;
+        }
+        // 같은 API에서 일치가 확인될 때까지 자동 복구는 1회만 한다.
+        actorRecoveries.current.add(request);
+        void check('initial');
+      },
+      onActorVerified: (actor, request) => {
+        if (actor.isCurrent()) actorRecoveries.current.delete(request);
+      },
       onSessionObserved: (member, gen) => {
         // 이전 세대에서 시작한 요청의 응답(늦은 401 등)은 현재 회원을 바꾸지 않는다.
         // 확인 실패 상태는 명시적인 재확인 또는 로그인으로 복구한다.
@@ -244,7 +271,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       },
     });
     return () => setAuthHooks(null);
-  }, [applyServerMember, revalidate]);
+  }, [apply, applyServerMember, begin, check, confirmedActor, revalidate]);
 
   // 새로고침·첫 진입 시 세션 복원
   useEffect(() => {
@@ -276,15 +303,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const memberId = memberIdOf(state);
   const authGeneration = generation.current;
-  const session = useMemo<ConfirmedSession | null>(() => {
-    if (verification.pending || memberId === undefined) return null;
-    return {
-      memberId,
-      generation: authGeneration,
-      isCurrent: () => generation.current === authGeneration && memberIdOf(stateRef.current) === memberId
-        && verificationRef.current === verification,
-    };
-  }, [authGeneration, memberId, verification]);
+  const session = useMemo(() => confirmedActor(memberId, authGeneration, verification),
+    [authGeneration, confirmedActor, memberId, verification]);
 
   const value = useMemo<AuthContextValue>(
     () => ({

@@ -1,11 +1,13 @@
 package com.miri.backend.activity;
 
+import static com.miri.backend.ExpectedActorRequests.asActor;
+import static com.miri.backend.ExpectedActorRequests.authenticatedMember;
+import static com.miri.backend.ExpectedActorRequests.expectActor;
 import static com.miri.backend.participation.OrderTestData.item;
 import static com.miri.backend.participation.OrderTestData.order;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.nullValue;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -32,18 +34,14 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.ResultMatcher;
-import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import com.miri.backend.TestcontainersConfiguration;
-import com.miri.backend.global.security.MemberPrincipal;
 import com.miri.backend.participation.OrderTestData;
 import com.miri.backend.purchase.dto.ApplyAllRequest;
 import com.miri.backend.purchase.dto.PurchaseAmountsRequest;
@@ -138,7 +136,7 @@ class NoticeAndReturnApiTests {
 				jsonPath("$.notice.updatedAt").value("2026-12-01T05:00:00Z"));
 		detail(choiId).andExpectAll(jsonPath("$.viewerRole").value("MEMBER"), jsonPath("$", hasKey("notice")),
 				jsonPath("$.notice").value(nullValue()));
-		mockMvc.perform(get(base())).andExpectAll(jsonPath("$.viewerRole").value("GUEST"), jsonPath("$", hasKey("notice")),
+		mockMvc.perform(get(base()).with(expectActor("guest"))).andExpectAll(jsonPath("$.viewerRole").value("GUEST"), jsonPath("$", hasKey("notice")),
 				jsonPath("$.notice").value(nullValue()));
 		// 목록에는 공지를 넣지 않는다.
 		String list = mockMvc.perform(get("/api/recruitments")).andReturn().getResponse().getContentAsString();
@@ -194,7 +192,7 @@ class NoticeAndReturnApiTests {
 	@Test
 	void hidesNoticeFromWithdrawnMember() throws Exception {
 		notice(kimId, body("공지")).andExpect(status().isOk());
-		mockMvc.perform(delete(base() + "/participations/me").with(as(leeId)).with(csrf()))
+		mockMvc.perform(delete(base() + "/participations/me").with(asActor(leeId)).with(csrf()))
 				.andExpect(status().isNoContent());
 
 		detail(leeId).andExpectAll(jsonPath("$.viewerRole").value("MEMBER"), jsonPath("$.notice").value(nullValue()));
@@ -242,9 +240,9 @@ class NoticeAndReturnApiTests {
 		changeReturn(leeId, "2026-12-01T15:10:00+09:00").andExpectAll(error(403, "ACCESS_DENIED"));
 		mockMvc.perform(put(base() + "/notice").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body("공지")))
 				.andExpectAll(error(401, "UNAUTHENTICATED"));
-		mockMvc.perform(put(base() + "/notice").with(as(kimId)).contentType(MediaType.APPLICATION_JSON)
+		mockMvc.perform(put(base() + "/notice").with(authenticatedMember(kimId)).contentType(MediaType.APPLICATION_JSON)
 				.content(body("공지"))).andExpectAll(error(403, "INVALID_CSRF_TOKEN"));
-		mockMvc.perform(put("/api/recruitments/" + (recruitmentId + 1000) + "/notice").with(as(kimId)).with(csrf())
+		mockMvc.perform(put("/api/recruitments/" + (recruitmentId + 1000) + "/notice").with(asActor(kimId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(body("공지"))).andExpectAll(error(404, "RECRUITMENT_NOT_FOUND"));
 		assertThat(noticeRow()).containsEntry("notice_body", null);
 	}
@@ -349,7 +347,7 @@ class NoticeAndReturnApiTests {
 	@ValueSource(strings = { "{}", "{\"expectedReturnAt\":null}", "{\"expectedReturnAt\":1764570600000}",
 			"{\"expectedReturnAt\":\"2026-12-01T15:10:00\"}", "{\"expectedReturnAt\":\"2026-12-01\"}" })
 	void rejectsMalformedReturnRequest(String requestBody) throws Exception {
-		mockMvc.perform(patch(base() + "/expected-return").with(as(kimId)).with(csrf())
+		mockMvc.perform(patch(base() + "/expected-return").with(asActor(kimId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(requestBody)).andExpectAll(error(400, "INVALID_INPUT"));
 		assertThat(returnAt()).isEqualTo("2026-12-01 06:00:00.000000");
 	}
@@ -366,21 +364,21 @@ class NoticeAndReturnApiTests {
 	}
 
 	private ResultActions notice(long memberId, String requestBody) throws Exception {
-		return mockMvc.perform(put(base() + "/notice").with(as(memberId)).with(csrf())
+		return mockMvc.perform(put(base() + "/notice").with(asActor(memberId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(requestBody));
 	}
 
 	private ResultActions changeReturn(long memberId, String time) throws Exception {
-		return mockMvc.perform(patch(base() + "/expected-return").with(as(memberId)).with(csrf())
+		return mockMvc.perform(patch(base() + "/expected-return").with(asActor(memberId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content("{\"expectedReturnAt\":\"" + time + "\"}"));
 	}
 
 	private ResultActions detail(long memberId) throws Exception {
-		return mockMvc.perform(get(base()).with(as(memberId)));
+		return mockMvc.perform(get(base()).with(asActor(memberId)));
 	}
 
 	private ResultActions putOrder(long memberId, String requestBody) throws Exception {
-		return mockMvc.perform(put(base() + "/participations/me").with(as(memberId)).with(csrf())
+		return mockMvc.perform(put(base() + "/participations/me").with(asActor(memberId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(requestBody));
 	}
 
@@ -407,12 +405,6 @@ class NoticeAndReturnApiTests {
 		assertThat(statements.getFirst()).contains("for update").contains("from recruitment").doesNotContain("join");
 		assertThat(statements).noneMatch(sql -> sql.contains("from participation") || sql.contains("from order_item"));
 	}
-
-	private static RequestPostProcessor as(long memberId) {
-		return authentication(UsernamePasswordAuthenticationToken.authenticated(new MemberPrincipal(memberId), null,
-				AuthorityUtils.createAuthorityList("ROLE_USER")));
-	}
-
 	private static ResultMatcher[] error(int status, String code) {
 		return new ResultMatcher[] {
 				status().is(status),

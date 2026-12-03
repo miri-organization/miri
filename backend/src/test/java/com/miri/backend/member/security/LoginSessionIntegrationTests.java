@@ -1,5 +1,6 @@
 package com.miri.backend.member.security;
 
+import static com.miri.backend.ExpectedActorRequests.EXPECTED_ACTOR_HEADER;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.net.URI;
@@ -137,7 +138,7 @@ class LoginSessionIntegrationTests {
 		assertThat(browser.login("lee@example.com", "lee-password").statusCode()).isEqualTo(200);
 		assertThat(JsonPath.<Integer>read(browser.get("/api/members/me").body(), "$.memberId").longValue()).isEqualTo(leeId);
 
-		HttpResponse<String> stale = browser.patchNickname(tokenOfKim, "hijack");
+		HttpResponse<String> stale = browser.patchNickname(tokenOfKim, kimId.toString(), "hijack");
 
 		assertThat(stale.statusCode()).isEqualTo(403);
 		assertThat(JsonPath.<String>read(stale.body(), "$.code")).isEqualTo("INVALID_CSRF_TOKEN");
@@ -157,8 +158,8 @@ class LoginSessionIntegrationTests {
 		String guestToken = browser.token;
 		assertThat(browser.login("lee@example.com", "lee-password").statusCode()).isEqualTo(200);
 
-		assertThat(browser.patchNickname(tokenOfKim, "hijack").statusCode()).isEqualTo(403);
-		assertThat(browser.patchNickname(guestToken, "hijack").statusCode()).isEqualTo(403);
+		assertThat(browser.patchNickname(tokenOfKim, kimId.toString(), "hijack").statusCode()).isEqualTo(403);
+		assertThat(browser.patchNickname(guestToken, "guest", "hijack").statusCode()).isEqualTo(403);
 		assertThat(nicknameOf(leeId)).isEqualTo("lee");
 	}
 
@@ -171,8 +172,8 @@ class LoginSessionIntegrationTests {
 		browser.fetchCsrf();
 		String second = browser.token;
 
-		assertThat(browser.patchNickname(first, "alphaone").statusCode()).isEqualTo(200);
-		assertThat(browser.patchNickname(second, "alphatwo").statusCode()).isEqualTo(200);
+		assertThat(browser.patchNickname(first, kimId.toString(), "alphaone").statusCode()).isEqualTo(200);
+		assertThat(browser.patchNickname(second, kimId.toString(), "alphatwo").statusCode()).isEqualTo(200);
 	}
 
 	@Test
@@ -186,7 +187,7 @@ class LoginSessionIntegrationTests {
 		browser.fetchCsrf();
 		browser.login("kim@example.com", "correct-password");
 
-		assertThat(browser.patchNickname(earlier, "again").statusCode()).isEqualTo(403);
+		assertThat(browser.patchNickname(earlier, kimId.toString(), "again").statusCode()).isEqualTo(403);
 	}
 
 	private String nicknameOf(Long memberId) {
@@ -227,10 +228,10 @@ class LoginSessionIntegrationTests {
 					+ URLEncoder.encode(password, StandardCharsets.UTF_8));
 		}
 
-		/** 지정한 토큰으로 보호 쓰기를 보낸다. 다른 탭이 보관하던 토큰을 흉내 낸다. */
-		HttpResponse<String> patchNickname(String csrfToken, String nickname) throws Exception {
+		/** 다른 탭이 보관하던 토큰과 계정으로 보호 쓰기를 보낸다. */
+		HttpResponse<String> patchNickname(String csrfToken, String expectedActor, String nickname) throws Exception {
 			return send(request("/api/members/me/nickname").header("Content-Type", "application/json")
-					.header(headerName, csrfToken)
+					.header(headerName, csrfToken).header(EXPECTED_ACTOR_HEADER, expectedActor)
 					.method("PATCH", BodyPublishers.ofString("{\"nickname\":\"" + nickname + "\"}")));
 		}
 

@@ -1,10 +1,10 @@
 package com.miri.backend.cafe;
 
+import static com.miri.backend.ExpectedActorRequests.asActor;
 import static com.miri.backend.participation.OrderTestData.item;
 import static com.miri.backend.participation.OrderTestData.order;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -31,12 +31,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.ResultMatcher;
-import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.containers.Container.ExecResult;
@@ -48,7 +45,6 @@ import com.miri.backend.cafe.RealCafeMenuCatalog.Group;
 import com.miri.backend.cafe.RealCafeMenuCatalog.Menu;
 import com.miri.backend.cafe.RealCafeMenuCatalog.Option;
 import com.miri.backend.cafe.RealCafeMenuExpectation.Combination;
-import com.miri.backend.global.security.MemberPrincipal;
 import com.miri.backend.recruitment.RecruitmentFixture;
 import com.miri.backend.recruitment.dto.RecruitmentRequest;
 import com.miri.backend.recruitment.service.RecruitmentService;
@@ -232,7 +228,7 @@ class RealCafeMenuOrderTests {
 		assertThat(result.getExitCode()).as(result.getStderr()).isZero();
 
 		mockMvc.perform(get("/api/menus/{id}", hot.id())).andExpect(jsonPath("$.basePrice").value(hot.basePrice() + 300));
-		mockMvc.perform(get("/api/recruitments/{id}/participations/me", recruitmentId).with(as(participantId)))
+		mockMvc.perform(get("/api/recruitments/{id}/participations/me", recruitmentId).with(asActor(participantId)))
 				.andExpectAll(
 						status().isOk(),
 						jsonPath("$.items[0].menuName").value("카페 아메리카노 (HOT)"),
@@ -274,15 +270,9 @@ class RealCafeMenuOrderTests {
 	}
 
 	private ResultActions putOrder(long recruitmentId, String body) throws Exception {
-		return mockMvc.perform(put("/api/recruitments/{id}/participations/me", recruitmentId).with(as(participantId))
+		return mockMvc.perform(put("/api/recruitments/{id}/participations/me", recruitmentId).with(asActor(participantId))
 				.with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body));
 	}
-
-	private static RequestPostProcessor as(long memberId) {
-		return authentication(UsernamePasswordAuthenticationToken.authenticated(new MemberPrincipal(memberId), null,
-				AuthorityUtils.createAuthorityList("ROLE_USER")));
-	}
-
 	private static ResultMatcher[] error(int status, String code) {
 		return new ResultMatcher[] { status().is(status), jsonPath("$.code").value(code) };
 	}

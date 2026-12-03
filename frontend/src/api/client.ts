@@ -22,6 +22,7 @@
  *    보낸 뒤 세션이 바뀌었다면 서버가 403 `INVALID_CSRF_TOKEN`으로 거부한다.
  * 3. 403 `INVALID_CSRF_TOKEN`이면 1을 다시 거쳐 전제와 같은 회원일 때만 1회 다시 보낸다.
  * 4. 이전 인증 세대에서 시작한 요청의 응답(401, 회원 확인)은 현재 로그인 상태를 바꾸지 않는다.
+ * 5. 회원별 API는 요청 단위로 서버 주체와 화면의 회원을 대조한다. CSRF가 적용되지 않는 조회에도 같은 경계를 적용한다.
  *
  * ## 변경 요청의 인증 관련 실패
  *
@@ -33,8 +34,8 @@
  * | `UNAUTHENTICATED`(401) | 토큰 소유자가 비로그인(세션 만료·다른 탭 로그아웃), 또는 서버가 401 응답 | 처리되지 않음 | 비로그인으로 갱신됨 |
  * | `INVALID_CSRF_TOKEN`(403) | 같은 회원으로 확인한 새 토큰도 거부됨(일반 CSRF 오류. 확인과 전송 사이의 세션 변경 포함) | 처리되지 않음 | 세션을 다시 확인함 |
  *
- * 세 경우 모두 서버에서 처리되지 않았으므로, 화면은 최신 로그인 상태를 보여 주고 사용자가 다시 판단하게 한다.
- * 자동으로 다시 보내지 않는다. 계정 전환으로 거부된 경우 서버의 원래 응답은 `cause`에 남긴다.
+ * 서버의 ACCOUNT_CHANGED(409)도 컨트롤러 실행 전에 거부된다. 성공 응답의 주체 헤더가 틀리거나 없으면
+ * 처리 여부를 알 수 없으므로 데이터를 반영하거나 요청을 자동으로 다시 보내지 않는다.
  */
 import type { Member } from './auth';
 
@@ -102,8 +103,15 @@ export interface AuthSnapshot {
   generation: number;
 }
 
+export interface ConfirmedActor extends AuthSnapshot {
+  isCurrent(): boolean;
+}
+
 export interface AuthHooks {
   snapshot(): AuthSnapshot;
+  confirmedActor(): ConfirmedActor | null;
+  onActorRejected(actor: ConfirmedActor, request: string, reason: 'mismatch' | 'unverified'): void;
+  onActorVerified(actor: ConfirmedActor, request: string): void;
   /**
    * 서버가 알려 준 세션의 회원(비로그인은 null). `generation`은 그 요청을 시작한 시점의 세대이며,
    * 이미 끝난 세대의 응답이면 무시해야 한다.
@@ -186,6 +194,39 @@ async function sessionMember(signal?: AbortSignal): Promise<Member | null> {
 // ── 요청 ──────────────────────────────────────────
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
+const EXPECTED_ACTOR = 'X-Miri-Expected-Actor';
+const ACTUAL_ACTOR = 'X-Miri-Actor';
+
+interface BoundRequest {
+  actor: ConfirmedActor;
+  expected: string;
+  request: string;
+}
+
+/** 서버의 ActorBinding과 같은 적용 범위. 로그인·로그아웃·세션 확인·CSRF 발급은 별도 계약이다. */
+function bindsActor(method: Method, path: string) {
+  return path.startsWith('/recruitments/') || (method === 'POST' && path === '/recruitments')
+    || (method === 'GET' && path === '/members/me/recruitments')
+    || (method === 'PATCH' && path === '/members/me/nickname');
+}
+
+function unverifiedActor(status = 0) {
+  return new ApiError(status, 'UNVERIFIED_ACTOR', '요청을 처리한 계정을 확인하지 못했어요. 로그인 상태와 변경 결과를 다시 확인해 주세요.');
+}
+
+function captureBoundRequest(method: Method, path: string): BoundRequest | undefined {
+  if (!bindsActor(method, path)) return undefined;
+  const actor = authHooks?.confirmedActor();
+  if (!actor?.isCurrent()) throw unverifiedActor();
+  const { memberId } = actor;
+  const request = `${method} ${path}`;
+  if (memberId !== null && (!Number.isSafeInteger(memberId) || memberId < 1)) {
+    authHooks?.onActorRejected(actor, request, 'unverified');
+    throw unverifiedActor();
+  }
+  return { actor, expected: memberId === null ? 'guest' : String(memberId), request };
+}
+
 export interface RequestOptions {
   method?: Method;
   /** JSON 본문 */
@@ -206,16 +247,24 @@ export interface RequestOptions {
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const method = options.method ?? 'GET';
-  const premise = snapshot();
+  const bound = captureBoundRequest(method, path);
+  const premise = bound?.actor ?? snapshot();
   try {
-    if (method === 'GET') return await send<T>(path, options);
-    return await sendMutation<T>(path, options, premise);
+    const result = method === 'GET' ? await send<T>(path, options, {}, bound)
+      : await sendMutation<T>(path, options, premise, bound);
+    if (bound) requireCurrentActor(bound, options.signal);
+    return result;
   } catch (error) {
+    const current = !options.signal?.aborted && (bound?.actor.isCurrent() ?? true);
+    if (current && bound && error instanceof ApiError) {
+      if (error.code === 'ACCOUNT_CHANGED' && error.status !== 0) authHooks?.onActorRejected(bound.actor, bound.request, 'mismatch');
+      if (error.code === 'UNVERIFIED_ACTOR') authHooks?.onActorRejected(bound.actor, bound.request, 'unverified');
+    }
     if (
       error instanceof ApiError &&
       error.status === 401 &&
       error.code === 'UNAUTHENTICATED' &&
-      !options.signal?.aborted &&
+      current &&
       options.reportUnauthenticated !== false
     ) {
       // 요청을 시작한 세대의 만료로만 알린다. 그사이 다른 계정으로 바뀌었으면 무시된다.
@@ -225,19 +274,21 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
 }
 
-async function sendMutation<T>(path: string, options: RequestOptions, premise: AuthSnapshot): Promise<T> {
+async function sendMutation<T>(path: string, options: RequestOptions, premise: AuthSnapshot, bound?: BoundRequest): Promise<T> {
   const first = await tokenFor(premise, options);
   try {
-    return await send<T>(path, options, { [first.headerName]: first.token });
+    return await send<T>(path, options, { [first.headerName]: first.token }, bound);
   } catch (error) {
     if (!(error instanceof ApiError && error.code === 'INVALID_CSRF_TOKEN')) throw error;
+    if (bound) requireCurrentActor(bound, options.signal);
     discardCsrfToken(first);
     // 거부 원인을 확인한다: 계정 전환이면 ACCOUNT_CHANGED, 세션 종료면 UNAUTHENTICATED로 바꾸고 다시 보내지 않는다.
     const retry = await tokenFor(premise, options, error);
     try {
-      return await send<T>(path, options, { [retry.headerName]: retry.token });
+      return await send<T>(path, options, { [retry.headerName]: retry.token }, bound);
     } catch (again) {
       if (again instanceof ApiError && again.code === 'INVALID_CSRF_TOKEN') {
+        if (bound) requireCurrentActor(bound, options.signal);
         // 같은 회원으로 확인한 토큰도 거부됨: 확인과 전송 사이에 세션이 바뀐 경우. 더 보내지 않고 상태를 다시 확인한다.
         discardCsrfToken(retry);
         if (!options.anyAccount) authHooks?.revalidate();
@@ -261,8 +312,17 @@ async function tokenFor(premise: AuthSnapshot, options: RequestOptions, rejected
   return token;
 }
 
-async function send<T>(path: string, options: RequestOptions, extraHeaders: Record<string, string> = {}): Promise<T> {
+function requireCurrentActor(bound: BoundRequest, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  if (!bound.actor.isCurrent()) throw accountChanged();
+}
+
+async function send<T>(path: string, options: RequestOptions, extraHeaders: Record<string, string> = {}, bound?: BoundRequest): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json', ...extraHeaders };
+  if (bound) {
+    requireCurrentActor(bound, options.signal);
+    headers[EXPECTED_ACTOR] = bound.expected;
+  }
   let body: BodyInit | undefined;
   if (options.json !== undefined) {
     headers['Content-Type'] = 'application/json';
@@ -286,6 +346,17 @@ async function send<T>(path: string, options: RequestOptions, extraHeaders: Reco
   } catch (error) {
     if (isAbortError(error)) throw error;
     throw new ApiError(0, 'NETWORK_ERROR', '서버에 연결하지 못했어요. 네트워크 상태를 확인하고 다시 시도해 주세요.');
+  }
+
+  if (bound) {
+    requireCurrentActor(bound, options.signal);
+    const actual = response.headers.get(ACTUAL_ACTOR);
+    if (response.ok && actual === null) throw unverifiedActor(response.status);
+    if (actual !== null && actual !== bound.expected) {
+      throw new ApiError(response.status, 'ACCOUNT_CHANGED',
+        '요청을 처리한 계정이 달라요. 로그인 상태와 변경 결과를 다시 확인해 주세요.');
+    }
+    if (actual !== null) authHooks?.onActorVerified(bound.actor, bound.request);
   }
 
   if (response.status === 204) return undefined as T;

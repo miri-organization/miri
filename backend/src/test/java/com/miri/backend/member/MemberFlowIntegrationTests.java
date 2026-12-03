@@ -1,5 +1,6 @@
 package com.miri.backend.member;
 
+import static com.miri.backend.ExpectedActorRequests.EXPECTED_ACTOR_HEADER;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.net.CookieManager;
@@ -74,11 +75,11 @@ class MemberFlowIntegrationTests {
 		assertThat(login.statusCode()).isEqualTo(200);
 		assertThat(JsonPath.<Integer>read(login.body(), "$.memberId")).isEqualTo(memberId);
 		// 로그인 전 토큰은 사용할 수 없다.
-		assertThat(changeNickname().statusCode()).isEqualTo(403);
+		assertThat(changeNickname(memberId).statusCode()).isEqualTo(403);
 		fetchCsrf();
 
 		assertMe(memberId, "kim");
-		assertThat(changeNickname().statusCode()).isEqualTo(200);
+		assertThat(changeNickname(memberId).statusCode()).isEqualTo(200);
 		assertMe(memberId, "NewKim");
 
 		String sessionCookie = cookies.getCookieStore().getCookies().getFirst().toString();
@@ -100,8 +101,11 @@ class MemberFlowIntegrationTests {
 				.formatted(memberId) + "\"nickname\":\"" + nickname + "\"}");
 	}
 
-	private HttpResponse<String> changeNickname() throws Exception {
-		return send("PATCH", "/api/members/me/nickname", JSON, "{\"nickname\":\"NewKim\"}");
+	private HttpResponse<String> changeNickname(int memberId) throws Exception {
+		HttpRequest.Builder request = request("/api/members/me/nickname").header("Content-Type", JSON)
+				.header(csrfHeader, csrfToken).header(EXPECTED_ACTOR_HEADER, Integer.toString(memberId))
+				.method("PATCH", BodyPublishers.ofString("{\"nickname\":\"NewKim\"}"));
+		return client.send(request.build(), BodyHandlers.ofString());
 	}
 
 	private void fetchCsrf() throws Exception {

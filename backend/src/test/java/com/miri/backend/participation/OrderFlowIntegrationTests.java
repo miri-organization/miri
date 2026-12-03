@@ -1,5 +1,6 @@
 package com.miri.backend.participation;
 
+import static com.miri.backend.ExpectedActorRequests.EXPECTED_ACTOR_HEADER;
 import static com.miri.backend.participation.OrderTestData.item;
 import static com.miri.backend.participation.OrderTestData.order;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -106,6 +107,7 @@ class OrderFlowIntegrationTests {
 				.POST(BodyPublishers.ofString("email=" + email.replace("@", "%40") + "&password=" + PASSWORD)).build(),
 				BodyHandlers.ofString());
 		assertThat(login.statusCode()).isEqualTo(200);
+		session.memberId = JsonPath.<Number>read(login.body(), "$.memberId").longValue();
 		// 로그인하면 세션이 바뀌므로 CSRF 토큰을 다시 받는다.
 		session.refreshCsrf();
 		return session;
@@ -114,6 +116,8 @@ class OrderFlowIntegrationTests {
 	private final class Session {
 
 		private final HttpClient client = HttpClient.newBuilder().cookieHandler(new CookieManager()).build();
+
+		private long memberId;
 
 		private String csrfHeader;
 
@@ -126,7 +130,8 @@ class OrderFlowIntegrationTests {
 		}
 
 		HttpResponse<String> send(String method, String path, String body) throws Exception {
-			HttpRequest.Builder builder = request(path).header(csrfHeader, csrfToken);
+			HttpRequest.Builder builder = request(path).header(csrfHeader, csrfToken)
+					.header(EXPECTED_ACTOR_HEADER, Long.toString(memberId));
 			if (body == null) {
 				builder.method(method, BodyPublishers.noBody());
 			}
