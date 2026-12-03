@@ -22,6 +22,19 @@
  *    보낸 뒤 세션이 바뀌었다면 서버가 403 `INVALID_CSRF_TOKEN`으로 거부한다.
  * 3. 403 `INVALID_CSRF_TOKEN`이면 1을 다시 거쳐 전제와 같은 회원일 때만 1회 다시 보낸다.
  * 4. 이전 인증 세대에서 시작한 요청의 응답(401, 회원 확인)은 현재 로그인 상태를 바꾸지 않는다.
+ *
+ * ## 변경 요청의 인증 관련 실패
+ *
+ * 계정 전환과 일반 CSRF 오류를 구분한다. 화면은 code로 분기한다.
+ *
+ * | code | 언제 | 서버 처리 | 로그인 상태 |
+ * |---|---|---|---|
+ * | `ACCOUNT_CHANGED` | 토큰 소유자가 요청을 시작한 회원과 다름(첫 전송 전, 또는 403 뒤 재확인), 이 탭에서 인증 세대가 바뀜 | 처리되지 않음(보내지 않았거나 거부됨) | 새 계정으로 갱신됨 |
+ * | `UNAUTHENTICATED`(401) | 토큰 소유자가 비로그인(세션 만료·다른 탭 로그아웃), 또는 서버가 401 응답 | 처리되지 않음 | 비로그인으로 갱신됨 |
+ * | `INVALID_CSRF_TOKEN`(403) | 같은 회원으로 확인한 새 토큰도 거부됨(일반 CSRF 오류. 확인과 전송 사이의 세션 변경 포함) | 처리되지 않음 | 세션을 다시 확인함 |
+ *
+ * 세 경우 모두 서버에서 처리되지 않았으므로, 화면은 최신 로그인 상태를 보여 주고 사용자가 다시 판단하게 한다.
+ * 자동으로 다시 보내지 않는다. 계정 전환으로 거부된 경우 서버의 원래 응답은 `cause`에 남긴다.
  */
 import type { Member } from './auth';
 
@@ -36,8 +49,8 @@ export class ApiError extends Error {
   /** 429의 `Retry-After`(초). 없으면 null */
   readonly retryAfterSeconds: number | null;
 
-  constructor(status: number, code: string, message: string, retryAfterSeconds: number | null = null) {
-    super(message);
+  constructor(status: number, code: string, message: string, retryAfterSeconds: number | null = null, cause?: unknown) {
+    super(message, cause === undefined ? undefined : { cause });
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
@@ -59,12 +72,24 @@ export function errorMessage(error: unknown): string {
   return '요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.';
 }
 
-function accountChanged() {
-  return new ApiError(0, 'ACCOUNT_CHANGED', '로그인한 계정이 바뀌어 요청을 보내지 않았어요. 화면을 확인하고 다시 시도해 주세요.');
+/** 다른 계정으로 바뀌어 요청이 처리되지 않았는지(위 표). 일반 CSRF 오류와 구분한다. */
+export function isAccountChanged(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.code === 'ACCOUNT_CHANGED';
 }
 
-function sessionEnded() {
-  return new ApiError(401, 'UNAUTHENTICATED', '로그인이 만료됐어요. 다시 로그인해 주세요.');
+/** `rejected`: 서버가 이미 거부한 응답(403 뒤 재확인에서 계정이 바뀐 경우) */
+function accountChanged(rejected?: ApiError) {
+  return new ApiError(
+    0,
+    'ACCOUNT_CHANGED',
+    '로그인한 계정이 바뀌어 요청을 처리하지 않았어요. 화면을 확인하고 다시 시도해 주세요.',
+    null,
+    rejected,
+  );
+}
+
+function sessionEnded(rejected?: ApiError) {
+  return new ApiError(401, 'UNAUTHENTICATED', '로그인이 만료됐어요. 다시 로그인해 주세요.', null, rejected);
 }
 
 // ── 인증 상태와의 연결 ─────────────────────────────
@@ -206,14 +231,8 @@ async function sendMutation<T>(path: string, options: RequestOptions, premise: A
   } catch (error) {
     if (!(error instanceof ApiError && error.code === 'INVALID_CSRF_TOKEN')) throw error;
     discardCsrfToken(first);
-    let retry: CsrfToken;
-    try {
-      retry = await tokenFor(premise, options);
-    } catch (reason) {
-      // 계정이 바뀌었거나 세션이 끝났으면 다시 보내지 않고 서버의 거부를 그대로 전달한다.
-      if (reason instanceof ApiError && (reason.code === 'ACCOUNT_CHANGED' || reason.code === 'UNAUTHENTICATED')) throw error;
-      throw reason;
-    }
+    // 거부 원인을 확인한다: 계정 전환이면 ACCOUNT_CHANGED, 세션 종료면 UNAUTHENTICATED로 바꾸고 다시 보내지 않는다.
+    const retry = await tokenFor(premise, options, error);
     try {
       return await send<T>(path, options, { [retry.headerName]: retry.token });
     } catch (again) {
@@ -227,14 +246,17 @@ async function sendMutation<T>(path: string, options: RequestOptions, premise: A
   }
 }
 
-/** 요청 전제(시작 시점의 회원·인증 세대)에 맞는 토큰. 맞지 않으면 보내지 않는다. */
-async function tokenFor(premise: AuthSnapshot, options: RequestOptions): Promise<CsrfToken> {
+/**
+ * 요청 전제(시작 시점의 회원·인증 세대)에 맞는 토큰. 맞지 않으면 보내지 않는다.
+ * `rejected`는 재시도 전 서버가 거부한 응답이며 결과 오류의 cause로 남긴다.
+ */
+async function tokenFor(premise: AuthSnapshot, options: RequestOptions, rejected?: ApiError): Promise<CsrfToken> {
   const token = await ensureCsrfToken();
   options.signal?.throwIfAborted();
   if (options.anyAccount) return token;
-  if (token.ownerId !== premise.memberId) throw token.ownerId === null ? sessionEnded() : accountChanged();
+  if (token.ownerId !== premise.memberId) throw token.ownerId === null ? sessionEnded(rejected) : accountChanged(rejected);
   // 이 탭에서 로그인·로그아웃했거나 다른 계정이 확인돼 인증 세대가 바뀌었으면 시작할 때의 전제가 무효다.
-  if (snapshot().generation !== premise.generation) throw accountChanged();
+  if (snapshot().generation !== premise.generation) throw accountChanged(rejected);
   return token;
 }
 

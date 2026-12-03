@@ -10,7 +10,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { fetchMe, login as apiLogin, logout as apiLogout, type Member } from '../api/auth';
-import { ApiError, clearCsrfToken, ensureCsrfToken, isAbortError, setAuthHooks } from '../api/client';
+import { ApiError, clearCsrfToken, ensureCsrfToken, isAbortError, isAccountChanged, setAuthHooks } from '../api/client';
 import { useToast } from '../components/toast';
 
 export type AuthState =
@@ -153,14 +153,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await apiLogout();
     } catch (error) {
-      if (!(error instanceof ApiError)) throw error;
-      const now = memberIdOf(stateRef.current);
-      const rejectedForAccount = error.code === 'ACCOUNT_CHANGED' || error.code === 'INVALID_CSRF_TOKEN';
-      // 이미 세션이 끝났다면(401, 또는 거부 뒤 확인해 보니 비로그인) 로그아웃된 상태로 정리한다.
-      const ended = error.code === 'UNAUTHENTICATED' || (rejectedForAccount && now === null);
+      // 공통 계층의 인증 실패 규칙(client.ts)에 따라 처리한다.
+      // - UNAUTHENTICATED: 세션이 이미 끝났다 → 로그아웃된 상태로 정리
+      // - ACCOUNT_CHANGED: 다른 계정의 세션이므로 로그아웃하지 않았다(로그인 상태는 이미 갱신됨)
+      // - INVALID_CSRF_TOKEN 등: 일반 실패 → 그대로 알린다
+      const ended =
+        error instanceof ApiError &&
+        (error.code === 'UNAUTHENTICATED' || (isAccountChanged(error) && memberIdOf(stateRef.current) === null));
       if (!ended) {
-        if (rejectedForAccount && now !== expected) {
-          throw new ApiError(0, 'ACCOUNT_CHANGED', '다른 계정으로 로그인되어 있어 로그아웃하지 않았어요. 화면을 새로 고쳤어요.');
+        if (isAccountChanged(error) && memberIdOf(stateRef.current) !== expected) {
+          throw new ApiError(0, 'ACCOUNT_CHANGED', '다른 계정으로 로그인되어 있어 로그아웃하지 않았어요. 화면을 새로 고쳤어요.', null, error);
         }
         throw error;
       }
