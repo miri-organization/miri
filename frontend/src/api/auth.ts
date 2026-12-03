@@ -26,8 +26,8 @@ export interface LoginResponse {
 
 /** 가입해도 로그인되지 않는다. */
 export function signup(request: SignupRequest, signal?: AbortSignal) {
-  // 비회원 전용 요청. 토큰이 거부되면 새 토큰으로 1회 다시 보낸다(로그인 상태면 서버가 403 ACCESS_DENIED).
-  return apiRequest<SignupResponse>('/auth/signup', { method: 'POST', json: request, signal, csrfRetry: 'always' });
+  // 계정 전제가 없는 비회원 전용 요청. 로그인된 세션이면 서버가 403 ACCESS_DENIED로 거부한다.
+  return apiRequest<SignupResponse>('/auth/signup', { method: 'POST', json: request, signal, anyAccount: true });
 }
 
 /** 서버 계약상 폼 인코딩 본문만 받는다. 쿼리 문자열에 자격 증명을 넣지 않는다. */
@@ -35,12 +35,15 @@ export function login(email: string, password: string, signal?: AbortSignal) {
   const form = new URLSearchParams();
   form.set('email', email);
   form.set('password', password);
-  return apiRequest<LoginResponse>('/auth/login', { method: 'POST', form, signal, csrfRetry: 'always' });
+  return apiRequest<LoginResponse>('/auth/login', { method: 'POST', form, signal, anyAccount: true });
 }
 
-/** 토큰 거부는 호출한 쪽(AuthProvider)이 세션을 확인한 뒤 처리한다. */
+/**
+ * 로그아웃을 시작한 회원의 세션일 때만 보낸다. 다른 계정으로 바뀌었으면 보내지 않는다(ACCOUNT_CHANGED,
+ * 또는 거부된 403 INVALID_CSRF_TOKEN). 이미 세션이 끝났으면 401 UNAUTHENTICATED.
+ */
 export function logout() {
-  return apiRequest<void>('/auth/logout', { method: 'POST', csrfRetry: 'never', reportUnauthenticated: false });
+  return apiRequest<void>('/auth/logout', { method: 'POST', reportUnauthenticated: false });
 }
 
 /** 현재 세션의 회원. 비로그인(401 UNAUTHENTICATED)은 null */

@@ -2,10 +2,11 @@
  * 로그인 상태. 회원 정보와 인증 확인 상태만 가진다(화면 데이터는 각 화면이 조회).
  *
  * - 앱 시작: `GET /api/members/me`로 restoring → authenticated / guest. 네트워크 실패는 error(재시도 가능)
- * - 로그인: 폼 로그인 성공 → 세션 ID가 바뀌므로 CSRF 토큰을 버리고 회원 정보를 다시 읽는다.
- * - 로그아웃: 204 후 회원과 토큰을 비운다. 다음 변경 요청에서 새 토큰을 받는다.
- * - 보호 API의 401은 만료로 처리한다. 탭으로 돌아오면 세션을 다시 확인해 만료·계정 전환을 반영한다.
- * - 상태가 바뀔 때마다 순번을 올려 이전 확인 요청의 늦은 응답이 화면을 덮지 못하게 한다.
+ * - 로그인: 폼 로그인 성공 → 세션 ID와 CSRF 토큰이 바뀌므로 토큰을 버리고 회원 정보를 다시 읽는다.
+ *   로그인 응답의 회원과 다시 읽은 회원이 다르면 성공으로 처리하지 않는다.
+ * - 로그아웃: 로그아웃을 시작한 회원의 세션일 때만 보낸다(공통 API 계층이 토큰 소유자로 확인). 204 후 회원과 토큰을 비운다.
+ * - 회원이 바뀔 때마다 인증 세대(generation)를 올린다. 이전 세대에서 시작한 요청의 응답(401, 세션 확인)은
+ *   현재 상태를 바꾸지 않는다. 탭으로 돌아오면 세션을 다시 확인해 만료·계정 전환을 반영한다.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { fetchMe, login as apiLogin, logout as apiLogout, type Member } from '../api/auth';
@@ -47,11 +48,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const { showToast } = useToast();
   const [state, setState] = useState<AuthState>({ status: 'restoring' });
   const stateRef = useRef<AuthState>(state);
+  /** 인증 세대. 화면의 회원(비로그인·확인 전 포함)이 바뀔 때마다 증가한다. */
+  const generation = useRef(0);
+  /** 세션 확인 순번. 마지막에 시작한 확인만 반영한다. */
   const seq = useRef(0);
   const checkAbort = useRef<AbortController | null>(null);
   const lastChecked = useRef(0);
 
   const apply = useCallback((next: AuthState) => {
+    if (memberIdOf(next) !== memberIdOf(stateRef.current)) {
+      generation.current += 1;
+      // 저장된 토큰은 이전 회원의 세션 것이므로 버린다.
+      clearCsrfToken();
+    }
     stateRef.current = next;
     setState(next);
   }, []);
@@ -64,7 +73,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return seq.current;
   }, []);
 
-  /** 서버가 알려 준 세션 회원을 반영한다. 계정이 바뀌었으면 토큰을 버리고 알린다. */
+  /** 서버가 알려 준 세션 회원을 반영한다. 알고 있던 회원과 다르면 알린다. */
   const applyServerMember = useCallback(
     (me: Member | null) => {
       lastChecked.current = Date.now();
@@ -72,7 +81,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const prevId = memberIdOf(prev);
       const nextId = me ? me.memberId : null;
       if (prevId !== undefined && prevId !== nextId) {
-        clearCsrfToken();
         showToast(nextId === null ? '로그인이 만료됐어요. 다시 로그인해 주세요.' : '로그인한 계정이 바뀌어 화면을 새로 고쳤어요.');
       }
       if (me === null) {
@@ -90,11 +98,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const controller = new AbortController();
       checkAbort.current = controller;
       if (mode === 'initial') apply({ status: 'restoring' });
+      const gen = generation.current;
+      // 확인 중에 다른 확인이 시작됐거나 회원이 바뀌었으면 이 응답은 이미 지난 정보다.
+      const current = () => id === seq.current && gen === generation.current;
       try {
         const me = await fetchMe(controller.signal);
-        if (id === seq.current) applyServerMember(me);
+        if (current()) applyServerMember(me);
       } catch (error) {
-        if (isAbortError(error) || id !== seq.current) return;
+        if (isAbortError(error) || !current()) return;
         // 백그라운드 확인 실패는 현재 상태를 유지한다(다음 요청에서 다시 판단).
         if (mode === 'initial') apply({ status: 'error' });
       } finally {
@@ -104,37 +115,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [apply, applyServerMember, begin],
   );
 
-  /** 보호 API의 401: 로그인 중이었다면 만료로 전환 */
-  const expire = useCallback(() => {
-    if (stateRef.current.status !== 'authenticated') return;
-    begin();
-    applyServerMember(null);
-  }, [applyServerMember, begin]);
-
   const login = useCallback(
     async (email: string, password: string) => {
-      await apiLogin(email, password);
+      const result = await apiLogin(email, password);
       // 로그인 성공 시 서버가 세션 ID와 CSRF 토큰을 바꾼다. 이전 토큰을 버리고 새 세션 기준으로 다시 읽는다.
-      const id = begin();
+      begin();
       clearCsrfToken();
       let me: Member | null;
       try {
         me = await fetchMe();
       } catch (error) {
-        if (id === seq.current) apply({ status: 'error' });
+        begin();
+        apply({ status: 'error' });
         throw error;
       }
-      if (id !== seq.current) return;
-      if (!me) {
-        apply({ status: 'guest' });
-        throw new ApiError(401, 'UNAUTHENTICATED', '로그인 상태를 확인하지 못했어요. 다시 로그인해 주세요.');
+      // 사용자가 직접 한 로그인이 가장 최근 의도다. 그사이 시작된 확인 응답이 덮지 못하게 한다.
+      begin();
+      if (!me || me.memberId !== result.memberId) {
+        // 로그인 직후 다른 탭에서 세션이 바뀐 경우. 서버의 실제 상태를 보여 주되 로그인 성공으로 처리하지 않는다.
+        applyServerMember(me);
+        throw new ApiError(
+          0,
+          'ACCOUNT_CHANGED',
+          me ? '로그인한 계정과 현재 세션의 계정이 달라요. 로그인 상태를 확인해 주세요.' : '로그인 상태를 확인하지 못했어요. 다시 로그인해 주세요.',
+        );
       }
       lastChecked.current = Date.now();
       apply({ status: 'authenticated', member: me });
       // 다음 변경 요청을 위해 새 세션의 토큰을 미리 받는다. 실패하면 그 요청에서 다시 받는다.
       ensureCsrfToken().catch(() => undefined);
     },
-    [apply, begin],
+    [apply, applyServerMember, begin],
   );
 
   const logout = useCallback(async () => {
@@ -142,50 +153,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await apiLogout();
     } catch (error) {
-      if (!(error instanceof ApiError && error.code === 'INVALID_CSRF_TOKEN')) throw error;
-      // 토큰이 거부됨: 세션 만료 또는 다른 탭의 로그인·로그아웃. 같은 회원 세션일 때만 새 토큰으로 1회 다시 보낸다.
-      clearCsrfToken();
-      const me = await fetchMe();
-      if (me && me.memberId === expected) {
-        await apiLogout();
-      } else if (me) {
-        begin();
-        applyServerMember(me);
-        throw new ApiError(409, 'ACCOUNT_CHANGED', '다른 계정으로 로그인되어 있어 로그아웃하지 않았어요. 화면을 새로 고쳤어요.');
+      if (!(error instanceof ApiError)) throw error;
+      const now = memberIdOf(stateRef.current);
+      const rejectedForAccount = error.code === 'ACCOUNT_CHANGED' || error.code === 'INVALID_CSRF_TOKEN';
+      // 이미 세션이 끝났다면(401, 또는 거부 뒤 확인해 보니 비로그인) 로그아웃된 상태로 정리한다.
+      const ended = error.code === 'UNAUTHENTICATED' || (rejectedForAccount && now === null);
+      if (!ended) {
+        if (rejectedForAccount && now !== expected) {
+          throw new ApiError(0, 'ACCOUNT_CHANGED', '다른 계정으로 로그인되어 있어 로그아웃하지 않았어요. 화면을 새로 고쳤어요.');
+        }
+        throw error;
       }
-      // me === null: 이미 세션이 끝났으므로 로그아웃된 상태로 정리한다.
     }
     begin();
-    clearCsrfToken();
     lastChecked.current = Date.now();
     apply({ status: 'guest' });
-  }, [apply, applyServerMember, begin]);
+  }, [apply, begin]);
 
   const retry = useCallback(() => {
     void check('initial');
   }, [check]);
 
-  // 공통 API 계층에 현재 회원 확인과 만료 처리를 연결한다.
+  // 공통 API 계층에 현재 로그인 상태와 세션 확인 결과를 연결한다.
   useEffect(() => {
     setAuthHooks({
-      currentMemberId: () => memberIdOf(stateRef.current) ?? null,
-      verifyMember: async (expected) => {
-        const id = begin();
-        let me: Member | null;
-        try {
-          me = await fetchMe();
-        } catch {
-          // 진행 중이던 복원을 중단했을 수 있으므로 확인 중 상태로 남기지 않는다.
-          if (id === seq.current && stateRef.current.status === 'restoring') apply({ status: 'error' });
-          return false;
-        }
-        if (id === seq.current) applyServerMember(me);
-        return (me ? me.memberId : null) === expected;
+      snapshot: () => ({ memberId: memberIdOf(stateRef.current) ?? null, generation: generation.current }),
+      onSessionObserved: (member, gen) => {
+        // 이전 세대에서 시작한 요청의 응답(늦은 401 등)은 현재 회원을 바꾸지 않는다.
+        if (gen !== generation.current) return;
+        applyServerMember(member);
       },
-      onUnauthenticated: expire,
+      revalidate: () => {
+        void check('background');
+      },
     });
     return () => setAuthHooks(null);
-  }, [apply, applyServerMember, begin, expire]);
+  }, [applyServerMember, check]);
 
   // 새로고침·첫 진입 시 세션 복원
   useEffect(() => {
@@ -227,15 +230,22 @@ export function useAuth() {
 
 /**
  * 로그인 후 돌아갈 경로. 같은 출처의 앱 경로만 허용하고 인증 화면은 제외한다.
- * `//evil.example` 같은 다른 출처 주소는 버린다.
+ * 정규화한 최종 값도 다시 검사한다(`/a/..//host`처럼 정규화 뒤 `//host`가 되는 입력).
+ * 신뢰할 수 없으면 null이며, 호출한 쪽은 게시판으로 보낸다.
  */
 export function safeNextPath(value: string | null | undefined): string | null {
   if (!value || !value.startsWith('/') || value.startsWith('//') || value.startsWith('/\\')) return null;
   try {
-    const url = new URL(value, window.location.origin);
-    if (url.origin !== window.location.origin) return null;
-    if (url.pathname === '/login' || url.pathname === '/signup') return null;
-    return `${url.pathname}${url.search}${url.hash}`;
+    const origin = window.location.origin;
+    const url = new URL(value, origin);
+    if (url.origin !== origin) return null;
+    // 경로 앞의 연속된 슬래시는 하나로 합친다. `//host`는 다른 출처로 해석되므로 그대로 두지 않는다.
+    const pathname = url.pathname.replace(/^\/{2,}/, '/');
+    if (pathname === '/login' || pathname === '/signup') return null;
+    const result = `${pathname}${url.search}${url.hash}`;
+    // 최종 값이 같은 출처의 루트 절대경로로 해석되는지 확인한다.
+    if (!result.startsWith('/') || result.startsWith('//') || new URL(result, origin).origin !== origin) return null;
+    return result;
   } catch {
     return null;
   }

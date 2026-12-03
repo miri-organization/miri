@@ -4,16 +4,34 @@
  * - 브라우저와 같은 출처의 `/api`를 호출한다. 로컬에서는 Vite 프록시가 Spring으로 전달한다.
  * - 세션 쿠키(HttpOnly `JSESSIONID`)는 브라우저가 관리하며 JS에서 읽거나 저장하지 않는다.
  * - 변경 요청(POST·PUT·PATCH·DELETE)에는 `GET /api/auth/csrf`로 받은 토큰을 헤더에 넣는다.
- *   토큰은 메모리에만 보관하고, 로그인·로그아웃으로 세션이 바뀌면 버린다.
+ *
+ * ## 계정 경계
+ *
+ * 같은 브라우저의 다른 탭이 언제든 로그인·로그아웃할 수 있으므로, 화면이 알고 있는 회원과
+ * 요청에 붙는 세션 쿠키가 다를 수 있다. 쿠키는 HttpOnly라 직접 확인할 수 없고, "회원 확인"과
+ * "요청 전송" 사이에 세션이 바뀌는 경쟁(TOCTOU)은 확인을 몇 번 더 해도 사라지지 않는다.
+ *
+ * 그래서 CSRF 토큰을 계정 증명으로 사용한다. 서버(Spring Security)는 토큰을 세션에 저장하고
+ * 로그인할 때마다 새 토큰으로 교체하며, 로그아웃·만료 시 세션과 함께 버린다. 즉 토큰은 발급된
+ * 인증 구간에서만 통과하고, 그 구간이 끝나면 다시 통과하지 않는다.
+ *
+ * 1. 토큰을 먼저 받고, 응답을 받은 뒤 `/api/members/me`로 세션의 회원을 확인한다.
+ *    - 확인한 회원이 같으면 토큰이 그 회원의 인증 구간에서 발급됐거나, 이미 끝난 구간의 토큰이라 거부된다.
+ *    - 순서를 반대로 하면(확인 → 발급) 확인 뒤 바뀐 세션의 토큰을 원래 회원의 것으로 오인한다.
+ * 2. 요청을 시작할 때의 회원·인증 세대(전제)와 토큰 소유자가 같을 때만 보낸다.
+ *    보낸 뒤 세션이 바뀌었다면 서버가 403 `INVALID_CSRF_TOKEN`으로 거부한다.
+ * 3. 403 `INVALID_CSRF_TOKEN`이면 1을 다시 거쳐 전제와 같은 회원일 때만 1회 다시 보낸다.
+ * 4. 이전 인증 세대에서 시작한 요청의 응답(401, 회원 확인)은 현재 로그인 상태를 바꾸지 않는다.
  */
+import type { Member } from './auth';
 
 const API_BASE = '/api';
 
 /** 서버의 `{code,message}` 오류 또는 클라이언트에서 판단한 실패 */
 export class ApiError extends Error {
-  /** HTTP 상태. 네트워크 실패는 0 */
+  /** HTTP 상태. 서버에 보내지 않은 실패는 0 */
   readonly status: number;
-  /** 서버 오류 코드. 클라이언트 판단은 `NETWORK_ERROR`, `UNEXPECTED_RESPONSE` */
+  /** 서버 오류 코드. 클라이언트 판단은 `NETWORK_ERROR`, `UNEXPECTED_RESPONSE`, `ACCOUNT_CHANGED` */
   readonly code: string;
   /** 429의 `Retry-After`(초). 없으면 null */
   readonly retryAfterSeconds: number | null;
@@ -41,15 +59,33 @@ export function errorMessage(error: unknown): string {
   return '요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.';
 }
 
+function accountChanged() {
+  return new ApiError(0, 'ACCOUNT_CHANGED', '로그인한 계정이 바뀌어 요청을 보내지 않았어요. 화면을 확인하고 다시 시도해 주세요.');
+}
+
+function sessionEnded() {
+  return new ApiError(401, 'UNAUTHENTICATED', '로그인이 만료됐어요. 다시 로그인해 주세요.');
+}
+
 // ── 인증 상태와의 연결 ─────────────────────────────
-// 인증 상태는 AuthProvider가 가진다. 여기서는 필요한 순간에만 묻는다.
+// 인증 상태는 AuthProvider가 가진다. 여기서는 필요한 순간에만 묻고 알린다.
+
+/** 화면이 알고 있는 로그인 상태. 회원이 바뀔 때마다 generation이 증가한다. */
+export interface AuthSnapshot {
+  /** 비로그인 또는 확인 전은 null */
+  memberId: number | null;
+  generation: number;
+}
+
 export interface AuthHooks {
-  /** 현재 화면이 알고 있는 회원 ID. 비로그인은 null */
-  currentMemberId(): number | null;
-  /** 서버 세션이 기대한 회원과 같은지 확인한다. 다르면 인증 상태를 갱신하고 false */
-  verifyMember(expected: number | null): Promise<boolean>;
-  /** 보호 API가 401 `UNAUTHENTICATED`를 반환했을 때 */
-  onUnauthenticated(): void;
+  snapshot(): AuthSnapshot;
+  /**
+   * 서버가 알려 준 세션의 회원(비로그인은 null). `generation`은 그 요청을 시작한 시점의 세대이며,
+   * 이미 끝난 세대의 응답이면 무시해야 한다.
+   */
+  onSessionObserved(member: Member | null, generation: number): void;
+  /** 세션을 다시 확인한다(같은 회원 재시도에도 토큰이 거부됐을 때) */
+  revalidate(): void;
 }
 
 let authHooks: AuthHooks | null = null;
@@ -58,10 +94,16 @@ export function setAuthHooks(hooks: AuthHooks | null) {
   authHooks = hooks;
 }
 
+function snapshot(): AuthSnapshot {
+  return authHooks?.snapshot() ?? { memberId: null, generation: 0 };
+}
+
 // ── CSRF 토큰 ─────────────────────────────────────
-interface CsrfToken {
+export interface CsrfToken {
   headerName: string;
   token: string;
+  /** 토큰을 발급한 세션의 회원. 비로그인은 null */
+  ownerId: number | null;
 }
 
 let csrfToken: CsrfToken | null = null;
@@ -76,27 +118,44 @@ export function clearCsrfToken() {
   csrfGeneration += 1;
 }
 
-/** 저장된 토큰을 돌려주고, 없으면 발급한다. 동시에 필요한 요청은 발급 1회를 공유한다. */
+/** 거부된 토큰이 아직 저장돼 있을 때만 버린다(그사이 다른 요청이 받은 새 토큰은 유지). */
+function discardCsrfToken(rejected: CsrfToken) {
+  if (csrfToken === rejected) clearCsrfToken();
+}
+
+/**
+ * 저장된 토큰을 돌려주고, 없으면 발급한 뒤 소유 회원을 확인한다.
+ * 동시에 필요한 요청은 발급 1회를 공유하며, 호출한 쪽이 `ownerId`를 자신의 전제와 비교한다.
+ */
 export function ensureCsrfToken(): Promise<CsrfToken> {
   if (csrfToken) return Promise.resolve(csrfToken);
   if (!csrfPending) {
     const generation = csrfGeneration;
-    const pending = send<CsrfToken>('/auth/csrf', { method: 'GET' }).then(
-      (token) => {
-        if (generation === csrfGeneration) {
-          csrfToken = token;
-          csrfPending = null;
-        }
-        return token;
-      },
-      (error: unknown) => {
-        if (generation === csrfGeneration) csrfPending = null;
-        throw error;
-      },
-    );
+    const authGeneration = snapshot().generation;
+    const pending = (async () => {
+      // 순서가 중요하다: 발급 응답을 받은 뒤에 회원을 확인한다(파일 상단 설명).
+      const issued = await send<{ headerName: string; token: string }>('/auth/csrf', { method: 'GET' });
+      const owner = await sessionMember();
+      authHooks?.onSessionObserved(owner, authGeneration);
+      const token: CsrfToken = { headerName: issued.headerName, token: issued.token, ownerId: owner ? owner.memberId : null };
+      if (generation === csrfGeneration) csrfToken = token;
+      return token;
+    })().finally(() => {
+      if (csrfPending === pending) csrfPending = null;
+    });
     csrfPending = pending;
   }
   return csrfPending;
+}
+
+/** 현재 세션의 회원. 401 `UNAUTHENTICATED`는 null */
+async function sessionMember(signal?: AbortSignal): Promise<Member | null> {
+  try {
+    return await send<Member>('/members/me', { method: 'GET', signal });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401 && error.code === 'UNAUTHENTICATED') return null;
+    throw error;
+  }
 }
 
 // ── 요청 ──────────────────────────────────────────
@@ -112,47 +171,20 @@ export interface RequestOptions {
   query?: URLSearchParams;
   signal?: AbortSignal;
   /**
-   * CSRF 토큰이 거부됐을 때 새 토큰으로 다시 보낼지.
-   * - `same-member`(기본): 서버 세션이 요청 시작 때의 회원과 같을 때만 1회 재시도
-   * - `always`: 인증 전제가 없는 요청(로그인 등). 새 토큰으로 1회 재시도
-   * - `never`: 호출한 쪽에서 처리
+   * 계정 전제가 없는 변경 요청(가입·로그인). 토큰 소유자를 확인하지 않고,
+   * 토큰이 거부되면 새 토큰으로 1회 다시 보낸다. 기본은 false(요청을 시작한 회원으로만 전송).
    */
-  csrfRetry?: 'same-member' | 'always' | 'never';
+  anyAccount?: boolean;
   /** 401 `UNAUTHENTICATED`를 인증 만료로 알릴지. 세션 확인 요청 자체는 false */
   reportUnauthenticated?: boolean;
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const method = options.method ?? 'GET';
-  const mutating = method !== 'GET';
-  const expectedMember = mutating ? (authHooks?.currentMemberId() ?? null) : null;
-
+  const premise = snapshot();
   try {
-    return await sendWithCsrf<T>(path, options, mutating);
-  } catch (error) {
-    if (!(mutating && error instanceof ApiError && error.code === 'INVALID_CSRF_TOKEN')) throw error;
-    clearCsrfToken();
-    const policy = options.csrfRetry ?? 'same-member';
-    if (policy === 'never') throw error;
-    if (policy === 'same-member') {
-      // 세션이 만료됐거나 다른 계정으로 바뀌었으면 자동으로 다시 보내지 않는다.
-      const same = authHooks ? await authHooks.verifyMember(expectedMember) : false;
-      if (!same) throw error;
-    }
-    options.signal?.throwIfAborted();
-    return sendWithCsrf<T>(path, options, mutating);
-  }
-}
-
-async function sendWithCsrf<T>(path: string, options: RequestOptions, mutating: boolean): Promise<T> {
-  const headers: Record<string, string> = {};
-  if (mutating) {
-    const csrf = await ensureCsrfToken();
-    options.signal?.throwIfAborted();
-    headers[csrf.headerName] = csrf.token;
-  }
-  try {
-    return await send<T>(path, options, headers);
+    if (method === 'GET') return await send<T>(path, options);
+    return await sendMutation<T>(path, options, premise);
   } catch (error) {
     if (
       error instanceof ApiError &&
@@ -160,10 +192,50 @@ async function sendWithCsrf<T>(path: string, options: RequestOptions, mutating: 
       error.code === 'UNAUTHENTICATED' &&
       options.reportUnauthenticated !== false
     ) {
-      authHooks?.onUnauthenticated();
+      // 요청을 시작한 세대의 만료로만 알린다. 그사이 다른 계정으로 바뀌었으면 무시된다.
+      authHooks?.onSessionObserved(null, premise.generation);
     }
     throw error;
   }
+}
+
+async function sendMutation<T>(path: string, options: RequestOptions, premise: AuthSnapshot): Promise<T> {
+  const first = await tokenFor(premise, options);
+  try {
+    return await send<T>(path, options, { [first.headerName]: first.token });
+  } catch (error) {
+    if (!(error instanceof ApiError && error.code === 'INVALID_CSRF_TOKEN')) throw error;
+    discardCsrfToken(first);
+    let retry: CsrfToken;
+    try {
+      retry = await tokenFor(premise, options);
+    } catch (reason) {
+      // 계정이 바뀌었거나 세션이 끝났으면 다시 보내지 않고 서버의 거부를 그대로 전달한다.
+      if (reason instanceof ApiError && (reason.code === 'ACCOUNT_CHANGED' || reason.code === 'UNAUTHENTICATED')) throw error;
+      throw reason;
+    }
+    try {
+      return await send<T>(path, options, { [retry.headerName]: retry.token });
+    } catch (again) {
+      if (again instanceof ApiError && again.code === 'INVALID_CSRF_TOKEN') {
+        // 같은 회원으로 확인한 토큰도 거부됨: 확인과 전송 사이에 세션이 바뀐 경우. 더 보내지 않고 상태를 다시 확인한다.
+        discardCsrfToken(retry);
+        if (!options.anyAccount) authHooks?.revalidate();
+      }
+      throw again;
+    }
+  }
+}
+
+/** 요청 전제(시작 시점의 회원·인증 세대)에 맞는 토큰. 맞지 않으면 보내지 않는다. */
+async function tokenFor(premise: AuthSnapshot, options: RequestOptions): Promise<CsrfToken> {
+  const token = await ensureCsrfToken();
+  options.signal?.throwIfAborted();
+  if (options.anyAccount) return token;
+  if (token.ownerId !== premise.memberId) throw token.ownerId === null ? sessionEnded() : accountChanged();
+  // 이 탭에서 로그인·로그아웃했거나 다른 계정이 확인돼 인증 세대가 바뀌었으면 시작할 때의 전제가 무효다.
+  if (snapshot().generation !== premise.generation) throw accountChanged();
+  return token;
 }
 
 async function send<T>(path: string, options: RequestOptions, extraHeaders: Record<string, string> = {}): Promise<T> {
