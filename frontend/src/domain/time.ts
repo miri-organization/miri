@@ -11,6 +11,8 @@
  * Mock 화면은 기존 `format.ts`(고정 데모 시각)를 계속 쓴다.
  */
 
+import type { RecruitmentStatus } from './types';
+
 export const SEOUL_TIME_ZONE = 'Asia/Seoul';
 const SEOUL_OFFSET_MS = 9 * 60 * 60_000;
 const MINUTE_MS = 60_000;
@@ -93,6 +95,11 @@ export function addHours(at: Date | string, hours: number) {
 /** 남은 분(올림). 지났으면 0 이하 */
 export function minutesLeft(at: Date | string, now: Date) {
   return Math.ceil((new Date(at).getTime() - now.getTime()) / MINUTE_MS);
+}
+
+/** 마감 시각이 지났지만 마지막 서버 응답은 OPEN이다. */
+export function needsDeadlineCheck(r: { status: RecruitmentStatus; deadlineAt: string }, now: Date) {
+  return r.status === 'OPEN' && Date.parse(r.deadlineAt) <= now.getTime();
 }
 
 export function remainText(at: Date | string, now: Date) {

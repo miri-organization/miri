@@ -8,7 +8,8 @@ import { AuthRecovery } from '../auth/routes';
 import { MobileHeader } from '../components/AppShell';
 import { Icon } from '../components/Icon';
 import { RecruitmentCard } from '../components/RecruitmentCard';
-import { Button } from '../components/ui';
+import { Button, Callout } from '../components/ui';
+import { needsDeadlineCheck } from '../domain/time';
 import L from './layout.module.css';
 import s from './BoardPage.module.css';
 
@@ -97,7 +98,6 @@ type PagedList = ReturnType<typeof usePagedRecruitments>;
 
 export function BoardPage() {
   const { state: auth } = useAuth();
-  const now = useNow();
   const [reloadKey, setReloadKey] = useState(0);
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
   const open = usePagedRecruitments('open', reloadKey);
@@ -106,9 +106,11 @@ export function BoardPage() {
   // 보이는 모집 중 가장 먼저 마감되는 시각이 지나면 두 목록을 다시 읽는다(시간 마감은 서버가 판단).
   // 이미 지난 마감의 OPEN 응답(늦게 도착한 응답 등)이면 제한된 횟수만 다시 확인한다.
   const nextDeadline = open.items.reduce<string | null>(
-    (min, r) => (min === null || r.deadlineAt < min ? r.deadlineAt : min),
+    (min, r) => (r.status === 'OPEN' && (min === null || r.deadlineAt < min) ? r.deadlineAt : min),
     null,
   );
+  const now = useNow(undefined, nextDeadline);
+  const deadlinePending = open.items.some((r) => needsDeadlineCheck(r, now));
   useAt(nextDeadline, reload, open.items);
   // 다른 탭·다른 사람의 변경(수동 마감 등)은 탭으로 돌아올 때 반영한다.
   useOnVisible(reload);
@@ -143,8 +145,19 @@ export function BoardPage() {
 
         <section aria-labelledby="open-h">
           <h2 id="open-h" className={s.groupTitle}>
-            지금 모집 중 {!open.loading && !(open.error && open.items.length === 0) && <span>{countLabel(open)}</span>}
+            지금 모집 중 {!deadlinePending && !open.loading && !(open.error && open.items.length === 0) && <span>{countLabel(open)}</span>}
           </h2>
+          {deadlinePending && (
+            <div className={s.notice}>
+              <Callout tone="warn" icon="clock" title="마감 상태를 확인해 주세요" action={
+                <Button variant="secondary" onClick={reload} disabled={open.loading || ongoing.loading}>
+                  모집 상태 다시 조회
+                </Button>
+              }>
+                예정된 마감 시각이 지난 모집이 있어요.
+              </Callout>
+            </div>
+          )}
           <ListBody
             list={open}
             now={now}

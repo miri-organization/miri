@@ -99,14 +99,20 @@ export function useOnVisible(callback: (() => void) | undefined) {
   }, [enabled]);
 }
 
-/** 현재 시각. `intervalMs`마다 다시 그린다(남은 시간 표시용) */
-export function useNow(intervalMs = 30_000) {
+/** 현재 시각. 남은 시간과 마감 경계에서 화면을 갱신한다. */
+export function useNow(intervalMs = 30_000, updateAt?: string | null) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), intervalMs);
-    return () => window.clearInterval(timer);
-  }, [intervalMs]);
-  return now;
+    const refresh = () => setNow(new Date());
+    const timer = window.setInterval(refresh, intervalMs);
+    const wait = updateAt ? Date.parse(updateAt) - Date.now() : 0;
+    const boundary = wait > 0 ? window.setTimeout(refresh, wait) : undefined;
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(boundary);
+    };
+  }, [intervalMs, updateAt]);
+  return updateAt ? new Date() : now;
 }
 
 /** 이미 지난 시각에 대해 다시 확인하는 최대 횟수 */

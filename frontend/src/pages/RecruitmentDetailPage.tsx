@@ -20,7 +20,7 @@ import { Badge, CapacityMeter, StatusChip, StepProgress, TimePair } from '../com
 import { useToast } from '../components/toast';
 import { Button, Callout, Field, InfoRow, Section } from '../components/ui';
 import { STATUS_LABEL } from '../domain/labels';
-import { addHours, isHm, hmSeoul, minutesLeft, nextOccurrence, remainText, SOON_MINUTES, toSeoulIso, whenSeoul } from '../domain/time';
+import { addHours, isHm, hmSeoul, minutesLeft, needsDeadlineCheck, nextOccurrence, remainText, SOON_MINUTES, toSeoulIso, whenSeoul } from '../domain/time';
 import type { RecruitmentStatus, Role } from '../domain/types';
 import { NotFoundPage } from './NotFoundPage';
 import L from './layout.module.css';
@@ -64,16 +64,22 @@ function RecruitmentDetailRoute({ id }: { id: number }) {
 
 function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: ConfirmedAuth; authAttempts: RefObject<number> }) {
   const { showToast } = useToast();
-  const now = useNow();
   const [sheet, setSheet] = useState<SheetKind>(null);
   // 접속자가 바뀌면 위의 key로 이전 회원의 상세와 시트를 버리고 다시 읽는다.
   // 다른 사람·다른 탭의 변경(수동 마감 등)은 탭으로 돌아올 때 반영한다.
   const query = useApiQuery((signal) => fetchRecruitment(id, signal), [id], { refetchOnVisible: true });
   const r = query.data;
+  const deadline = r?.status === 'OPEN' ? r.deadlineAt : null;
+  const now = useNow(undefined, deadline);
+  const deadlinePending = r ? needsDeadlineCheck(r, now) : false;
   // 화면을 연 채 마감 시각이 지나면 서버의 논리 상태를 다시 읽는다.
   // 마감 전에 출발한 OPEN 응답이 마감 뒤에 도착해도 제한된 횟수만 다시 확인한다.
-  useAt(r?.status === 'OPEN' ? r.deadlineAt : null, query.reload, r);
+  useAt(deadline, query.reload, r);
   const reconciling = useAuthReconcile(query, auth, authAttempts);
+
+  useEffect(() => {
+    if (deadlinePending && sheet && sheet !== 'cancel') setSheet(null);
+  }, [deadlinePending, sheet]);
 
   if (reconciling) return <AuthPending title="모집 상세" back="/" />;
   if (!r) {
@@ -116,15 +122,15 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
 
   return (
     <>
-      <MobileHeader back="/" title={STATUS_LABEL[status]} />
+      <MobileHeader back="/" title={deadlinePending ? '마감 상태 확인' : STATUS_LABEL[status]} />
       <div className={`${L.page} ${L.detail}`}>
         <div className={`${L.split} ${resultFirst ? L.asideLast : ''}`}>
           {/* ── 머리: 제목과 진행 단계 ── */}
           <div className={L.splitHead}>
             <header className={s.head}>
               <div className={s.flags}>
-                <StatusChip status={status} />
-                {soon ? <Badge tone="soon">마감 임박</Badge> : status === 'OPEN' && full ? <Badge tone="full">정원 도달</Badge> : null}
+                {deadlinePending ? <Badge tone="soon">확인 필요</Badge> : <StatusChip status={status} />}
+                {!deadlinePending && (soon ? <Badge tone="soon">마감 임박</Badge> : status === 'OPEN' && full ? <Badge tone="full">정원 도달</Badge> : null)}
                 {role === 'HOST' && <Badge tone="mine">내가 담당</Badge>}
                 {role === 'PARTICIPANT' && <Badge tone="mine">참여 중</Badge>}
               </div>
@@ -135,20 +141,30 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
                 {whenSeoul(r.createdAt, now)} 작성
               </p>
             </header>
-            <div className={s.runCard}>
-              <StepProgress status={status} cancelledFrom={cancelledFrom} caption={runCaption(r, role, now)} />
-            </div>
+            {deadlinePending ? (
+              <Callout tone="warn" icon="clock" title="마감 상태를 확인해 주세요" action={
+                <Button variant="secondary" onClick={query.reload} disabled={query.loading} aria-busy={query.loading}>
+                  모집 상태 다시 조회
+                </Button>
+              }>
+                {query.error ? errorMessage(query.error) : '예정된 마감 시각이 지났어요.'}
+              </Callout>
+            ) : (
+              <div className={s.runCard}>
+                <StepProgress status={status} cancelledFrom={cancelledFrom} caption={runCaption(r, role, now)} />
+              </div>
+            )}
           </div>
 
           {/* ── 요약 패널 (PC 오른쪽 고정) ── */}
           <aside className={L.splitAside}>
-            <SummaryPanel r={r} now={now} />
-            <DetailActions r={r} role={role} full={full} onOpen={setSheet} />
+            <SummaryPanel r={r} now={now} deadlinePending={deadlinePending} />
+            <DetailActions r={r} role={role} full={full} deadlinePending={deadlinePending} onOpen={setSheet} />
           </aside>
 
           {/* ── 본문: 역할별 섹션 ── */}
           <div className={L.splitBody}>
-            <RoleSections r={r} role={role} now={now} onOpen={setSheet} onUpdated={onUpdated} onStale={query.reload} />
+            <RoleSections r={r} role={role} now={now} deadlinePending={deadlinePending} onOpen={setSheet} onUpdated={onUpdated} onStale={query.reload} />
           </div>
         </div>
       </div>
@@ -156,7 +172,7 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
       <ActionSheets
         // 열 때마다 입력값(취소 사유, 복귀 시각)을 최신 상세로 다시 시작한다.
         key={`${sheet ?? 'none'}-${r.expectedReturnAt}`}
-        kind={sheet}
+        kind={deadlinePending && sheet !== 'cancel' ? null : sheet}
         onClose={() => setSheet(null)}
         r={r}
         now={now}
@@ -225,24 +241,24 @@ function runCaption(r: RecruitmentDetail, role: Role, now: Date): string {
 }
 
 // ── 요약 패널 ──────────────────────────────────────
-function SummaryPanel({ r, now }: { r: RecruitmentDetail; now: Date }) {
+function SummaryPanel({ r, now, deadlinePending }: { r: RecruitmentDetail; now: Date; deadlinePending: boolean }) {
   const open = r.status === 'OPEN';
   return (
     <div className={s.summary}>
       <div className={s.sumCap}>
         <CapacityMeter ordered={r.orderedQuantity} max={r.maxQuantity} size="lg" lead={open ? undefined : '주문 수량 확정'} />
-        {open && r.remainingQuantity <= 0 && <p className={s.sumCapText}>수량을 줄이는 수정은 할 수 있어요.</p>}
+        {open && !deadlinePending && r.remainingQuantity <= 0 && <p className={s.sumCapText}>수량을 줄이는 수정은 할 수 있어요.</p>}
       </div>
       <div className={s.sumTimes}>
         {/* 마감 후에는 실제 마감 시각(수동 마감은 closedAt, 시간 마감은 deadlineAt과 같음)을 보여 준다. */}
         <TimePair
           deadline={whenSeoul(open ? r.deadlineAt : (r.closedAt ?? r.deadlineAt), now)}
-          deadlineLabel={open ? '모집 마감' : '마감'}
+          deadlineLabel={deadlinePending ? '예정 마감' : open ? '모집 마감' : '마감'}
           back={whenSeoul(r.expectedReturnAt, now)}
           size="lg"
           muted={!open}
         />
-        {open && (
+        {open && !deadlinePending && (
           <p className={s.sumLeft}>
             <Icon name="clock" size={15} /> 마감까지 {remainText(r.deadlineAt, now)}
           </p>
@@ -262,12 +278,18 @@ function SummaryPanel({ r, now }: { r: RecruitmentDetail; now: Date }) {
 }
 
 // ── 핵심 행동 ─────────────────────────────────────
-function DetailActions({ r, role, full, onOpen }: { r: RecruitmentDetail; role: Role; full: boolean; onOpen: (k: SheetKind) => void }) {
+function DetailActions({ r, role, full, deadlinePending, onOpen }: {
+  r: RecruitmentDetail;
+  role: Role;
+  full: boolean;
+  deadlinePending: boolean;
+  onOpen: (k: SheetKind) => void;
+}) {
   const st = r.status;
   if (role === 'GUEST') {
     return st === 'OPEN' ? (
       <ActionBar note="주문은 로그인한 회원만 할 수 있어요.">
-        <Button to={`/login?next=${encodeURIComponent(`/r/${r.recruitmentId}`)}`} size="lg" block>
+        <Button to={deadlinePending ? undefined : `/login?next=${encodeURIComponent(`/r/${r.recruitmentId}`)}`} size="lg" block disabled={deadlinePending}>
           로그인하고 주문하기
         </Button>
       </ActionBar>
@@ -288,7 +310,7 @@ function DetailActions({ r, role, full, onOpen }: { r: RecruitmentDetail; role: 
           </Button>
         </ActionBar>
       );
-    const blocked = full || !r.cafe.active;
+    const blocked = deadlinePending || full || !r.cafe.active;
     return (
       <ActionBar note={!r.cafe.active ? '판매가 중단된 카페라 새로 주문할 수 없어요.' : full ? '정원이 다 차서 새로 참여할 수 없어요.' : undefined}>
         <Button size="lg" block icon="plus" disabled={blocked} onClick={() => onOpen('order')}>
@@ -301,10 +323,10 @@ function DetailActions({ r, role, full, onOpen }: { r: RecruitmentDetail; role: 
     if (st === 'OPEN')
       return (
         <ActionBar>
-          <Button size="lg" variant="secondary" onClick={() => onOpen('withdraw')}>
+          <Button size="lg" variant="secondary" disabled={deadlinePending} onClick={() => onOpen('withdraw')}>
             철회
           </Button>
-          <Button size="lg" icon="edit" onClick={() => onOpen('order')}>
+          <Button size="lg" icon="edit" disabled={deadlinePending} onClick={() => onOpen('order')}>
             내 주문 수정
           </Button>
         </ActionBar>
@@ -327,7 +349,7 @@ function DetailActions({ r, role, full, onOpen }: { r: RecruitmentDetail; role: 
           <Button size="lg" variant="secondary" onClick={() => onOpen('cancel')}>
             취소
           </Button>
-          <Button size="lg" onClick={() => onOpen('close')}>
+          <Button size="lg" disabled={deadlinePending} onClick={() => onOpen('close')}>
             지금 마감하기
           </Button>
         </ActionBar>
@@ -370,12 +392,13 @@ interface SectionProps {
   r: RecruitmentDetail;
   role: Role;
   now: Date;
+  deadlinePending: boolean;
   onOpen: (k: SheetKind) => void;
   onUpdated: (next: RecruitmentDetail, message: string) => void;
   onStale: () => void;
 }
 
-function RoleSections({ r, role, now, onOpen, onUpdated, onStale }: SectionProps) {
+function RoleSections({ r, role, now, deadlinePending, onOpen, onUpdated, onStale }: SectionProps) {
   const st = r.status;
 
   if (role === 'GUEST' || role === 'MEMBER') {
@@ -449,13 +472,13 @@ function RoleSections({ r, role, now, onOpen, onUpdated, onStale }: SectionProps
           <div className={s.manage}>
             {st === 'OPEN' && (
               <>
-                <Button variant="ghost" icon="edit" to={`/new?edit=${r.recruitmentId}`}>
+                <Button variant="ghost" icon="edit" to={deadlinePending ? undefined : `/new?edit=${r.recruitmentId}`} disabled={deadlinePending}>
                   모집 정보 수정
                 </Button>
                 <p>다른 참여자가 있으면 픽업 장소는 바꿀 수 없고, 마감 시간은 늘리기만 할 수 있어요. 주문이 있으면 카페는 바꿀 수 없어요.</p>
               </>
             )}
-            <Button variant="ghost" icon="clock" onClick={() => onOpen('return')}>
+            <Button variant="ghost" icon="clock" disabled={deadlinePending} onClick={() => onOpen('return')}>
               예상 복귀 시각 변경
             </Button>
             <p>

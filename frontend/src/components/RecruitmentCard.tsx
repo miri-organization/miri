@@ -1,6 +1,6 @@
 import { Link } from 'react-router';
 import type { RecruitmentSummary } from '../api/recruitments';
-import { minutesLeft, remainText, SOON_MINUTES, urgencyOf, whenSeoul } from '../domain/time';
+import { minutesLeft, needsDeadlineCheck, remainText, SOON_MINUTES, urgencyOf, whenSeoul } from '../domain/time';
 import { Icon } from './Icon';
 import { Badge, CapacityMeter, StatusChip } from './status';
 import s from './RecruitmentCard.module.css';
@@ -11,6 +11,7 @@ import s from './RecruitmentCard.module.css';
  */
 export function RecruitmentCard({ r, now, mine }: { r: RecruitmentSummary; now: Date; mine?: string }) {
   const open = r.status === 'OPEN';
+  const deadlinePending = needsDeadlineCheck(r, now);
   const full = r.remainingQuantity <= 0;
   const left = minutesLeft(r.deadlineAt, now);
   const soon = open && left > 0 && left <= SOON_MINUTES;
@@ -19,10 +20,10 @@ export function RecruitmentCard({ r, now, mine }: { r: RecruitmentSummary; now: 
   return (
     <Link to={`/r/${r.recruitmentId}`} className={`${s.card} ${open ? '' : s.quiet}`}>
       <div className={s.head}>
-        <StatusChip status={r.status} size="sm" />
-        {soon ? <Badge tone="soon">마감 임박</Badge> : open && full ? <Badge tone="full">정원 도달</Badge> : null}
+        {deadlinePending ? <Badge tone="soon">마감 상태 확인 필요</Badge> : <StatusChip status={r.status} size="sm" />}
+        {!deadlinePending && (soon ? <Badge tone="soon">마감 임박</Badge> : open && full ? <Badge tone="full">정원 도달</Badge> : null)}
         {mine && <Badge tone="mine">{mine}</Badge>}
-        {open && (
+        {open && !deadlinePending && (
           <span className={`${s.left} ${urgency === 'urgent' ? s.leftUrgent : urgency === 'warn' ? s.leftWarn : ''}`}>
             {remainText(r.deadlineAt, now)}
           </span>
@@ -56,7 +57,7 @@ export function RecruitmentCard({ r, now, mine }: { r: RecruitmentSummary; now: 
             <>
               {/* 목록 응답에는 실제 마감 시각(closedAt)이 없으므로 마감 후에는 원래 정한 시각을 '예정 마감'으로 표시한다. */}
               <span>
-                {open ? '마감' : '예정 마감'} <b>{whenSeoul(r.deadlineAt, now)}</b>
+                {open && !deadlinePending ? '마감' : '예정 마감'} <b>{whenSeoul(r.deadlineAt, now)}</b>
               </span>
               <span>
                 복귀 <b>{whenSeoul(r.expectedReturnAt, now)}</b>
