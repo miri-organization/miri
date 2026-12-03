@@ -24,7 +24,7 @@ export function Brand({ size = 28 }: { size?: number }) {
 
 export function AppShell() {
   const { pathname } = useLocation();
-  const { state: auth, retry } = useAuth();
+  const { state: auth } = useAuth();
   const { toast } = useToast();
   const authPage = pathname === '/login' || pathname === '/signup';
 
@@ -60,10 +60,7 @@ export function AppShell() {
             </Link>
           ) : auth.status === 'error' ? (
             <div className={s.guest}>
-              <p>서버에 연결하지 못해 로그인 상태를 확인하지 못했어요.</p>
-              <button type="button" className={s.sideCta} onClick={retry}>
-                다시 시도
-              </button>
+              <p>로그인 상태를 확인하지 못했어요.</p>
             </div>
           ) : (
             <div className={s.guest}>

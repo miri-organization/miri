@@ -17,7 +17,7 @@ export type AuthState =
   | { status: 'restoring' }
   | { status: 'authenticated'; member: Member }
   | { status: 'guest' }
-  /** 서버에 연결하지 못해 로그인 여부를 확인하지 못함 */
+  /** 현재 세션의 로그인 여부를 확인하지 못함 */
   | { status: 'error' };
 
 interface AuthContextValue {
@@ -27,6 +27,8 @@ interface AuthContextValue {
   logout: () => Promise<void>;
   /** 로그인 상태를 다시 확인한다(확인 중 화면 표시) */
   retry: () => void;
+  /** 공개 상세와 세션 확인 결과가 계속 어긋나면 현재 인증을 보류한다. */
+  markUnverified: (observed: AuthState) => void;
   /**
    * 화면을 유지한 채 서버 세션을 다시 확인한다. 회원이 바뀌었으면(만료·다른 탭 전환) 상태를 갱신하고 true.
    * 서버 재시작·만료 뒤 공개 화면의 응답(viewerRole)과 셸이 어긋날 때, 보호 화면에 들어올 때 쓴다.
@@ -187,10 +189,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void check('initial');
   }, [check]);
 
+  const markUnverified = useCallback((observed: AuthState) => {
+    if (stateRef.current !== observed) return;
+    begin();
+    apply({ status: 'error' });
+  }, [apply, begin]);
+
   const revalidate = useCallback(async () => {
-    // 첫 복원 중이면 그 결과를 기다리면 된다.
-    if (stateRef.current.status === 'restoring') return false;
-    return check(stateRef.current.status === 'error' ? 'initial' : 'background');
+    const status = stateRef.current.status;
+    if (status === 'restoring' || status === 'error') return false;
+    return check('background');
   }, [check]);
 
   const isStale = useCallback((maxAgeMs: number) => Date.now() - lastChecked.current > maxAgeMs, []);
@@ -201,15 +209,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       snapshot: () => ({ memberId: memberIdOf(stateRef.current) ?? null, generation: generation.current }),
       onSessionObserved: (member, gen) => {
         // 이전 세대에서 시작한 요청의 응답(늦은 401 등)은 현재 회원을 바꾸지 않는다.
-        if (gen !== generation.current) return;
+        // 확인 실패 상태는 명시적인 재확인 또는 로그인으로 복구한다.
+        if (gen !== generation.current || stateRef.current.status === 'error') return;
         applyServerMember(member);
       },
       revalidate: () => {
-        void check('background');
+        void revalidate();
       },
     });
     return () => setAuthHooks(null);
-  }, [applyServerMember, check]);
+  }, [applyServerMember, revalidate]);
 
   // 새로고침·첫 진입 시 세션 복원
   useEffect(() => {
@@ -221,13 +230,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState !== 'visible') return;
-      const status = stateRef.current.status;
-      if (status === 'restoring' || Date.now() - lastChecked.current < REVALIDATE_INTERVAL_MS) return;
-      void check(status === 'error' ? 'initial' : 'background');
+      if (Date.now() - lastChecked.current < REVALIDATE_INTERVAL_MS) return;
+      void revalidate();
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [check]);
+  }, [revalidate]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -236,10 +244,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       logout,
       retry,
+      markUnverified,
       revalidate,
       isStale,
     }),
-    [state, login, logout, retry, revalidate, isStale],
+    [state, login, logout, retry, markUnverified, revalidate, isStale],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

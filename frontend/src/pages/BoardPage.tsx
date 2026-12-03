@@ -4,6 +4,7 @@ import { errorMessage, isAbortError } from '../api/client';
 import { fetchRecruitments, type RecruitmentScope, type RecruitmentSummary } from '../api/recruitments';
 import { useAt, useNow, useOnVisible } from '../api/useApiQuery';
 import { useAuth } from '../auth/AuthContext';
+import { AuthRecovery } from '../auth/routes';
 import { MobileHeader } from '../components/AppShell';
 import { Icon } from '../components/Icon';
 import { RecruitmentCard } from '../components/RecruitmentCard';
@@ -137,6 +138,8 @@ export function BoardPage() {
             </Button>
           </span>
         </header>
+
+        {auth.status === 'error' && <div className={s.notice}><AuthRecovery /></div>}
 
         <section aria-labelledby="open-h">
           <h2 id="open-h" className={s.groupTitle}>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useParams } from 'react-router';
 import { ApiError, errorMessage, isAccountChanged } from '../api/client';
 import {
@@ -10,8 +10,9 @@ import {
   saveNotice,
   type RecruitmentDetail,
 } from '../api/recruitments';
-import { useApiQuery, useAt, useNow } from '../api/useApiQuery';
-import { useAuth } from '../auth/AuthContext';
+import { useApiQuery, useAt, useNow, type QueryState } from '../api/useApiQuery';
+import { useAuth, type AuthState } from '../auth/AuthContext';
+import { AuthPending, AuthRecovery } from '../auth/routes';
 import { ActionBar, MobileHeader } from '../components/AppShell';
 import { Icon } from '../components/Icon';
 import { Sheet } from '../components/Sheet';
@@ -37,34 +38,51 @@ const isActive = (st: RecruitmentStatus) => st !== 'COMPLETED' && st !== 'CANCEL
 export function RecruitmentDetailPage() {
   const { id: param } = useParams();
   const id = parseRecruitmentId(param);
-  const { member, state: auth, revalidate } = useAuth();
+  if (id === null) return <NotFoundPage />;
+  return <RecruitmentDetailRoute key={id} id={id} />;
+}
+
+type ConfirmedAuth = Extract<AuthState, { status: 'authenticated' | 'guest' }>;
+
+function RecruitmentDetailRoute({ id }: { id: number }) {
+  const { state: auth } = useAuth();
+  // 회원이 바뀌어 상세를 새로 읽더라도 같은 모집의 재확인 횟수는 유지한다.
+  const authAttempts = useRef(0);
+  if (auth.status === 'restoring') return <AuthPending title="모집 상세" back="/" />;
+  if (auth.status === 'error') {
+    return (
+      <>
+        <MobileHeader back="/" title="모집 상세" />
+        <div className={`${L.page} ${L.narrow}`}>
+          <AuthRecovery />
+        </div>
+      </>
+    );
+  }
+  return <RecruitmentDetailView key={auth.status === 'authenticated' ? auth.member.memberId : 'guest'} id={id} auth={auth} authAttempts={authAttempts} />;
+}
+
+function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: ConfirmedAuth; authAttempts: RefObject<number> }) {
   const { showToast } = useToast();
   const now = useNow();
   const [sheet, setSheet] = useState<SheetKind>(null);
-  // 접속자에 따라 viewerRole·공지·취소 사유가 달라지므로 회원이 바뀌면 다시 읽는다.
+  // 접속자가 바뀌면 위의 key로 이전 회원의 상세와 시트를 버리고 다시 읽는다.
   // 다른 사람·다른 탭의 변경(수동 마감 등)은 탭으로 돌아올 때 반영한다.
-  const query = useApiQuery(
-    (signal) => (id === null ? Promise.reject(new ApiError(404, 'RECRUITMENT_NOT_FOUND', '')) : fetchRecruitment(id, signal)),
-    [id, member?.memberId ?? null],
-    { refetchOnVisible: true },
-  );
+  const query = useApiQuery((signal) => fetchRecruitment(id, signal), [id], { refetchOnVisible: true });
   const r = query.data;
   // 화면을 연 채 마감 시각이 지나면 서버의 논리 상태를 다시 읽는다.
   // 마감 전에 출발한 OPEN 응답이 마감 뒤에 도착해도 제한된 횟수만 다시 확인한다.
   useAt(r?.status === 'OPEN' ? r.deadlineAt : null, query.reload, r);
-  const reconciling = useAuthReconcile(r, auth.status, revalidate, query.reload);
+  const reconciling = useAuthReconcile(query, auth, authAttempts);
 
-  if (!r || reconciling) {
+  if (reconciling) return <AuthPending title="모집 상세" back="/" />;
+  if (!r) {
     if (query.error instanceof ApiError && query.error.code === 'RECRUITMENT_NOT_FOUND') return <NotFoundPage />;
     return (
       <>
         <MobileHeader back="/" title="모집 상세" />
         <div className={`${L.page} ${L.narrow}`}>
-          {reconciling ? (
-            <div className={L.empty} role="status">
-              <p>로그인 상태를 확인하고 있어요</p>
-            </div>
-          ) : query.error ? (
+          {query.error ? (
             <div className={L.empty}>
               <Icon name="alert" size={28} />
               <h2>모집을 불러오지 못했어요</h2>
@@ -156,27 +174,25 @@ const RECONCILE_LIMIT = 2;
 /**
  * 공개 상세의 viewerRole과 인증 셸이 어긋나면(서버 재시작·세션 만료·다른 탭 전환) 세션을 다시 확인한다.
  * 회원이 바뀌면 인증 셸이 갱신되고 상세도 새 회원으로 다시 읽힌다(F-2 인증 세대·계정 경계 유지).
- * 바뀌지 않았으면 상세를 한 번 더 읽는다. 같은 화면에서 최대 두 번까지만 시도해 반복 조회를 막는다.
- * 확인하는 동안 true(어긋난 화면을 잠시 보여 주지 않는다).
+ * 바뀌지 않았으면 상세를 한 번 더 읽는다. 두 번째 확인 뒤에도 어긋나면 인증 확인 실패로 전환한다.
  */
 function useAuthReconcile(
-  r: RecruitmentDetail | undefined,
-  authStatus: string,
-  revalidate: () => Promise<boolean>,
-  reload: () => void,
+  { data: r, loading, error, reload }: QueryState<RecruitmentDetail>,
+  auth: ConfirmedAuth,
+  tries: RefObject<number>,
 ) {
+  const { revalidate, markUnverified } = useAuth();
   const [pending, setPending] = useState(false);
-  const tries = useRef(0);
   const handled = useRef<RecruitmentDetail | null>(null);
-  const shellKnown = authStatus === 'authenticated' || authStatus === 'guest';
-  const mismatch = Boolean(r) && shellKnown && (r!.viewerRole === 'GUEST') !== (authStatus === 'guest');
+  const mismatch = Boolean(r && (r.viewerRole === 'GUEST') !== (auth.status === 'guest'));
 
   useEffect(() => {
-    tries.current = 0;
-  }, [r?.recruitmentId]);
-
-  useEffect(() => {
-    if (!mismatch || !r || handled.current === r || tries.current >= RECONCILE_LIMIT) return;
+    if (!r || !mismatch || loading || pending) return;
+    if (tries.current >= RECONCILE_LIMIT) {
+      if (handled.current !== r || error) markUnverified(auth);
+      return;
+    }
+    if (handled.current === r && !error) return;
     handled.current = r;
     tries.current += 1;
     setPending(true);
@@ -186,9 +202,9 @@ function useAuthReconcile(
         if (!changed) reload();
       })
       .finally(() => setPending(false));
-  }, [mismatch, r, revalidate, reload]);
+  }, [auth, error, loading, markUnverified, mismatch, pending, r, reload, revalidate, tries]);
 
-  return mismatch && (pending || (handled.current !== r && tries.current < RECONCILE_LIMIT));
+  return mismatch;
 }
 
 function runCaption(r: RecruitmentDetail, role: Role, now: Date): string {

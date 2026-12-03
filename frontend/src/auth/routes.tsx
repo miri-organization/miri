@@ -17,7 +17,7 @@ const ENTRY_CHECK_MAX_AGE_MS = 10_000;
  * 상세 권한(HOST 등)은 각 화면이 서버 응답의 viewerRole로 판단한다.
  */
 export function RequireAuth({ title, message, children }: { title: string; message: string; children: ReactNode }) {
-  const { state, retry, revalidate, isStale } = useAuth();
+  const { state, revalidate, isStale } = useAuth();
   const { key } = useLocation();
   const [verifying, setVerifying] = useState(() => state.status === 'authenticated' && isStale(ENTRY_CHECK_MAX_AGE_MS));
 
@@ -43,20 +43,28 @@ export function RequireAuth({ title, message, children }: { title: string; messa
       <>
         <MobileHeader title={title} />
         <div className={`${L.page} ${L.narrow}`}>
-          <div className={L.empty}>
-            <Icon name="alert" size={28} />
-            <h2>로그인 상태를 확인하지 못했어요</h2>
-            <p>서버에 연결하지 못했어요. 네트워크 상태를 확인하고 다시 시도해 주세요.</p>
-            <Button variant="secondary" onClick={retry}>
-              다시 시도
-            </Button>
-          </div>
+          <AuthRecovery />
         </div>
       </>
     );
   }
   if (state.status === 'guest') return <LoginRequired title={title} message={message} />;
   return <>{children}</>;
+}
+
+export function AuthRecovery() {
+  const { retry } = useAuth();
+  const { pathname, search, hash } = useLocation();
+  const next = encodeURIComponent(pathname + search + hash);
+  return (
+    <div className={L.empty}>
+      <Icon name="alert" size={28} />
+      <h2><span role="alert">로그인 상태를 확인하지 못했어요</span></h2>
+      <p>로그인 상태를 다시 확인하거나 로그인해 주세요.</p>
+      <Button variant="secondary" onClick={retry}>다시 시도</Button>
+      <Button to={`/login?next=${next}`}>로그인</Button>
+    </div>
+  );
 }
 
 /**
@@ -73,10 +81,10 @@ export function GuestOnly({ title, children }: { title: string; children: ReactN
   return <>{children}</>;
 }
 
-function AuthPending({ title }: { title: string }) {
+export function AuthPending({ title, back }: { title: string; back?: string }) {
   return (
     <>
-      <MobileHeader title={title} />
+      <MobileHeader title={title} back={back} />
       <div className={`${L.page} ${L.narrow}`}>
         <div className={L.empty} role="status">
           <Icon name="clock" size={28} />
