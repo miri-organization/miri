@@ -152,14 +152,12 @@ function RecruitmentForm({ target, onConflict }: { target?: RecruitmentDetail; o
   const cafeLocked = editing && ordered > 0;
 
   // 마감은 현재 이후의 가장 가까운 HH:MM, 복귀는 마감 이후의 가장 가까운 HH:MM.
-  // 손대지 않은 값은 기준값(수정은 서버 원본)을 그대로 보낸다.
+  // 손대지 않은 값은 기준값을 그대로 쓴다. 수정에서 복귀를 손대지 않으면 마감만 바꿔도 서버 원본(날짜·초 포함)을 유지하고,
+  // 새 마감과 맞지 않으면 옮기지 않고 다시 정하도록 안내한다. 작성에서는 복귀가 마감을 따라간다.
   const deadlineAt = !deadlineTouched ? baseline.deadline : isHm(deadlineHm) ? nextOccurrence(deadlineHm, now) : null;
-  const backAt =
-    !backTouched && !deadlineTouched
-      ? baseline.back
-      : deadlineAt && isHm(backHm)
-        ? nextOccurrence(backHm, deadlineAt)
-        : null;
+  const keepOriginalBack = !backTouched && (editing || !deadlineTouched);
+  const backAt = keepOriginalBack ? baseline.back : deadlineAt && isHm(backHm) ? nextOccurrence(backHm, deadlineAt) : null;
+  const backConflictHint = editing && !backTouched ? ' 마감 시각을 바꿨다면 예상 복귀 시각도 다시 정해 주세요.' : '';
 
   const local: FieldErrors = {};
   if (!title.trim()) local.title = '제목을 입력해 주세요';
@@ -171,8 +169,8 @@ function RecruitmentForm({ target, onConflict }: { target?: RecruitmentDetail; o
   else if (deadlineAt.getTime() <= now.getTime()) local.deadline = '마감 시각이 지났어요. 다시 정해 주세요';
   else if (deadlineAt.getTime() > addHours(now, 24).getTime()) local.deadline = '마감은 지금부터 24시간 안으로 정해 주세요';
   if (!backAt) local.back = '예상 복귀 시각을 입력해 주세요';
-  else if (deadlineAt && backAt.getTime() <= deadlineAt.getTime()) local.back = '복귀 시각은 마감 시각보다 뒤여야 해요';
-  else if (deadlineAt && backAt.getTime() > addHours(deadlineAt, 24).getTime()) local.back = '복귀는 마감부터 24시간 안으로 정해 주세요';
+  else if (deadlineAt && backAt.getTime() <= deadlineAt.getTime()) local.back = `복귀 시각은 마감 시각보다 뒤여야 해요.${backConflictHint}`;
+  else if (deadlineAt && backAt.getTime() > addHours(deadlineAt, 24).getTime()) local.back = `복귀는 마감부터 24시간 안으로 정해 주세요.${backConflictHint}`;
 
   // 입력 중에는 시각 오류만 바로 보여 주고, 나머지는 제출을 시도한 뒤 보여 준다.
   const shown = (key: FieldKey) => serverErrors[key] ?? (tried || key === 'deadline' || key === 'back' ? local[key] : undefined);
@@ -192,7 +190,7 @@ function RecruitmentForm({ target, onConflict }: { target?: RecruitmentDetail; o
       pickupPlace: place.trim(),
       // 손대지 않은 원본 값은 서버 값 그대로 보낸다(날짜·오프셋 보존).
       deadlineAt: target && !deadlineTouched ? target.deadlineAt : toSeoulIso(deadlineAt),
-      expectedReturnAt: target && !deadlineTouched && !backTouched ? target.expectedReturnAt : toSeoulIso(backAt),
+      expectedReturnAt: target && !backTouched ? target.expectedReturnAt : toSeoulIso(backAt),
       maxQuantity: max,
     };
 
