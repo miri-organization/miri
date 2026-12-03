@@ -24,7 +24,7 @@ export function Brand({ size = 28 }: { size?: number }) {
 
 export function AppShell() {
   const { pathname } = useLocation();
-  const { state: auth } = useAuth();
+  const { state: auth, session } = useAuth();
   const { toast } = useToast();
   const authPage = pathname === '/login' || pathname === '/signup';
 
@@ -48,7 +48,7 @@ export function AppShell() {
         </nav>
         {/* 하단: 사용자 정보 (향후 테마 설정 자리 포함) */}
         <div className={s.sideBottom}>
-          {auth.status === 'restoring' ? null : auth.status === 'authenticated' ? (
+          {!session && auth.status !== 'error' ? null : auth.status === 'authenticated' ? (
             <Link to="/me" className={s.me}>
               <span className={s.avatar} aria-hidden>
                 {auth.member.nickname.slice(0, 1)}

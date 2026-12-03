@@ -16,8 +16,9 @@ const newLine = (key: number): OrderDraftLine => ({ key, menuId: null, menuName:
 const orderVersion = (order: MyOrder | null) => order?.items.map(({ orderItemId, quantity }) => `${orderItemId}:${quantity}`).join(',') ?? '';
 
 export function OrderSheet({
-  cafe, order, orderedQuantity, maxQuantity, blocked, onClose, onWithdraw, onSubmit,
+  open, cafe, order, orderedQuantity, maxQuantity, blocked, onClose, onWithdraw, onSubmit,
 }: {
+  open: boolean;
   cafe: { cafeId: number; name: string; active: boolean };
   order: MyOrder | null;
   orderedQuantity: number;
@@ -33,7 +34,7 @@ export function OrderSheet({
     ...newLine(key), menuId: item.menuId, menuName: item.menuName, quantity: item.quantity,
     optionIds: item.options.map((option) => option.optionId),
   })) ?? [newLine(0)]);
-  const catalog = useApiQuery((signal) => fetchCafeMenus(cafe.cafeId, signal), [cafe.cafeId], { enabled: cafe.active });
+  const catalog = useApiQuery((signal) => fetchCafeMenus(cafe.cafeId, signal), [cafe.cafeId], { enabled: open && cafe.active });
   const menus = catalog.error ? [] : catalog.data?.categories.flatMap((category) => category.menus.map((menu) => ({ ...menu, category: category.name }))) ?? [];
   const [busy, setBusy] = useState(false);
   const [catalogVersion, setCatalogVersion] = useState(0);
@@ -75,7 +76,7 @@ export function OrderSheet({
   };
 
   return (
-    <Sheet open onClose={() => { if (!inFlight.current) onClose(); }} title={original ? '내 주문 수정' : '주문 담기'}
+    <Sheet open={open} onClose={() => { if (!inFlight.current) onClose(); }} title={original ? '내 주문 수정' : '주문 담기'}
       subtitle={`${cafe.name} 메뉴를 골라 주세요.`}
       footer={
         <div className={s.footer}>

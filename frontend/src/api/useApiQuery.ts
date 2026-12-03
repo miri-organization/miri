@@ -1,5 +1,6 @@
 /** 화면 단위 조회 훅. fetch·React 기본 기능만 사용한다. 이후 화면(F-4~F-6)도 같은 훅을 쓴다. */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ConfirmedSession } from '../auth/AuthContext';
 import { isAbortError } from './client';
 
 export interface QueryState<T> {
@@ -16,6 +17,8 @@ export interface QueryState<T> {
 }
 
 export interface QueryOptions {
+  /** 회원별 조회는 확인된 세션을 전달한다. null이면 조회와 응답 표시를 보류한다. */
+  session?: ConfirmedSession | null;
   /** 인증·역할이 확인된 화면에서만 조회한다 */
   enabled?: boolean;
   /** 탭으로 돌아오면 다시 읽는다(다른 사람·다른 탭의 변경 반영) */
@@ -25,16 +28,16 @@ export interface QueryOptions {
 /**
  * `deps`가 바뀌면 이전 요청을 취소하고 다시 읽는다.
  * 화면에 반영하는 응답은 "가장 최근에 시작한 조회"와 "그 뒤의 변경 결과"뿐이다.
- * 접속자에 따라 응답이 달라지는 조회(예: viewerRole)는 deps에 회원 ID를 넣는다.
+ * 접속자별 응답은 session으로 묶고 지난 세션에서 시작한 응답을 버린다.
  */
 export function useApiQuery<T>(
   load: (signal: AbortSignal) => Promise<T>,
   deps: readonly unknown[],
   options: QueryOptions = {},
 ): QueryState<T> {
-  const enabled = options.enabled ?? true;
-  const [data, setData] = useState<T | undefined>(undefined);
-  const [error, setError] = useState<unknown>(null);
+  const { session } = options;
+  const enabled = session !== null && (options.enabled ?? true);
+  const [result, setResult] = useState<{ session: typeof session; data?: T; error: unknown }>();
   const [loading, setLoading] = useState(true);
   const [version, setVersion] = useState(0);
   const loadRef = useRef(load);
@@ -45,49 +48,51 @@ export function useApiQuery<T>(
 
   useEffect(() => {
     if (!enabled) {
-      setData(undefined);
-      setError(null);
+      setResult(undefined);
       setLoading(true);
       return;
     }
     const controller = new AbortController();
     inFlight.current = controller;
     const mine = ++epoch.current;
-    const current = () => !controller.signal.aborted && mine === epoch.current;
+    const current = () => !controller.signal.aborted && mine === epoch.current && (session?.isCurrent() ?? true);
+    if (!current()) return () => controller.abort();
     setLoading(true);
-    setError(null);
+    setResult((prev) => prev?.session === session && prev ? { ...prev, error: null } : undefined);
     loadRef.current(controller.signal).then(
       (result) => {
         if (!current()) return;
-        setData(result);
+        setResult({ session, data: result, error: null });
         setLoading(false);
       },
       (reason: unknown) => {
         if (!current() || isAbortError(reason)) return;
-        setError(reason);
+        setResult((prev) => ({ session, data: prev?.session === session ? prev?.data : undefined, error: reason }));
         setLoading(false);
       },
     );
     return () => controller.abort();
-  }, [...deps, enabled, version]);
+  }, [...deps, enabled, session, version]);
 
   const reload = useCallback(() => {
+    if (session === null || (session && !session.isCurrent())) return;
     epoch.current += 1;
     inFlight.current?.abort();
     setLoading(true);
     setVersion((v) => v + 1);
-  }, []);
+  }, [session]);
   const set = useCallback((next: T) => {
+    if (session === null || (session && !session.isCurrent())) return;
     epoch.current += 1;
     inFlight.current?.abort();
-    setData(next);
-    setError(null);
+    setResult({ session, data: next, error: null });
     setLoading(false);
-  }, []);
+  }, [session]);
 
   useOnVisible(enabled && options.refetchOnVisible ? reload : undefined);
 
-  return { data: enabled ? data : undefined, error: enabled ? error : null, loading: enabled && loading, reload, setData: set };
+  const visible = enabled && result?.session === session && (session?.isCurrent() ?? true) ? result : undefined;
+  return { data: visible?.data, error: visible?.error ?? null, loading: enabled && (loading || (session !== undefined && !visible)), reload, setData: set };
 }
 
 /** 탭이 다시 보이면(다른 탭에서 돌아오거나 창이 앞으로 오면) `callback`을 부른다. 연달아 오는 이벤트는 한 번으로 묶는다. */

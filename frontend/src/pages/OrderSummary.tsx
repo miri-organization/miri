@@ -41,10 +41,10 @@ export function MyOrderSection({ query, actions }: { query: QueryState<MyOrder |
 
 export function HostOrderSection({ query, maxQuantity }: { query: QueryState<HostOrders>; maxQuantity: number }) {
   const { data, error, loading, reload } = query;
-  return <Section title="모인 주문" tone="host" description={data && !error ? `모두 ${data.totalQuantity}잔 / 최대 ${maxQuantity}잔 · 예상 금액 ${won(data.expectedAmount)}` : undefined}>
-    {error ? <OrderReadError error={error} reload={reload} />
-      : !data ? <p className={s.muted} role="status">{loading ? '주문을 모으고 있어요.' : '모인 주문이 없어요.'}</p>
-      : data.participants.length === 0 ? <p className={s.muted}>모인 주문이 없어요.</p>
+  return <Section title="모인 주문" tone="host" description={data && !error && !loading ? `모두 ${data.totalQuantity}잔 / 최대 ${maxQuantity}잔 · 예상 금액 ${won(data.expectedAmount)}` : undefined}>
+    {loading ? <p className={s.muted} role="status">주문을 모으고 있어요.</p>
+      : error ? <OrderReadError error={error} reload={reload} />
+      : !data || data.participants.length === 0 ? <p className={s.muted}>모인 주문이 없어요.</p>
       : <div className={s.orderGroups}>
         <div>
           <h3>메뉴·옵션별 합계</h3>

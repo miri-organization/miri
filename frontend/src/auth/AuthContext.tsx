@@ -10,7 +10,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { fetchMe, login as apiLogin, logout as apiLogout, type Member } from '../api/auth';
-import { ApiError, clearCsrfToken, ensureCsrfToken, isAbortError, isAccountChanged, setAuthHooks } from '../api/client';
+import { ApiError, clearCsrfToken, ensureCsrfToken, isAbortError, isAccountChanged, setAuthHooks, type AuthSnapshot } from '../api/client';
 import { useToast } from '../components/toast';
 
 export type AuthState =
@@ -20,9 +20,16 @@ export type AuthState =
   /** 현재 세션의 로그인 여부를 확인하지 못함 */
   | { status: 'error' };
 
+/** 회원·인증 세대와 가장 최근 탭 복귀 확인에 묶인 조회 범위. */
+export interface ConfirmedSession extends AuthSnapshot {
+  isCurrent: () => boolean;
+}
+
 interface AuthContextValue {
   state: AuthState;
   member: Member | null;
+  generation: number;
+  session: ConfirmedSession | null;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   /** 로그인 상태를 다시 확인한다(확인 중 화면 표시) */
@@ -34,14 +41,13 @@ interface AuthContextValue {
    * 서버 재시작·만료 뒤 공개 화면의 응답(viewerRole)과 셸이 어긋날 때, 보호 화면에 들어올 때 쓴다.
    */
   revalidate: () => Promise<boolean>;
+  /** 권한이 달라졌을 수 있을 때 회원별 화면을 가리고 세션을 다시 확인한다. */
+  verifySession: () => void;
   /** 마지막 세션 확인이 `maxAgeMs`보다 오래됐는지 */
   isStale: (maxAgeMs: number) => boolean;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
-
-/** 탭 복귀 시 세션을 다시 확인하는 최소 간격 */
-const REVALIDATE_INTERVAL_MS = 30_000;
 
 function memberIdOf(state: AuthState): number | null | undefined {
   if (state.status === 'authenticated') return state.member.memberId;
@@ -61,8 +67,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const generation = useRef(0);
   /** 세션 확인 순번. 마지막에 시작한 확인만 반영한다. */
   const seq = useRef(0);
-  const checkAbort = useRef<AbortController | null>(null);
+  const activeCheck = useRef<{ controller: AbortController; foreground: boolean } | null>(null);
   const lastChecked = useRef(0);
+  // 객체를 교체해 같은 회원으로 확인된 뒤에도 재확인 전에 시작한 조회를 구별한다.
+  const [verification, setVerification] = useState({ pending: false });
+  const verificationRef = useRef(verification);
+
+  const setSessionPending = useCallback((pending: boolean) => {
+    const current = verificationRef.current;
+    if (current.pending === pending) return;
+    const next = { pending };
+    verificationRef.current = next;
+    setVerification(next);
+  }, []);
 
   const apply = useCallback((next: AuthState) => {
     if (memberIdOf(next) !== memberIdOf(stateRef.current)) {
@@ -72,12 +89,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     stateRef.current = next;
     setState(next);
-  }, []);
+    if (next.status !== 'restoring') setSessionPending(false);
+  }, [setSessionPending]);
 
   /** 진행 중인 세션 확인을 무효화하고 새 순번을 받는다 */
   const begin = useCallback(() => {
-    checkAbort.current?.abort();
-    checkAbort.current = null;
+    activeCheck.current?.controller.abort();
+    activeCheck.current = null;
     seq.current += 1;
     return seq.current;
   }, []);
@@ -103,11 +121,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   /** 세션을 확인한다. 회원이 바뀌었으면 true(실패·중단·지난 응답은 false) */
   const check = useCallback(
-    async (mode: 'initial' | 'background'): Promise<boolean> => {
+    async (mode: 'initial' | 'background' | 'foreground'): Promise<boolean> => {
+      if (mode === 'background' && verificationRef.current.pending) return false;
       const id = begin();
       const controller = new AbortController();
-      checkAbort.current = controller;
+      activeCheck.current = { controller, foreground: mode === 'foreground' };
       if (mode === 'initial') apply({ status: 'restoring' });
+      if (mode === 'foreground') setSessionPending(true);
       const gen = generation.current;
       // 확인 중에 다른 확인이 시작됐거나 회원이 바뀌었으면 이 응답은 이미 지난 정보다.
       const current = () => id === seq.current && gen === generation.current;
@@ -119,13 +139,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         if (isAbortError(error) || !current()) return false;
         // 백그라운드 확인 실패는 현재 상태를 유지한다(다음 요청에서 다시 판단).
-        if (mode === 'initial') apply({ status: 'error' });
+        if (mode !== 'background') apply({ status: 'error' });
         return false;
       } finally {
-        if (checkAbort.current === controller) checkAbort.current = null;
+        if (activeCheck.current?.controller === controller) activeCheck.current = null;
+        if (mode !== 'background' && id === seq.current) setSessionPending(false);
       }
     },
-    [apply, applyServerMember, begin],
+    [apply, applyServerMember, begin, setSessionPending],
   );
 
   const login = useCallback(
@@ -201,6 +222,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return check('background');
   }, [check]);
 
+  const verifySession = useCallback(() => {
+    const status = stateRef.current.status;
+    if ((status === 'guest' || status === 'authenticated') && !activeCheck.current?.foreground) void check('foreground');
+  }, [check]);
+
   const isStale = useCallback((maxAgeMs: number) => Date.now() - lastChecked.current > maxAgeMs, []);
 
   // 공통 API 계층에 현재 로그인 상태와 세션 확인 결과를 연결한다.
@@ -210,7 +236,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       onSessionObserved: (member, gen) => {
         // 이전 세대에서 시작한 요청의 응답(늦은 401 등)은 현재 회원을 바꾸지 않는다.
         // 확인 실패 상태는 명시적인 재확인 또는 로그인으로 복구한다.
-        if (gen !== generation.current || stateRef.current.status === 'error') return;
+        if (gen !== generation.current || verificationRef.current.pending || stateRef.current.status === 'error') return;
         applyServerMember(member);
       },
       revalidate: () => {
@@ -223,32 +249,58 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // 새로고침·첫 진입 시 세션 복원
   useEffect(() => {
     void check('initial');
-    return () => checkAbort.current?.abort();
+    return () => activeCheck.current?.controller.abort();
   }, [check]);
 
   // 다른 탭에서 로그아웃·계정 전환했거나 세션이 만료됐는지 탭 복귀 때 확인한다.
   useEffect(() => {
-    const onVisible = () => {
-      if (document.visibilityState !== 'visible') return;
-      if (Date.now() - lastChecked.current < REVALIDATE_INTERVAL_MS) return;
-      void revalidate();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        verifySession();
+      } else if (memberIdOf(stateRef.current) !== undefined) {
+        begin();
+        setSessionPending(true);
+      }
     };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [revalidate]);
+    const onFocus = (event: FocusEvent) => {
+      if (event.target === window && event.isTrusted && document.visibilityState === 'visible') verifySession();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    // 다른 브라우저 창에서 돌아온 경우에도 화면의 focus 재조회보다 먼저 세션을 확인한다.
+    window.addEventListener('focus', onFocus, true);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus, true);
+    };
+  }, [begin, setSessionPending, verifySession]);
+
+  const memberId = memberIdOf(state);
+  const authGeneration = generation.current;
+  const session = useMemo<ConfirmedSession | null>(() => {
+    if (verification.pending || memberId === undefined) return null;
+    return {
+      memberId,
+      generation: authGeneration,
+      isCurrent: () => generation.current === authGeneration && memberIdOf(stateRef.current) === memberId
+        && verificationRef.current === verification,
+    };
+  }, [authGeneration, memberId, verification]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
       state,
       member: state.status === 'authenticated' ? state.member : null,
+      generation: authGeneration,
+      session,
       login,
       logout,
       retry,
       markUnverified,
       revalidate,
+      verifySession,
       isStale,
     }),
-    [state, login, logout, retry, markUnverified, revalidate, isStale],
+    [state, authGeneration, session, login, logout, retry, markUnverified, revalidate, verifySession, isStale],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

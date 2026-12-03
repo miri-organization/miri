@@ -48,7 +48,7 @@ export function RecruitmentDetailPage() {
 type ConfirmedAuth = Extract<AuthState, { status: 'authenticated' | 'guest' }>;
 
 function RecruitmentDetailRoute({ id }: { id: number }) {
-  const { state: auth } = useAuth();
+  const { state: auth, generation } = useAuth();
   // 회원이 바뀌어 상세를 새로 읽더라도 같은 모집의 재확인 횟수는 유지한다.
   const authAttempts = useRef(0);
   if (auth.status === 'restoring') return <AuthPending title="모집 상세" back="/" />;
@@ -62,15 +62,15 @@ function RecruitmentDetailRoute({ id }: { id: number }) {
       </>
     );
   }
-  return <RecruitmentDetailView key={auth.status === 'authenticated' ? auth.member.memberId : 'guest'} id={id} auth={auth} authAttempts={authAttempts} />;
+  return <RecruitmentDetailView key={generation} id={id} auth={auth} authAttempts={authAttempts} />;
 }
 
 function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: ConfirmedAuth; authAttempts: RefObject<number> }) {
+  const { session, verifySession } = useAuth();
   const { showToast } = useToast();
   const [sheet, setSheet] = useState<SheetKind>(null);
-  // 접속자가 바뀌면 위의 key로 이전 회원의 상세와 시트를 버리고 다시 읽는다.
-  // 다른 사람·다른 탭의 변경(수동 마감 등)은 탭으로 돌아올 때 반영한다.
-  const query = useApiQuery((signal) => fetchRecruitment(id, signal), [id], { refetchOnVisible: true });
+  const draft = useRef<{ recruitment: RecruitmentDetail; order: MyOrder | null }>(null);
+  const query = useApiQuery((signal) => fetchRecruitment(id, signal), [id], { session, refetchOnVisible: true });
   const r = query.data;
   const deadline = r?.status === 'OPEN' ? r.deadlineAt : null;
   const now = useNow(undefined, deadline);
@@ -79,9 +79,12 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
   // 마감 전에 출발한 OPEN 응답이 마감 뒤에 도착해도 제한된 횟수만 다시 확인한다.
   useAt(deadline, query.reload, r);
   const reconciling = useAuthReconcile(query, auth, authAttempts);
-  const memberCanRead = auth.status === 'authenticated' && Boolean(r && r.viewerRole !== 'GUEST') && !reconciling;
-  const myOrder = useApiQuery((signal) => fetchMyOrder(id, signal), [id], { enabled: memberCanRead, refetchOnVisible: true });
-  const hostOrders = useApiQuery((signal) => fetchHostOrders(id, signal), [id], { enabled: memberCanRead && r?.viewerRole === 'HOST', refetchOnVisible: true });
+  const memberCanRead = session?.memberId != null && Boolean(r && r.viewerRole !== 'GUEST') && !reconciling;
+  const myOrder = useApiQuery((signal) => fetchMyOrder(id, signal), [id], { session, enabled: memberCanRead, refetchOnVisible: true });
+  const hostOrders = useApiQuery((signal) => fetchHostOrders(id, signal), [id], {
+    session, enabled: memberCanRead && r?.viewerRole === 'HOST' && !query.loading && !query.error,
+  });
+  const checkedDenial = useRef(false);
   const orderInFlight = useRef(false);
   const viewMounted = useRef(false);
   const [withdrawError, setWithdrawError] = useState<unknown>(null);
@@ -89,19 +92,111 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
   const orderSheet = sheet === 'order' || sheet === 'withdraw';
 
   useEffect(() => {
+    if (!session?.isCurrent()) return;
+    if (hostOrders.data && !hostOrders.error && !hostOrders.loading) checkedDenial.current = false;
+    if (!checkedDenial.current && hostOrders.error instanceof ApiError && hostOrders.error.status === 403) {
+      checkedDenial.current = true;
+      verifySession();
+    }
+  }, [hostOrders.data, hostOrders.error, hostOrders.loading, session, verifySession]);
+
+  useEffect(() => {
     viewMounted.current = true;
     return () => { viewMounted.current = false; };
   }, []);
 
   useEffect(() => {
-    if (sheet && sheet !== 'cancel' && (deadlinePending || (orderSheet && (r?.status !== 'OPEN' || reconciling)))) setSheet(null);
-  }, [deadlinePending, orderSheet, r?.status, reconciling, sheet]);
+    if (sheet && sheet !== 'cancel' && (deadlinePending || (orderSheet && ((r && r.status !== 'OPEN') || reconciling)))) {
+      draft.current = null;
+      setSheet(null);
+    }
+  }, [deadlinePending, orderSheet, r, reconciling, sheet]);
 
-  if (reconciling) return <AuthPending title="모집 상세" back="/" />;
+  const orderInconsistent = Boolean(r && ((r.viewerRole === 'PARTICIPANT' && myOrder.data === null) || (r.viewerRole === 'MEMBER' && Boolean(myOrder.data))
+    || (myOrder.data?.totalQuantity ?? 0) > r.orderedQuantity));
+  const orderBlocked = deadlinePending || query.loading || Boolean(query.error) || !memberCanRead || myOrder.loading || Boolean(myOrder.error)
+    || myOrder.data === undefined || orderInconsistent;
+
+  /** 변경 응답을 바로 반영하거나, 상태가 바뀌었을 수 있는 오류면 다시 읽는다 */
+  const onUpdated = (next: RecruitmentDetail, message: string) => {
+    if (!session?.isCurrent()) return;
+    query.setData(next);
+    showToast(message);
+  };
+
+  const refreshOrders = () => {
+    query.reload();
+    myOrder.reload();
+    if (r?.viewerRole === 'HOST') hostOrders.reload();
+  };
+
+  const openSheet = (kind: SheetKind) => {
+    if (kind === 'order') {
+      if (!r || myOrder.data === undefined || orderBlocked || !session?.isCurrent()) return;
+      draft.current = { recruitment: r, order: myOrder.data };
+    } else {
+      draft.current = null;
+    }
+    setWithdrawError(null);
+    setSheet(kind);
+  };
+
+  const commitOrder = async (items?: OrderLineRequest[]) => {
+    if (orderInFlight.current) return;
+    if (!r || !session?.isCurrent() || orderBlocked || r.status !== 'OPEN' || needsDeadlineCheck(r, new Date())) {
+      throw new ApiError(0, 'ORDER_STATE_UNVERIFIED', '최신 모집과 주문 상태를 확인한 뒤 다시 시도해 주세요.');
+    }
+    orderInFlight.current = true;
+    try {
+      let next: MyOrder | null = null;
+      if (items) next = await replaceMyOrder(id, items);
+      else await withdrawMyOrder(id);
+      if (!viewMounted.current || !session.isCurrent()) return;
+      myOrder.setData(next);
+      query.reload();
+      if (r.viewerRole === 'HOST') hostOrders.reload();
+      openSheet(null);
+      showToast(items ? '주문을 저장했어요' : '주문을 철회했어요');
+    } catch (error) {
+      if (viewMounted.current && session.isCurrent()) {
+        if (shouldReload(error) || error instanceof ApiError && (error.isNetworkError || error.status >= 500)) refreshOrders();
+        if (error instanceof ApiError && error.code === 'RECRUITMENT_NOT_OPEN') showToast(errorMessage(error));
+      }
+      throw error;
+    } finally {
+      orderInFlight.current = false;
+    }
+  };
+
+  const confirmWithdraw = async () => {
+    if (orderInFlight.current) return;
+    setWithdrawing(true);
+    setWithdrawError(null);
+    try {
+      await commitOrder();
+    } catch (error) {
+      setWithdrawError(error);
+    } finally {
+      setWithdrawing(false);
+    }
+  };
+
+  // 확인 중에는 시트를 렌더링하지 않는다. 같은 세대가 확인되면 기존 초안을 이어서 쓸 수 있다.
+  const started = draft.current;
+  const editable = Boolean(session && r?.status === 'OPEN' && !reconciling && !deadlinePending && memberCanRead && myOrder.data !== undefined);
+  const editor = sheet === 'order' && started && (
+    <OrderSheet open={editable} cafe={(r ?? started.recruitment).cafe}
+      order={myOrder.data === undefined ? started.order : myOrder.data}
+      orderedQuantity={(r ?? started.recruitment).orderedQuantity} maxQuantity={(r ?? started.recruitment).maxQuantity}
+      blocked={orderBlocked} onClose={() => openSheet(null)} onWithdraw={() => openSheet('withdraw')} onSubmit={commitOrder} />
+  );
+
+  if (!session || reconciling) return <>{editor}<AuthPending title="모집 상세" back="/" /></>;
   if (!r) {
     if (query.error instanceof ApiError && query.error.code === 'RECRUITMENT_NOT_FOUND') return <NotFoundPage />;
     return (
       <>
+        {editor}
         <MobileHeader back="/" title="모집 상세" />
         <div className={`${L.page} ${L.narrow}`}>
           {query.error ? (
@@ -126,74 +221,14 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
   const status = r.status;
   const role = r.viewerRole;
   const full = r.remainingQuantity <= 0;
-  const orderInconsistent = (r.viewerRole === 'PARTICIPANT' && myOrder.data === null) || (r.viewerRole === 'MEMBER' && Boolean(myOrder.data))
-    || (myOrder.data?.totalQuantity ?? 0) > r.orderedQuantity;
-  const orderBlocked = deadlinePending || query.loading || Boolean(query.error) || !memberCanRead || myOrder.loading || Boolean(myOrder.error)
-    || myOrder.data === undefined || orderInconsistent;
   const managementSheet = sheet === 'order' || sheet === 'withdraw' || (deadlinePending && sheet !== 'cancel') ? null : sheet;
   const soon = status === 'OPEN' && minutesLeft(r.deadlineAt, now) <= SOON_MINUTES;
   const cancelledFrom: RecruitmentStatus = r.purchaseStartedAt ? 'PURCHASING' : r.closedAt ? 'CLOSED' : 'OPEN';
   const resultFirst = (role === 'PARTICIPANT' || role === 'HOST') && (status === 'PURCHASE_CONFIRMED' || status === 'COMPLETED' || status === 'CANCELLED');
 
-  /** 변경 응답을 바로 반영하거나, 상태가 바뀌었을 수 있는 오류면 다시 읽는다 */
-  const onUpdated = (next: RecruitmentDetail, message: string) => {
-    query.setData(next);
-    showToast(message);
-  };
-
-  const refreshOrders = () => {
-    query.reload();
-    myOrder.reload();
-    if (role === 'HOST') hostOrders.reload();
-  };
-
-  const openSheet = (kind: SheetKind) => {
-    setWithdrawError(null);
-    setSheet(kind);
-  };
-
-  const commitOrder = async (items?: OrderLineRequest[]) => {
-    if (orderInFlight.current) return;
-    if (orderBlocked || r.status !== 'OPEN' || needsDeadlineCheck(r, new Date())) {
-      throw new ApiError(0, 'ORDER_STATE_UNVERIFIED', '최신 모집과 주문 상태를 확인한 뒤 다시 시도해 주세요.');
-    }
-    orderInFlight.current = true;
-    try {
-      let next: MyOrder | null = null;
-      if (items) next = await replaceMyOrder(id, items);
-      else await withdrawMyOrder(id);
-      if (!viewMounted.current) return;
-      myOrder.setData(next);
-      query.reload();
-      if (role === 'HOST') hostOrders.reload();
-      setSheet(null);
-      showToast(items ? '주문을 저장했어요' : '주문을 철회했어요');
-    } catch (error) {
-      if (viewMounted.current) {
-        if (shouldReload(error) || error instanceof ApiError && (error.isNetworkError || error.status >= 500)) refreshOrders();
-        if (error instanceof ApiError && error.code === 'RECRUITMENT_NOT_OPEN') showToast(errorMessage(error));
-      }
-      throw error;
-    } finally {
-      orderInFlight.current = false;
-    }
-  };
-
-  const confirmWithdraw = async () => {
-    if (orderInFlight.current) return;
-    setWithdrawing(true);
-    setWithdrawError(null);
-    try {
-      await commitOrder();
-    } catch (error) {
-      setWithdrawError(error);
-    } finally {
-      setWithdrawing(false);
-    }
-  };
-
   return (
     <>
+      {editor}
       <MobileHeader back="/" title={deadlinePending ? '마감 상태 확인' : STATUS_LABEL[status]} />
       <div className={`${L.page} ${L.detail}`}>
         <div className={`${L.split} ${resultFirst ? L.asideLast : ''}`}>
@@ -243,7 +278,8 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
           {/* ── 본문: 역할별 섹션 ── */}
           <div className={L.splitBody}>
             <RoleSections r={r} role={role} now={now} deadlinePending={deadlinePending} orderBlocked={orderBlocked}
-              myOrder={myOrder} hostOrders={hostOrders} onOpen={openSheet} onUpdated={onUpdated} onStale={query.reload} />
+              myOrder={myOrder} hostOrders={query.loading ? { ...hostOrders, loading: true } : hostOrders}
+              onOpen={openSheet} onUpdated={onUpdated} onStale={query.reload} />
           </div>
         </div>
       </div>
@@ -259,10 +295,6 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
         onStale={query.reload}
         onPending={(message) => showToast(message)}
       />
-      {sheet === 'order' && myOrder.data !== undefined && status === 'OPEN' && !deadlinePending && (
-        <OrderSheet cafe={r.cafe} order={myOrder.data} orderedQuantity={r.orderedQuantity} maxQuantity={r.maxQuantity}
-          blocked={orderBlocked} onClose={() => setSheet(null)} onWithdraw={() => openSheet('withdraw')} onSubmit={commitOrder} />
-      )}
       {sheet === 'withdraw' && status === 'OPEN' && !deadlinePending && (
         <Sheet open title="주문을 철회할까요?" onClose={() => { if (!withdrawing) setSheet(null); }}
           footer={<>

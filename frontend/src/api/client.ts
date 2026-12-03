@@ -215,6 +215,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
       error instanceof ApiError &&
       error.status === 401 &&
       error.code === 'UNAUTHENTICATED' &&
+      !options.signal?.aborted &&
       options.reportUnauthenticated !== false
     ) {
       // 요청을 시작한 세대의 만료로만 알린다. 그사이 다른 계정으로 바뀌었으면 무시된다.

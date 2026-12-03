@@ -25,21 +25,23 @@ import s from './NewRecruitmentPage.module.css';
 /** 회원 전용 경로(RequireAuth) 안에서만 표시된다. `?edit=ID`면 수정 화면이다. */
 export function NewRecruitmentPage() {
   const [params] = useSearchParams();
-  const { member } = useAuth();
+  const { generation } = useAuth();
   const editParam = params.get('edit');
   if (editParam === null) return <RecruitmentForm key="new" />;
-  return <EditLoader key={`${editParam}:${member?.memberId}`} editParam={editParam} />;
+  return <EditLoader key={`${editParam}:${generation}`} editParam={editParam} />;
 }
 
 /** 수정: 실제 상세로 초안을 만든다. 담당자·모집 중일 때만 편집할 수 있다(서버가 최종 판단). */
 function EditLoader({ editParam }: { editParam: string }) {
+  const { session } = useAuth();
   const id = parseRecruitmentId(editParam);
-  const query = useApiQuery((signal) => (id === null ? Promise.reject(notFound()) : fetchRecruitment(id, signal)), [id], { refetchOnVisible: true });
+  const query = useApiQuery((signal) => (id === null ? Promise.reject(notFound()) : fetchRecruitment(id, signal)), [id], { session, refetchOnVisible: true });
   const r = query.data;
   const orders = useApiQuery((signal) => id === null ? Promise.reject(notFound()) : fetchHostOrders(id, signal), [id], {
-    enabled: r?.viewerRole === 'HOST' && r.status === 'OPEN', refetchOnVisible: true,
+    session, enabled: r?.viewerRole === 'HOST' && r.status === 'OPEN' && !query.loading && !query.error,
   });
 
+  if (!session) return <FormMessage icon="clock" title="로그인 상태를 확인하고 있어요" />;
   if (query.loading && !query.data) return <FormMessage icon="clock" title="모집 정보를 불러오고 있어요" />;
   if (query.error || !r) {
     const missing = query.error instanceof ApiError && query.error.code === 'RECRUITMENT_NOT_FOUND';
