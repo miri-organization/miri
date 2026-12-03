@@ -29,6 +29,11 @@ import com.miri.backend.member.service.SignupService;
 
 /**
  * 실제 Tomcat 세션과 쿠키로 로그인부터 로그아웃까지 확인한다.
+ *
+ * CSRF 토큰 교체 테스트는 프론트엔드 공통 API 계층의 계정 경계가 기대는 서버 동작을 고정한다.
+ * 프론트엔드는 토큰을 받은 뒤 회원을 확인해 토큰 소유자로 기록하고, 다른 탭의 로그인·로그아웃으로
+ * 세션이 바뀌면 이전 토큰이 거부된다는 전제로 다른 계정에 쓰기를 보내지 않는다(frontend/src/api/client.ts).
+ * 토큰 저장소나 세션 인증 전략을 바꿔 이 테스트가 실패하면 프론트엔드의 계정 경계도 함께 다시 검토해야 한다.
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)
@@ -51,9 +56,14 @@ class LoginSessionIntegrationTests {
 	@Autowired
 	private LocalCredentialRepository localCredentialRepository;
 
+	private Long kimId;
+
+	private Long leeId;
+
 	@BeforeEach
 	void setUp() {
-		signupService.signup("kim@example.com", "correct-password", "kim");
+		kimId = signupService.signup("kim@example.com", "correct-password", "kim").getId();
+		leeId = signupService.signup("lee@example.com", "lee-password", "lee").getId();
 	}
 
 	@AfterEach
@@ -116,6 +126,73 @@ class LoginSessionIntegrationTests {
 		assertThat(browser.get(PROTECTED).statusCode()).isEqualTo(404);
 	}
 
+	@Test
+	void rejectsPreviousMemberTokenAfterReLoginAsAnotherMemberWithoutLogout() throws Exception {
+		Browser browser = loggedInBrowser();
+		browser.fetchCsrf();
+		String tokenOfKim = browser.token;
+
+		// 같은 브라우저의 다른 탭이 로그아웃 없이 다른 계정으로 로그인한다.
+		browser.fetchCsrf();
+		assertThat(browser.login("lee@example.com", "lee-password").statusCode()).isEqualTo(200);
+		assertThat(JsonPath.<Integer>read(browser.get("/api/members/me").body(), "$.memberId").longValue()).isEqualTo(leeId);
+
+		HttpResponse<String> stale = browser.patchNickname(tokenOfKim, "hijack");
+
+		assertThat(stale.statusCode()).isEqualTo(403);
+		assertThat(JsonPath.<String>read(stale.body(), "$.code")).isEqualTo("INVALID_CSRF_TOKEN");
+		assertThat(nicknameOf(leeId)).isEqualTo("lee");
+		assertThat(nicknameOf(kimId)).isEqualTo("kim");
+	}
+
+	@Test
+	void rejectsPreLogoutAndPreLoginTokensAfterAnotherMemberLogsIn() throws Exception {
+		Browser browser = loggedInBrowser();
+		browser.fetchCsrf();
+		String tokenOfKim = browser.token;
+		assertThat(browser.post("/api/auth/logout", "").statusCode()).isEqualTo(204);
+
+		// 로그아웃 뒤 비로그인 세션에서 받은 토큰으로 다른 계정이 로그인한다.
+		browser.fetchCsrf();
+		String guestToken = browser.token;
+		assertThat(browser.login("lee@example.com", "lee-password").statusCode()).isEqualTo(200);
+
+		assertThat(browser.patchNickname(tokenOfKim, "hijack").statusCode()).isEqualTo(403);
+		assertThat(browser.patchNickname(guestToken, "hijack").statusCode()).isEqualTo(403);
+		assertThat(nicknameOf(leeId)).isEqualTo("lee");
+	}
+
+	@Test
+	void keepsEarlierTokenValidWhenAnotherTabFetchesTokenInSameSession() throws Exception {
+		Browser browser = loggedInBrowser();
+		browser.fetchCsrf();
+		String first = browser.token;
+		// 다른 탭이 같은 세션에서 토큰을 다시 받는다. 응답 값은 매번 달라도(마스킹) 같은 세션의 토큰이다.
+		browser.fetchCsrf();
+		String second = browser.token;
+
+		assertThat(browser.patchNickname(first, "alphaone").statusCode()).isEqualTo(200);
+		assertThat(browser.patchNickname(second, "alphatwo").statusCode()).isEqualTo(200);
+	}
+
+	@Test
+	void rejectsTokenOfEarlierPeriodOfSameMember() throws Exception {
+		Browser browser = loggedInBrowser();
+		browser.fetchCsrf();
+		String earlier = browser.token;
+		browser.post("/api/auth/logout", "");
+
+		// 같은 계정으로 다시 로그인해도 이전 인증 구간의 토큰은 통과하지 않는다.
+		browser.fetchCsrf();
+		browser.login("kim@example.com", "correct-password");
+
+		assertThat(browser.patchNickname(earlier, "again").statusCode()).isEqualTo(403);
+	}
+
+	private String nicknameOf(Long memberId) {
+		return memberRepository.findById(memberId).orElseThrow().getNickname();
+	}
+
 	private Browser loggedInBrowser() throws Exception {
 		Browser browser = new Browser();
 		browser.fetchCsrf();
@@ -142,8 +219,19 @@ class LoginSessionIntegrationTests {
 		}
 
 		HttpResponse<String> login() throws Exception {
-			return post("/api/auth/login", "email=" + URLEncoder.encode("kim@example.com", StandardCharsets.UTF_8)
-					+ "&password=correct-password");
+			return login("kim@example.com", "correct-password");
+		}
+
+		HttpResponse<String> login(String email, String password) throws Exception {
+			return post("/api/auth/login", "email=" + URLEncoder.encode(email, StandardCharsets.UTF_8) + "&password="
+					+ URLEncoder.encode(password, StandardCharsets.UTF_8));
+		}
+
+		/** 지정한 토큰으로 보호 쓰기를 보낸다. 다른 탭이 보관하던 토큰을 흉내 낸다. */
+		HttpResponse<String> patchNickname(String csrfToken, String nickname) throws Exception {
+			return send(request("/api/members/me/nickname").header("Content-Type", "application/json")
+					.header(headerName, csrfToken)
+					.method("PATCH", BodyPublishers.ofString("{\"nickname\":\"" + nickname + "\"}")));
 		}
 
 		HttpResponse<String> get(String path) throws Exception {
