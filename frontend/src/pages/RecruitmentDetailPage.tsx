@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useParams } from 'react-router';
 import { ApiError, errorMessage, isAccountChanged } from '../api/client';
 import {
@@ -22,7 +22,6 @@ import { STATUS_LABEL } from '../domain/labels';
 import { addHours, isHm, hmSeoul, minutesLeft, nextOccurrence, remainText, SOON_MINUTES, toSeoulIso, whenSeoul } from '../domain/time';
 import type { RecruitmentStatus, Role } from '../domain/types';
 import { NotFoundPage } from './NotFoundPage';
-import { OrderSheet } from './OrderSheet';
 import L from './layout.module.css';
 import s from './RecruitmentDetailPage.module.css';
 
@@ -38,26 +37,34 @@ const isActive = (st: RecruitmentStatus) => st !== 'COMPLETED' && st !== 'CANCEL
 export function RecruitmentDetailPage() {
   const { id: param } = useParams();
   const id = parseRecruitmentId(param);
-  const { member } = useAuth();
+  const { member, state: auth, revalidate } = useAuth();
   const { showToast } = useToast();
   const now = useNow();
   const [sheet, setSheet] = useState<SheetKind>(null);
   // 접속자에 따라 viewerRole·공지·취소 사유가 달라지므로 회원이 바뀌면 다시 읽는다.
+  // 다른 사람·다른 탭의 변경(수동 마감 등)은 탭으로 돌아올 때 반영한다.
   const query = useApiQuery(
     (signal) => (id === null ? Promise.reject(new ApiError(404, 'RECRUITMENT_NOT_FOUND', '')) : fetchRecruitment(id, signal)),
     [id, member?.memberId ?? null],
+    { refetchOnVisible: true },
   );
   const r = query.data;
   // 화면을 연 채 마감 시각이 지나면 서버의 논리 상태를 다시 읽는다.
-  useAt(r?.status === 'OPEN' ? r.deadlineAt : null, query.reload);
+  // 마감 전에 출발한 OPEN 응답이 마감 뒤에 도착해도 제한된 횟수만 다시 확인한다.
+  useAt(r?.status === 'OPEN' ? r.deadlineAt : null, query.reload, r);
+  const reconciling = useAuthReconcile(r, auth.status, revalidate, query.reload);
 
-  if (!r) {
+  if (!r || reconciling) {
     if (query.error instanceof ApiError && query.error.code === 'RECRUITMENT_NOT_FOUND') return <NotFoundPage />;
     return (
       <>
         <MobileHeader back="/" title="모집 상세" />
         <div className={`${L.page} ${L.narrow}`}>
-          {query.error ? (
+          {reconciling ? (
+            <div className={L.empty} role="status">
+              <p>로그인 상태를 확인하고 있어요</p>
+            </div>
+          ) : query.error ? (
             <div className={L.empty}>
               <Icon name="alert" size={28} />
               <h2>모집을 불러오지 못했어요</h2>
@@ -128,15 +135,6 @@ export function RecruitmentDetailPage() {
         </div>
       </div>
 
-      {/* 주문 시트는 F-4에서 메뉴·옵션 API로 전환한다. 지금은 기존 프로토타입 시트(저장하지 않음)다. */}
-      <OrderSheet
-        open={sheet === 'order'}
-        onClose={() => setSheet(null)}
-        onSubmit={() => showToast(ORDER_PENDING)}
-        maxQuantity={r.maxQuantity}
-        othersQuantity={r.orderedQuantity}
-        cafe={r.cafe.name}
-      />
       <ActionSheets
         // 열 때마다 입력값(취소 사유, 복귀 시각)을 최신 상세로 다시 시작한다.
         key={`${sheet ?? 'none'}-${r.expectedReturnAt}`}
@@ -150,6 +148,47 @@ export function RecruitmentDetailPage() {
       />
     </>
   );
+}
+
+/** 서버 재시작·만료 시 같은 화면에서 재조정을 시도하는 최대 횟수 */
+const RECONCILE_LIMIT = 2;
+
+/**
+ * 공개 상세의 viewerRole과 인증 셸이 어긋나면(서버 재시작·세션 만료·다른 탭 전환) 세션을 다시 확인한다.
+ * 회원이 바뀌면 인증 셸이 갱신되고 상세도 새 회원으로 다시 읽힌다(F-2 인증 세대·계정 경계 유지).
+ * 바뀌지 않았으면 상세를 한 번 더 읽는다. 같은 화면에서 최대 두 번까지만 시도해 반복 조회를 막는다.
+ * 확인하는 동안 true(어긋난 화면을 잠시 보여 주지 않는다).
+ */
+function useAuthReconcile(
+  r: RecruitmentDetail | undefined,
+  authStatus: string,
+  revalidate: () => Promise<boolean>,
+  reload: () => void,
+) {
+  const [pending, setPending] = useState(false);
+  const tries = useRef(0);
+  const handled = useRef<RecruitmentDetail | null>(null);
+  const shellKnown = authStatus === 'authenticated' || authStatus === 'guest';
+  const mismatch = Boolean(r) && shellKnown && (r!.viewerRole === 'GUEST') !== (authStatus === 'guest');
+
+  useEffect(() => {
+    tries.current = 0;
+  }, [r?.recruitmentId]);
+
+  useEffect(() => {
+    if (!mismatch || !r || handled.current === r || tries.current >= RECONCILE_LIMIT) return;
+    handled.current = r;
+    tries.current += 1;
+    setPending(true);
+    // 응답이 와서 화면이 바뀌어도(정리 함수가 불려도) 확인 중 표시는 반드시 끈다.
+    void revalidate()
+      .then((changed) => {
+        if (!changed) reload();
+      })
+      .finally(() => setPending(false));
+  }, [mismatch, r, revalidate, reload]);
+
+  return mismatch && (pending || (handled.current !== r && tries.current < RECONCILE_LIMIT));
 }
 
 function runCaption(r: RecruitmentDetail, role: Role, now: Date): string {
@@ -289,9 +328,10 @@ function DetailActions({ r, role, full, onOpen }: { r: RecruitmentDetail; role: 
         </ActionBar>
       );
     case 'PURCHASING':
+      // 구매 관리 화면은 구매 연동(F-5)에서 연결한다. 그 전에는 샘플 화면으로 보내지 않는다.
       return (
-        <ActionBar>
-          <Button size="lg" block icon="receipt" to={`/r/${r.recruitmentId}/purchase`}>
+        <ActionBar note={PURCHASE_PENDING}>
+          <Button size="lg" block icon="receipt" disabled>
             구매 관리 열기
           </Button>
         </ActionBar>
@@ -599,7 +639,7 @@ function ActionSheets({
       : undefined;
   const reasonLen = [...reason.trim()].length;
 
-  const content: Partial<Record<Exclude<SheetKind, null | 'order'>, { title: string; body: ReactNode; cta: ReactNode }>> = {
+  const content: Partial<Record<Exclude<SheetKind, null>, { title: string; body: ReactNode; cta: ReactNode }>> = {
     close: {
       title: '지금 마감할까요?',
       body: (
@@ -675,6 +715,20 @@ function ActionSheets({
       ),
     },
     // 아래는 F-4·F-5에서 API에 연결한다. 지금은 상태를 바꾸지 않는다.
+    // 주문은 수량·정원을 계산하지 않고 안내만 한다(서버 주문 수량과 섞인 잘못된 값을 보여 주지 않기 위해).
+    order: {
+      title: r.viewerRole === 'PARTICIPANT' ? '내 주문 수정' : '주문 담기',
+      body: (
+        <p className={s.sheetText}>
+          메뉴·옵션 선택과 주문 저장은 참여·주문 연동(F-4) 이후에 열려요. 지금은 이 화면에서 주문을 담거나 고칠 수 없어요.
+        </p>
+      ),
+      cta: (
+        <Button block size="lg" variant="secondary" onClick={onClose}>
+          닫기
+        </Button>
+      ),
+    },
     start: {
       title: '구매를 시작할까요?',
       body: <p className={s.sheetText}>카페에 도착했다면 구매를 시작하세요. {PURCHASE_PENDING}</p>,
@@ -703,7 +757,7 @@ function ActionSheets({
       ),
     },
   };
-  const c = kind && kind !== 'order' ? content[kind] : undefined;
+  const c = kind ? content[kind] : undefined;
   return (
     <Sheet
       open={Boolean(c)}
