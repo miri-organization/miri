@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { useParams } from 'react-router';
+import { useNavigate, useParams } from 'react-router';
 import { ApiError, errorMessage, isAccountChanged } from '../api/client';
 import { fetchHostOrders, fetchMyOrder, replaceMyOrder, withdrawMyOrder, type HostOrders, type MyOrder, type OrderLineRequest } from '../api/orders';
+import { completePickup, fetchPurchaseSheet, startPurchase, type PurchaseSheet } from '../api/purchase';
 import {
   cancelRecruitment,
   changeExpectedReturn,
@@ -31,9 +32,6 @@ import s from './RecruitmentDetailPage.module.css';
 
 type SheetKind = null | 'order' | 'cancel' | 'close' | 'start' | 'pickup' | 'withdraw' | 'return';
 type ManagementSheet = Exclude<SheetKind, 'order' | 'withdraw'>;
-
-/** 구매·픽업(F-5) 연동 전까지 쓰는 안내 */
-const PURCHASE_PENDING = '구매·픽업은 구매 연동(F-5) 이후에 동작해요.';
 
 /** 종료 전(공지·복귀 시각을 바꿀 수 있는 상태) */
 const isActive = (st: RecruitmentStatus) => st !== 'COMPLETED' && st !== 'CANCELLED';
@@ -80,9 +78,14 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
   useAt(deadline, query.reload, r);
   const reconciling = useAuthReconcile(query, auth, authAttempts);
   const memberCanRead = session?.memberId != null && Boolean(r && r.viewerRole !== 'GUEST') && !reconciling;
-  const myOrder = useApiQuery((signal) => fetchMyOrder(id, signal), [id], { session, enabled: memberCanRead, refetchOnVisible: true });
+  // 구매 확정 뒤에만 본인 구매 결과가 오므로 모집 상태가 바뀌면 내 주문을 다시 읽는다.
+  const myOrder = useApiQuery((signal) => fetchMyOrder(id, signal), [id, r?.status], { session, enabled: memberCanRead, refetchOnVisible: true });
   const hostOrders = useApiQuery((signal) => fetchHostOrders(id, signal), [id], {
     session, enabled: memberCanRead && r?.viewerRole === 'HOST' && !query.loading && !query.error,
+  });
+  // 픽업 완료 문구(전달할 음료 없음)는 담당자 구매 시트로 판단한다.
+  const hostSheet = useApiQuery((signal) => fetchPurchaseSheet(id, signal), [id, r?.status], {
+    session, enabled: memberCanRead && r?.viewerRole === 'HOST' && (r.status === 'PURCHASE_CONFIRMED' || r.status === 'COMPLETED') && !query.loading,
   });
   const checkedDenial = useRef(false);
   const orderInFlight = useRef(false);
@@ -272,7 +275,8 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
           {/* ── 요약 패널 (PC 오른쪽 고정) ── */}
           <aside className={L.splitAside}>
             <SummaryPanel r={r} now={now} deadlinePending={deadlinePending} />
-            <DetailActions r={r} role={role} full={full} deadlinePending={deadlinePending} orderBlocked={orderBlocked} onOpen={openSheet} />
+            <DetailActions r={r} role={role} full={full} deadlinePending={deadlinePending} orderBlocked={orderBlocked} onOpen={openSheet}
+              pickupReady={!hostSheet.loading} />
           </aside>
 
           {/* ── 본문: 역할별 섹션 ── */}
@@ -293,7 +297,8 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
         now={now}
         onUpdated={onUpdated}
         onStale={query.reload}
-        onPending={(message) => showToast(message)}
+        onToast={(message) => showToast(message)}
+        hostSheet={hostSheet.data}
       />
       {sheet === 'withdraw' && status === 'OPEN' && !deadlinePending && (
         <Sheet open title="주문을 철회할까요?" onClose={() => { if (!withdrawing) setSheet(null); }}
@@ -403,13 +408,15 @@ function SummaryPanel({ r, now, deadlinePending }: { r: RecruitmentDetail; now: 
 }
 
 // ── 핵심 행동 ─────────────────────────────────────
-function DetailActions({ r, role, full, deadlinePending, orderBlocked, onOpen }: {
+function DetailActions({ r, role, full, deadlinePending, orderBlocked, onOpen, pickupReady }: {
   r: RecruitmentDetail;
   role: Role;
   full: boolean;
   deadlinePending: boolean;
   orderBlocked: boolean;
   onOpen: (k: SheetKind) => void;
+  /** 픽업 완료 문구를 정할 구매 시트 조회가 끝났는지 */
+  pickupReady: boolean;
 }) {
   const st = r.status;
   if (role === 'GUEST') {
@@ -492,10 +499,9 @@ function DetailActions({ r, role, full, deadlinePending, orderBlocked, onOpen }:
         </ActionBar>
       );
     case 'PURCHASING':
-      // 구매 관리 화면은 구매 연동(F-5)에서 연결한다. 그 전에는 샘플 화면으로 보내지 않는다.
       return (
-        <ActionBar note={PURCHASE_PENDING}>
-          <Button size="lg" block icon="receipt" disabled>
+        <ActionBar>
+          <Button size="lg" block icon="receipt" to={`/r/${r.recruitmentId}/purchase`}>
             구매 관리 열기
           </Button>
         </ActionBar>
@@ -503,8 +509,19 @@ function DetailActions({ r, role, full, deadlinePending, orderBlocked, onOpen }:
     case 'PURCHASE_CONFIRMED':
       return (
         <ActionBar>
-          <Button size="lg" block icon="check" onClick={() => onOpen('pickup')}>
+          <Button size="lg" variant="secondary" icon="receipt" to={`/r/${r.recruitmentId}/purchase`}>
+            구매 결과
+          </Button>
+          <Button size="lg" icon="check" disabled={!pickupReady} onClick={() => onOpen('pickup')}>
             픽업 완료
+          </Button>
+        </ActionBar>
+      );
+    case 'COMPLETED':
+      return (
+        <ActionBar>
+          <Button size="lg" block variant="secondary" icon="receipt" to={`/r/${r.recruitmentId}/purchase`}>
+            구매 결과 보기
           </Button>
         </ActionBar>
       );
@@ -756,7 +773,8 @@ function ActionSheets({
   now,
   onUpdated,
   onStale,
-  onPending,
+  onToast,
+  hostSheet,
 }: {
   kind: ManagementSheet;
   onClose: () => void;
@@ -764,8 +782,11 @@ function ActionSheets({
   now: Date;
   onUpdated: SectionProps['onUpdated'];
   onStale: () => void;
-  onPending: (message: string) => void;
+  onToast: (message: string) => void;
+  /** 담당자 구매 시트(확정 이후). 픽업 완료 문구에 쓴다 */
+  hostSheet: PurchaseSheet | undefined;
 }) {
+  const navigate = useNavigate();
   const [reason, setReason] = useState('');
   const [backHm, setBackHm] = useState(hmSeoul(r.expectedReturnAt));
   const [error, setError] = useState<string | null>(null);
@@ -778,17 +799,25 @@ function ActionSheets({
     onClose();
   };
 
-  /** 변경 요청 공통: 중복 제출을 막고, 실패는 시트 안에 보여 준다(성공으로 표시하지 않음) */
-  const run = async (action: () => Promise<RecruitmentDetail>, message: string) => {
+  /**
+   * 변경 요청 공통: 중복 제출을 막고, 실패는 시트 안에 보여 준다(성공으로 표시하지 않음).
+   * 응답이 모집 상세가 아닌 요청(픽업 완료)은 성공 뒤 상세를 다시 읽는다.
+   */
+  const run = async (action: () => Promise<RecruitmentDetail | void>, message: string, after?: () => void) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
     try {
       const next = await action();
-      onUpdated(next, message);
+      if (next) onUpdated(next, message);
+      else {
+        onStale();
+        onToast(message);
+      }
       setReason('');
       onClose();
+      after?.();
     } catch (err) {
       setError(errorMessage(err));
       if (shouldReload(err)) onStale();
@@ -885,22 +914,34 @@ function ActionSheets({
         </Button>
       ),
     },
-    // 구매와 픽업은 F-5에서 연결한다.
     start: {
       title: '구매를 시작할까요?',
-      body: <p className={s.sheetText}>카페에 도착했다면 구매를 시작하세요. {PURCHASE_PENDING}</p>,
+      body: (
+        <p className={s.sheetText}>
+          카페에 도착했다면 구매를 시작하세요. 시작한 뒤에는 구매 관리에서 실제로 산 수량과 요청 금액을 기록해요.
+        </p>
+      ),
       cta: (
-        <Button block size="lg" onClick={() => (onPending(PURCHASE_PENDING), onClose())}>
-          구매 시작
+        <Button block size="lg" disabled={busy} aria-busy={busy}
+          onClick={() => void run(() => startPurchase(r.recruitmentId), '구매를 시작했어요', () => navigate(`/r/${r.recruitmentId}/purchase`))}>
+          {busy ? '시작하는 중…' : '구매 시작'}
         </Button>
       ),
     },
     pickup: {
-      title: '픽업을 완료할까요?',
-      body: <p className={s.sheetText}>모든 참여자에게 음료를 전달했다면 완료하세요. {PURCHASE_PENDING}</p>,
+      title: hostSheet?.nothingToDeliver ? '진행을 마칠까요?' : '픽업을 완료할까요?',
+      body: (
+        <p className={s.sheetText}>
+          {hostSheet?.nothingToDeliver
+            ? '다른 참여자에게 전달할 음료가 없어요. 진행을 마치면 모집이 완료돼요.'
+            : '모든 참여자에게 음료를 전달했다면 완료하세요. 완료한 뒤에는 되돌릴 수 없어요.'}
+        </p>
+      ),
       cta: (
-        <Button block size="lg" onClick={() => (onPending(PURCHASE_PENDING), onClose())}>
-          픽업 완료
+        <Button block size="lg" disabled={busy} aria-busy={busy}
+          onClick={() => void run(async () => { await completePickup(r.recruitmentId); },
+            hostSheet?.nothingToDeliver ? '진행을 마쳤어요' : '픽업을 완료했어요')}>
+          {busy ? '처리하는 중…' : hostSheet?.nothingToDeliver ? '진행 종료' : '픽업 완료'}
         </Button>
       ),
     },

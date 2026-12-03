@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
 import { errorMessage } from '../api/client';
 import type { HostOrders, MyOrder, OrderContents } from '../api/orders';
+import { resultMark } from '../api/purchase';
 import type { QueryState } from '../api/useApiQuery';
+import { ResultMark } from '../components/status';
 import { Button, Callout, Section } from '../components/ui';
 import { won } from '../domain/format';
 import { orderKey } from '../domain/orderDraft';
@@ -30,9 +32,38 @@ function OrderLines({ order }: { order: OrderContents }) {
   </>;
 }
 
+/** 구매 확정 이후 본인의 구매 결과와 요청 금액(구매 정책 8.3). 다른 참여자 정보는 없다 */
+function MyPurchaseResult({ order }: { order: MyOrder & { purchase: NonNullable<MyOrder['purchase']> } }) {
+  const { purchase } = order;
+  const results = new Map(purchase.items.map((item) => [item.orderItemId, item]));
+  return <div className={s.purchaseResult}>
+    <h3>구매 결과</h3>
+    <ul className={s.lines}>
+      {order.items.map((item) => {
+        const result = results.get(item.orderItemId);
+        return <li className={s.line} key={item.orderItemId}>
+          <div>
+            <b>{item.menuName}</b>
+            {item.options.length > 0 && <span>{item.options.map((option) => option.optionName).join(', ')}</span>}
+            <span>주문 {item.quantity}잔 · 실제 {result?.actualQuantity ?? '–'}잔</span>
+            {result?.shortageReason && <span>사지 못한 이유: {result.shortageReason}</span>}
+          </div>
+          {result && <ResultMark result={resultMark(result.result)} compact />}
+        </li>;
+      })}
+    </ul>
+    <p className={s.orderTotal}>
+      {purchase.requestedAmount === null
+        ? <>담당자 본인은 요청 금액이 없어요 · 실제 {purchase.totalActualQuantity}잔</>
+        : <>요청 금액 <strong>{won(purchase.requestedAmount)}</strong> · 실제 {purchase.totalActualQuantity}잔</>}
+    </p>
+  </div>;
+}
+
 export function MyOrderSection({ query, actions }: { query: QueryState<MyOrder | null>; actions?: ReactNode }) {
   const { data, error, loading, reload } = query;
-  return <Section title="내 사전 주문" tone="private">
+  return <Section title={data?.purchase ? '내 주문과 구매 결과' : '내 사전 주문'} tone="private">
+    {!error && data?.purchase && <MyPurchaseResult order={{ ...data, purchase: data.purchase }} />}
     {error ? <OrderReadError error={error} reload={reload} /> : data ? <OrderLines order={data} />
       : loading ? <p className={s.muted} role="status">내 주문을 불러오고 있어요.</p> : <p className={s.muted}>담은 주문이 없어요.</p>}
     {actions}

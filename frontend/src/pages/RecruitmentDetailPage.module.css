@@ -512,3 +512,16 @@
   flex-direction: column;
   gap: var(--sp-4);
 }
+
+/* 구매 확정 이후 본인 구매 결과 */
+.purchaseResult {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding-bottom: var(--sp-4);
+  margin-bottom: var(--sp-4);
+  border-bottom: 1.5px dashed var(--border-default);
+}
+.purchaseResult h3 {
+  font-size: var(--fs-15);
+}
