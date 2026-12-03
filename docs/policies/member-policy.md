@@ -394,19 +394,21 @@ Google 인증 성공과 MIRI 회원가입 완료를 구분한다.
 
 ## 19. 프론트엔드 불일치 (추후 연동 작업)
 
-현재 프론트엔드는 목업이며 이번 정책 확정에서 변경하지 않았다.
+정책 확정 당시 프론트엔드는 목업이었다. F-2(공통 API Client·인증 연동, 2026.12.03)에서 해결한 항목과 남은 항목을 함께 기록한다. 이 장은 연동 작업 기록이며 정책을 바꾸지 않는다.
 
-| 파일 | 현재 | 정책 |
-|---|---|---|
-| `frontend/src/pages/AuthPages.tsx` | 닉네임 최대 12자 | 2~20자 |
-| `frontend/src/pages/AuthPages.tsx` | 가입 후 로그인 상태로 홈 이동 | 자동 로그인 없음, 로그인 화면 이동 |
-| `frontend/src/pages/AuthPages.tsx` | 닉네임 중복을 대소문자 구분, 허용 문자 검증 없음 | 대소문자 무시, 문자 제한 |
-| `frontend/src/pages/AuthPages.tsx` | 비밀번호 최소 길이만 UTF-16 길이로 검사 | 8~64 코드포인트, 72바이트 |
-| `frontend/src/pages/AuthPages.tsx` | 이메일의 ASCII와 최대 길이 검증 없음 | ASCII, 254자 |
-| `frontend/src/pages/MePage.tsx` | 닉네임 변경 UI 없음 | P0 |
-| 화면 전반 | Google 로그인, 가입 대기, 이메일 충돌, 429 안내 없음 | 필요 |
-| `frontend/vite.config.ts` 및 코드 전반 | API 호출, CSRF 전달, 프록시 설정 없음 | 필요 |
-| `frontend/src/domain/types.ts` | `Member.id`가 string | Long |
+| 파일 | 정책 확정 당시 | 정책 | 상태 |
+|---|---|---|---|
+| `frontend/src/pages/AuthPages.tsx` | 닉네임 최대 12자 | 2~20자 | **해결(F-2)**. 입력 제한 20자, 2~20자 한글·영문·숫자 사전 안내. 최종 판정은 서버 |
+| `frontend/src/pages/AuthPages.tsx` | 가입 후 로그인 상태로 홈 이동 | 자동 로그인 없음, 로그인 화면 이동 | **해결(F-2)**. 가입 201 후 로그인 화면으로 이동하고 이메일만 채움 |
+| `frontend/src/pages/AuthPages.tsx` | 닉네임 중복을 대소문자 구분, 허용 문자 검증 없음 | 대소문자 무시, 문자 제한 | **해결(F-2)**. 목업 중복 목록 제거, 중복은 서버 409 `DUPLICATE_NICKNAME`을 입력 칸에 표시. 허용 문자는 NFC 정규화 후 사전 안내 |
+| `frontend/src/pages/AuthPages.tsx` | 비밀번호 최소 길이만 UTF-16 길이로 검사 | 8~64 코드포인트, 72바이트 | **해결(F-2)**. 코드포인트·UTF-8 바이트로 사전 안내, 원문 그대로 전송 |
+| `frontend/src/pages/AuthPages.tsx` | 이메일의 ASCII와 최대 길이 검증 없음 | ASCII, 254자 | **해결(F-2, 서버 판정)**. 클라이언트는 필수값만 확인하고 형식·ASCII·길이는 서버 400 `INVALID_EMAIL`을 입력 칸에 표시 |
+| `frontend/src/pages/MePage.tsx` | 닉네임 변경 UI 없음 | P0 | 미해결. F-6에서 연결. F-2는 내 정보의 닉네임·이메일 표시와 로그아웃만 실제 API로 전환 |
+| 화면 전반 | Google 로그인, 가입 대기, 이메일 충돌, 429 안내 없음 | 필요 | 부분 해결. 429(`Retry-After`) 안내는 F-2에서 해결. Google 로그인·가입 대기·이메일 충돌 안내는 백엔드 Google 로그인 구현(현재 미구현) 이후 연결 |
+| `frontend/vite.config.ts` 및 코드 전반 | API 호출, CSRF 전달, 프록시 설정 없음 | 필요 | **해결(F-2, 인증 범위)**. Vite 프록시, 공통 API Client, 세션 쿠키·CSRF 토큰 처리, 가입·로그인·로그아웃·세션 복원 연결. 다른 화면의 API 연결은 F-3~F-6 |
+| `frontend/src/domain/types.ts` | `Member.id`가 string | Long | 부분 해결. 인증 API 타입(`frontend/src/api/auth.ts`)은 `memberId: number`. 목업 타입은 데모 데이터 제거(F-6) 때 정리 |
+
+CSRF 토큰은 세션에 저장되고 로그인할 때마다 교체되며 로그아웃·만료 시 버려진다(11장, 21장). 프론트엔드는 이 동작을 계정 경계의 전제로 사용해 다른 탭에서 계정이 바뀐 뒤의 쓰기를 보내지 않는다. 이 서버 동작은 `LoginSessionIntegrationTests`의 CSRF 토큰 교체 테스트로 고정한다.
 
 ## 20. v0.2 대응과 변경 이력
 
@@ -443,6 +445,7 @@ v0.2 §23의 개발 순서는 [DB 논리 설계](../design/database/logical-mode
 | 2026.11.25 | 구현된 로그인 실패 제한 알고리즘, CSRF 토큰 저장 방식(세션), 백엔드 경로(`/api` 아래), 쿠키 설정을 반영하고 21장 추가 (Task 2-6~2-10). 18장에서 결정된 항목 제거 |
 | 2026.11.26 | 로그인 성공 시 초기화 범위(다른 IP 기록 유지)와 카운터 상한 초과 시 429 거부를 확정 (GPT 검토 및 사용자 승인) |
 | 2026.11.26 | Task 2 독립 검증 보완: 로그인 요청 형식 제한(쿼리 400, Content-Type 415), 로그인 이메일의 제어 문자 처리를 가입과 일치, 회원가입 검증 순서 명시 |
+| 2026.12.03 | 19장에 F-2(프론트엔드 인증 연동)에서 해결한 불일치와 남은 항목 기록. 정책 변경 없음 |
 
 ## 21. 회원 API
 
