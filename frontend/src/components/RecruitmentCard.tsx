@@ -1,27 +1,32 @@
 import { Link } from 'react-router';
-import { hm, minutesUntil, remainLabel, SOON_MINUTES, whenLabel } from '../domain/format';
-import type { Recruitment } from '../domain/types';
+import type { RecruitmentSummary } from '../api/recruitments';
+import { minutesLeft, remainText, SOON_MINUTES, urgencyOf, whenSeoul } from '../domain/time';
 import { Icon } from './Icon';
 import { Badge, CapacityMeter, StatusChip } from './status';
 import s from './RecruitmentCard.module.css';
 
 /**
  * 모집 카드: 정보 위계 = 제목·상태 → 카페 → 픽업 장소 → 남은 수량 → 마감·복귀 → 담당자
- * 배지는 최대 하나(마감 임박 우선)만 붙인다.
+ * 배지는 최대 하나(마감 임박 우선)만 붙인다. 상태·수량은 서버 응답을 그대로 쓴다.
  */
-export function RecruitmentCard({ r, mine }: { r: Recruitment; mine?: string }) {
+export function RecruitmentCard({ r, now, mine }: { r: RecruitmentSummary; now: Date; mine?: string }) {
   const open = r.status === 'OPEN';
-  const full = r.orderedQuantity >= r.maxQuantity;
-  const left = minutesUntil(r.deadlineAt);
+  const full = r.remainingQuantity <= 0;
+  const left = minutesLeft(r.deadlineAt, now);
   const soon = open && left > 0 && left <= SOON_MINUTES;
+  const urgency = open ? urgencyOf(r.deadlineAt, now) : null;
 
   return (
-    <Link to={`/r/${r.id}`} className={`${s.card} ${open ? '' : s.quiet}`}>
+    <Link to={`/r/${r.recruitmentId}`} className={`${s.card} ${open ? '' : s.quiet}`}>
       <div className={s.head}>
         <StatusChip status={r.status} size="sm" />
         {soon ? <Badge tone="soon">마감 임박</Badge> : open && full ? <Badge tone="full">정원 도달</Badge> : null}
         {mine && <Badge tone="mine">{mine}</Badge>}
-        {open && <span className={`${s.left} ${soon ? s.leftSoon : ''}`}>{remainLabel(r.deadlineAt)}</span>}
+        {open && (
+          <span className={`${s.left} ${urgency === 'urgent' ? s.leftUrgent : urgency === 'warn' ? s.leftWarn : ''}`}>
+            {remainText(r.deadlineAt, now)}
+          </span>
+        )}
       </div>
 
       <h3 className={s.title}>{r.title}</h3>
@@ -30,7 +35,7 @@ export function RecruitmentCard({ r, mine }: { r: Recruitment; mine?: string }) 
         <li>
           <Icon name="cup" size={18} className={s.placeIcon} />
           <span className="visually-hidden">카페</span>
-          <span className={s.cafe}>{r.cafe}</span>
+          <span className={s.cafe}>{r.cafe.name}</span>
         </li>
         <li>
           <Icon name="pin" size={18} className={s.placeIcon} />
@@ -50,15 +55,15 @@ export function RecruitmentCard({ r, mine }: { r: Recruitment; mine?: string }) 
           ) : (
             <>
               <span>
-                마감 <b>{open ? hm(r.deadlineAt) : whenLabel(r.deadlineAt)}</b>
+                마감 <b>{whenSeoul(r.deadlineAt, now)}</b>
               </span>
               <span>
-                복귀 <b>{hm(r.returnAt)}</b>
+                복귀 <b>{whenSeoul(r.expectedReturnAt, now)}</b>
               </span>
             </>
           )}
         </span>
-        <span className={s.host}>담당 {r.host.nickname}</span>
+        <span className={s.host}>담당 {r.hostNickname}</span>
       </div>
     </Link>
   );

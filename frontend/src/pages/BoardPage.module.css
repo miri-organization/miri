@@ -81,3 +81,9 @@
 .ongoing {
   margin-top: var(--sp-10);
 }
+
+.more {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--sp-5);
+}
