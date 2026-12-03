@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import { useNavigate, useSearchParams } from 'react-router';
 import { fetchCafes, type CafeItem } from '../api/cafes';
 import { ApiError, errorMessage, isAccountChanged } from '../api/client';
+import { fetchHostOrders } from '../api/orders';
 import {
   createRecruitment,
   fetchRecruitment,
@@ -17,26 +18,30 @@ import { Icon } from '../components/Icon';
 import { CapacityMeter } from '../components/status';
 import { useToast } from '../components/toast';
 import { Button, Callout, Field, Stepper } from '../components/ui';
-import { addHours, defaultTimes, hmSeoul, isHm, nextOccurrence, toSeoulIso, whenSeoul } from '../domain/time';
+import { addHours, defaultTimes, hmSeoul, isHm, needsDeadlineCheck, nextOccurrence, toSeoulIso, whenSeoul } from '../domain/time';
 import L from './layout.module.css';
 import s from './NewRecruitmentPage.module.css';
 
 /** 회원 전용 경로(RequireAuth) 안에서만 표시된다. `?edit=ID`면 수정 화면이다. */
 export function NewRecruitmentPage() {
   const [params] = useSearchParams();
+  const { member } = useAuth();
   const editParam = params.get('edit');
   if (editParam === null) return <RecruitmentForm key="new" />;
-  return <EditLoader key={editParam} editParam={editParam} />;
+  return <EditLoader key={`${editParam}:${member?.memberId}`} editParam={editParam} />;
 }
 
 /** 수정: 실제 상세로 초안을 만든다. 담당자·모집 중일 때만 편집할 수 있다(서버가 최종 판단). */
 function EditLoader({ editParam }: { editParam: string }) {
-  const { member } = useAuth();
   const id = parseRecruitmentId(editParam);
-  const query = useApiQuery((signal) => (id === null ? Promise.reject(notFound()) : fetchRecruitment(id, signal)), [id, member?.memberId]);
+  const query = useApiQuery((signal) => (id === null ? Promise.reject(notFound()) : fetchRecruitment(id, signal)), [id], { refetchOnVisible: true });
+  const r = query.data;
+  const orders = useApiQuery((signal) => id === null ? Promise.reject(notFound()) : fetchHostOrders(id, signal), [id], {
+    enabled: r?.viewerRole === 'HOST' && r.status === 'OPEN', refetchOnVisible: true,
+  });
 
   if (query.loading && !query.data) return <FormMessage icon="clock" title="모집 정보를 불러오고 있어요" />;
-  if (query.error || !query.data) {
+  if (query.error || !r) {
     const missing = query.error instanceof ApiError && query.error.code === 'RECRUITMENT_NOT_FOUND';
     return (
       <FormMessage
@@ -48,14 +53,21 @@ function EditLoader({ editParam }: { editParam: string }) {
       />
     );
   }
-  const r = query.data;
   if (r.viewerRole !== 'HOST') {
     return <FormMessage icon="lock" title="담당자만 모집 정보를 바꿀 수 있어요" back={`/r/${r.recruitmentId}`} />;
   }
   if (r.status !== 'OPEN') {
     return <FormMessage icon="lock" title="모집 중일 때만 정보를 바꿀 수 있어요" body="마감 후에는 공지와 예상 복귀 시각만 바꿀 수 있어요." back={`/r/${r.recruitmentId}`} />;
   }
-  return <RecruitmentForm key={r.recruitmentId} target={r} onConflict={query.reload} />;
+  if (!orders.data) {
+    return orders.error
+      ? <FormMessage icon="alert" title="참여 현황을 확인하지 못했어요" body={errorMessage(orders.error)} onRetry={orders.reload} back={`/r/${id}`} />
+      : <FormMessage icon="clock" title="참여 현황을 불러오고 있어요" />;
+  }
+  const hasOtherParticipants = orders.data.participants.some((participant) => !participant.host);
+  const reload = () => { query.reload(); orders.reload(); };
+  return <RecruitmentForm key={r.recruitmentId} target={r} hasOtherParticipants={hasOtherParticipants}
+    ordered={orders.data.totalQuantity} checking={query.loading || orders.loading} readError={orders.error} onConflict={reload} />;
 }
 
 function notFound() {
@@ -119,11 +131,13 @@ const ERROR_FIELD: Record<string, FieldKey> = {
 /** 코드 포인트 수(서버와 같은 기준) */
 const length = (v: string) => [...v].length;
 
-function RecruitmentForm({ target, onConflict }: { target?: RecruitmentDetail; onConflict?: () => void }) {
+function RecruitmentForm({ target, onConflict, hasOtherParticipants = false, ordered = 0, checking = false, readError }: {
+  target?: RecruitmentDetail; onConflict?: () => void; hasOtherParticipants?: boolean; ordered?: number; checking?: boolean; readError?: unknown;
+}) {
   const navigate = useNavigate();
   const { showToast } = useToast();
   const editing = Boolean(target);
-  const now = useNow(15_000);
+  const now = useNow(15_000, target?.deadlineAt);
 
   // 시각의 기준값: 수정은 서버 원본, 작성은 기본값(현재+20분을 10분 단위로 올림, 복귀는 +30분)
   const [baseline] = useState(() => {
@@ -147,9 +161,12 @@ function RecruitmentForm({ target, onConflict }: { target?: RecruitmentDetail; o
   const [submitting, setSubmitting] = useState(false);
   const inFlight = useRef(false);
 
-  const ordered = target?.orderedQuantity ?? 0;
-  // 주문이 있으면 카페를 바꿀 수 없다(정책 M7). 다른 참여자 기준 제한은 저장할 때 서버가 확인한다.
-  const cafeLocked = editing && ordered > 0;
+  const currentOrdered = Math.max(ordered, target?.orderedQuantity ?? 0);
+  const cafeLocked = editing && currentOrdered > 0;
+  const selectedCafe = cafeLocked ? target!.cafe.cafeId : cafeId;
+  const pickupPlace = hasOtherParticipants && target ? target.pickupPlace : place;
+  const deadlinePending = Boolean(target && needsDeadlineCheck(target, now));
+  const unavailable = checking || Boolean(readError) || deadlinePending;
 
   // 마감은 현재 이후의 가장 가까운 HH:MM, 복귀는 마감 이후의 가장 가까운 HH:MM.
   // 손대지 않은 값은 기준값을 그대로 쓴다. 수정에서 복귀를 손대지 않으면 마감만 바꿔도 서버 원본(날짜·초 포함)을 유지하고,
@@ -162,15 +179,17 @@ function RecruitmentForm({ target, onConflict }: { target?: RecruitmentDetail; o
   const local: FieldErrors = {};
   if (!title.trim()) local.title = '제목을 입력해 주세요';
   else if (length(title.trim()) > 40) local.title = '제목은 40자까지 쓸 수 있어요';
-  if (cafeId === null) local.cafe = cafeQuery.trim() ? '목록에서 카페를 골라 주세요' : '방문할 카페를 골라 주세요';
-  if (!place.trim()) local.place = '픽업 장소를 입력해 주세요';
-  else if (length(place.trim()) > 60) local.place = '픽업 장소는 60자까지 쓸 수 있어요';
+  if (selectedCafe === null) local.cafe = cafeQuery.trim() ? '목록에서 카페를 골라 주세요' : '방문할 카페를 골라 주세요';
+  if (!pickupPlace.trim()) local.place = '픽업 장소를 입력해 주세요';
+  else if (length(pickupPlace.trim()) > 60) local.place = '픽업 장소는 60자까지 쓸 수 있어요';
   if (!deadlineAt) local.deadline = '마감 시각을 입력해 주세요';
   else if (deadlineAt.getTime() <= now.getTime()) local.deadline = '마감 시각이 지났어요. 다시 정해 주세요';
   else if (deadlineAt.getTime() > addHours(now, 24).getTime()) local.deadline = '마감은 지금부터 24시간 안으로 정해 주세요';
+  else if (target && hasOtherParticipants && deadlineAt.getTime() < Date.parse(target.deadlineAt)) local.deadline = '다른 참여자가 있으면 마감 시각을 앞당길 수 없어요';
   if (!backAt) local.back = '예상 복귀 시각을 입력해 주세요';
   else if (deadlineAt && backAt.getTime() <= deadlineAt.getTime()) local.back = `복귀 시각은 마감 시각보다 뒤여야 해요.${backConflictHint}`;
   else if (deadlineAt && backAt.getTime() > addHours(deadlineAt, 24).getTime()) local.back = `복귀는 마감부터 24시간 안으로 정해 주세요.${backConflictHint}`;
+  if (max < currentOrdered) local.max = `현재 주문 ${currentOrdered}잔 이상으로 정해 주세요`;
 
   // 입력 중에는 시각 오류만 바로 보여 주고, 나머지는 제출을 시도한 뒤 보여 준다.
   const shown = (key: FieldKey) => serverErrors[key] ?? (tried || key === 'deadline' || key === 'back' ? local[key] : undefined);
@@ -179,15 +198,15 @@ function RecruitmentForm({ target, onConflict }: { target?: RecruitmentDetail; o
     setServerErrors((prev) => (prev[key] ? { ...prev, [key]: undefined } : prev));
 
   const submit = async () => {
-    if (inFlight.current) return;
+    if (inFlight.current || unavailable || (target && needsDeadlineCheck(target, new Date()))) return;
     setTried(true);
     setFormError(null);
-    if (Object.values(local).some(Boolean) || !deadlineAt || !backAt || cafeId === null) return;
+    if (Object.values(local).some(Boolean) || !deadlineAt || !backAt || selectedCafe === null) return;
 
     const request: RecruitmentRequest = {
       title: title.trim(),
-      cafeId,
-      pickupPlace: place.trim(),
+      cafeId: selectedCafe,
+      pickupPlace: pickupPlace.trim(),
       // 손대지 않은 원본 값은 서버 값 그대로 보낸다(날짜·오프셋 보존).
       deadlineAt: target && !deadlineTouched ? target.deadlineAt : toSeoulIso(deadlineAt),
       expectedReturnAt: target && !backTouched ? target.expectedReturnAt : toSeoulIso(backAt),
@@ -239,9 +258,12 @@ function RecruitmentForm({ target, onConflict }: { target?: RecruitmentDetail; o
           </div>
         </header>
 
-        {editing && ordered > 0 && (
-          <Callout tone="warn" icon="lock" title={`주문이 ${ordered}잔 모였어요`}>
-            카페는 바꿀 수 없고, 최대 수량은 {ordered}잔보다 줄일 수 없어요. 다른 참여자가 있으면 픽업 장소를 바꾸거나 마감을 앞당길 수 없어요.
+        {hasOtherParticipants && (
+          <Callout tone="info" icon="lock" title="다른 참여자가 있어요">픽업 장소를 바꿀 수 없고, 마감 시각은 늘리기만 할 수 있어요.</Callout>
+        )}
+        {editing && currentOrdered > 0 && (
+          <Callout tone="warn" icon="lock" title={`주문이 ${currentOrdered}잔 모였어요`}>
+            카페는 바꿀 수 없고, 최대 수량은 {currentOrdered}잔보다 줄일 수 없어요.
           </Callout>
         )}
         {formError && (
@@ -249,6 +271,10 @@ function RecruitmentForm({ target, onConflict }: { target?: RecruitmentDetail; o
             {formError}
           </Callout>
         )}
+        {(deadlinePending || Boolean(readError)) && <Callout tone="warn" icon="clock" title="최신 모집 상태를 확인해 주세요"
+          action={<Button variant="secondary" disabled={checking} onClick={onConflict}>모집 상태 다시 조회</Button>}>
+          {readError ? errorMessage(readError) : '예정된 마감 시각이 지났어요.'}
+        </Callout>}
 
         <form
           className={s.form}
@@ -279,8 +305,8 @@ function RecruitmentForm({ target, onConflict }: { target?: RecruitmentDetail; o
             <div className={s.route}>
               <div className={s.routeFields}>
                 <CafeCombobox
-                  query={cafeQuery}
-                  selectedId={cafeId}
+                  query={cafeLocked ? target!.cafe.name : cafeQuery}
+                  selectedId={selectedCafe}
                   locked={cafeLocked}
                   error={shown('cafe')}
                   onQueryChange={(q) => {
@@ -299,7 +325,8 @@ function RecruitmentForm({ target, onConflict }: { target?: RecruitmentDetail; o
                 <Field
                   label="픽업 장소"
                   icon="pin"
-                  value={place}
+                  value={pickupPlace}
+                  locked={hasOtherParticipants ? '다른 참여자가 있어 바꿀 수 없어요' : undefined}
                   onChange={(e) => {
                     setPlace(e.target.value);
                     clearServerError('place');
@@ -350,12 +377,12 @@ function RecruitmentForm({ target, onConflict }: { target?: RecruitmentDetail; o
             <div className={s.maxRow}>
               <div>
                 <p className={s.maxText}>담당자 본인 주문을 포함한 전체 잔 수예요.</p>
-                <CapacityMeter ordered={ordered} max={max} lead={editing ? undefined : `최대 ${max}잔까지 받아요`} />
+                <CapacityMeter ordered={currentOrdered} max={max} lead={editing ? undefined : `최대 ${max}잔까지 받아요`} />
               </div>
               <Stepper
                 label="최대 주문 수량"
                 value={max}
-                min={Math.max(1, ordered)}
+                min={Math.max(1, currentOrdered)}
                 max={30}
                 onChange={(v) => {
                   setMax(v);
@@ -369,7 +396,7 @@ function RecruitmentForm({ target, onConflict }: { target?: RecruitmentDetail; o
                 {shown('max')}
               </p>
             ) : (
-              editing && ordered > 0 && <p className={s.maxHint}>현재 주문 {ordered}잔보다 적게 정할 수 없어요.</p>
+              editing && currentOrdered > 0 && <p className={s.maxHint}>현재 주문 {currentOrdered}잔보다 적게 정할 수 없어요.</p>
             )}
           </fieldset>
 
@@ -378,7 +405,7 @@ function RecruitmentForm({ target, onConflict }: { target?: RecruitmentDetail; o
               <Button variant="ghost" onClick={() => navigate(back)}>
                 취소
               </Button>
-              <Button size="lg" type="submit" disabled={submitting} aria-busy={submitting}>
+              <Button size="lg" type="submit" disabled={submitting || unavailable} aria-busy={submitting}>
                 {submitting ? '저장하는 중…' : editing ? '수정 저장' : '모집 올리기'}
               </Button>
             </div>
@@ -387,7 +414,7 @@ function RecruitmentForm({ target, onConflict }: { target?: RecruitmentDetail; o
       </div>
       <div className={L.mobileOnly}>
         <ActionBar>
-          <Button size="lg" block onClick={() => void submit()} disabled={submitting} aria-busy={submitting}>
+          <Button size="lg" block onClick={() => void submit()} disabled={submitting || unavailable} aria-busy={submitting}>
             {submitting ? '저장하는 중…' : editing ? '수정 저장' : '모집 올리기'}
           </Button>
         </ActionBar>
