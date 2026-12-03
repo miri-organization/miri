@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router';
 import { errorMessage, isAbortError } from '../api/client';
 import { fetchRecruitments, type RecruitmentScope, type RecruitmentSummary } from '../api/recruitments';
-import { useAt, useNow } from '../api/useApiQuery';
+import { useAt, useNow, useOnVisible } from '../api/useApiQuery';
 import { useAuth } from '../auth/AuthContext';
 import { MobileHeader } from '../components/AppShell';
 import { Icon } from '../components/Icon';
@@ -24,7 +24,7 @@ const INITIAL: ListState = { items: [], page: -1, hasNext: false, loading: true,
 
 /**
  * 공개 목록 한 구역. 서버 정렬(마감 시각 오름차순)과 `hasNext` 기반 더 보기를 쓴다.
- * 다시 읽으면 첫 페이지부터 읽는다(페이지 사이에 마감이 지나 항목이 이동할 수 있음).
+ * 다시 읽을 때는 이미 펼친 페이지 수만큼 첫 페이지부터 다시 읽는다(페이지 사이에 마감이 지나 항목이 이동할 수 있음).
  */
 function usePagedRecruitments(scope: RecruitmentScope, reloadKey: number) {
   const [state, setState] = useState<ListState>(INITIAL);
@@ -35,9 +35,24 @@ function usePagedRecruitments(scope: RecruitmentScope, reloadKey: number) {
   useEffect(() => {
     const controller = new AbortController();
     more.current?.abort();
+    const pages = Math.max(1, stateRef.current.page + 1);
     setState((prev) => ({ ...prev, loading: true, loadingMore: false, error: null }));
-    fetchRecruitments(scope, 0, controller.signal).then(
-      (res) => setState({ items: res.items, page: 0, hasNext: res.hasNext, loading: false, loadingMore: false, error: null }),
+    (async () => {
+      const items: RecruitmentSummary[] = [];
+      const seen = new Set<number>();
+      let last = { page: 0, hasNext: false };
+      for (let page = 0; page < pages; page++) {
+        const res = await fetchRecruitments(scope, page, controller.signal);
+        for (const r of res.items) if (!seen.has(r.recruitmentId)) (seen.add(r.recruitmentId), items.push(r));
+        last = { page: res.page, hasNext: res.hasNext };
+        if (!res.hasNext) break;
+      }
+      return { items, ...last };
+    })().then(
+      (res) => {
+        if (controller.signal.aborted) return;
+        setState({ items: res.items, page: res.page, hasNext: res.hasNext, loading: false, loadingMore: false, error: null });
+      },
       (error: unknown) => {
         if (controller.signal.aborted || isAbortError(error)) return;
         setState((prev) => ({ ...prev, loading: false, error }));
@@ -88,11 +103,14 @@ export function BoardPage() {
   const ongoing = usePagedRecruitments('ongoing', reloadKey);
 
   // 보이는 모집 중 가장 먼저 마감되는 시각이 지나면 두 목록을 다시 읽는다(시간 마감은 서버가 판단).
+  // 이미 지난 마감의 OPEN 응답(늦게 도착한 응답 등)이면 제한된 횟수만 다시 확인한다.
   const nextDeadline = open.items.reduce<string | null>(
     (min, r) => (min === null || r.deadlineAt < min ? r.deadlineAt : min),
     null,
   );
-  useAt(nextDeadline, reload);
+  useAt(nextDeadline, reload, open.items);
+  // 다른 탭·다른 사람의 변경(수동 마감 등)은 탭으로 돌아올 때 반영한다.
+  useOnVisible(reload);
 
   return (
     <>
