@@ -14,19 +14,7 @@ import { safeNextPath, useAuth } from './AuthContext';
  */
 export function RequireAuth({ title, message, children }: { title: string; message: string; children: ReactNode }) {
   const { state, retry } = useAuth();
-  if (state.status === 'restoring') {
-    return (
-      <>
-        <MobileHeader title={title} />
-        <div className={`${L.page} ${L.narrow}`}>
-          <div className={L.empty} role="status">
-            <Icon name="clock" size={28} />
-            <h2>로그인 상태를 확인하고 있어요</h2>
-          </div>
-        </div>
-      </>
-    );
-  }
+  if (state.status === 'restoring') return <AuthPending title={title} />;
   if (state.status === 'error') {
     return (
       <>
@@ -48,12 +36,30 @@ export function RequireAuth({ title, message, children }: { title: string; messa
   return <>{children}</>;
 }
 
-/** 로그인·가입 화면. 로그인 상태가 되면 원래 화면(`?next=`) 또는 게시판으로 보낸다. */
-export function GuestOnly({ children }: { children: ReactNode }) {
+/**
+ * 로그인·가입 화면. 로그인 상태가 되면 원래 화면(`?next=`) 또는 게시판으로 보낸다.
+ * 기존 세션을 확인하는 동안에는 폼을 보여 주지 않는다(이미 로그인한 세션에서 제출하지 않도록).
+ */
+export function GuestOnly({ title, children }: { title: string; children: ReactNode }) {
   const { state } = useAuth();
   const [params] = useSearchParams();
+  if (state.status === 'restoring') return <AuthPending title={title} />;
   if (state.status === 'authenticated') {
     return <Navigate to={safeNextPath(params.get('next')) ?? '/'} replace />;
   }
   return <>{children}</>;
+}
+
+function AuthPending({ title }: { title: string }) {
+  return (
+    <>
+      <MobileHeader title={title} />
+      <div className={`${L.page} ${L.narrow}`}>
+        <div className={L.empty} role="status">
+          <Icon name="clock" size={28} />
+          <h2>로그인 상태를 확인하고 있어요</h2>
+        </div>
+      </div>
+    </>
+  );
 }

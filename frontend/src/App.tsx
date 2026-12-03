@@ -62,7 +62,7 @@ export function App() {
           <Route
             path="login"
             element={
-              <GuestOnly>
+              <GuestOnly title="로그인">
                 <LoginPage />
               </GuestOnly>
             }
@@ -70,7 +70,7 @@ export function App() {
           <Route
             path="signup"
             element={
-              <GuestOnly>
+              <GuestOnly title="가입하기">
                 <SignupPage />
               </GuestOnly>
             }
