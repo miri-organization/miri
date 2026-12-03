@@ -87,9 +87,13 @@ export function closeRecruitment(id: number) {
   return apiRequest<RecruitmentDetail>(`/recruitments/${id}/close`, { method: 'POST' });
 }
 
-/** OPEN·CLOSED 취소. PURCHASING 취소(confirmNoPurchase)는 구매 연동(F-5)에서 다룬다 */
-export function cancelRecruitment(id: number, reason: string) {
-  return apiRequest<RecruitmentDetail>(`/recruitments/${id}/cancel`, { method: 'POST', json: { reason } });
+/**
+ * 모집 취소. 구매 진행 중(PURCHASING) 취소는 실제로 구매하지 않았음을 확인해야 한다(`confirmNoPurchase`, 구매 정책 9장).
+ * OPEN·CLOSED에서는 확인 값을 보내지 않는다.
+ */
+export function cancelRecruitment(id: number, reason: string, confirmNoPurchase?: true) {
+  const json = confirmNoPurchase ? { reason, confirmNoPurchase } : { reason };
+  return apiRequest<RecruitmentDetail>(`/recruitments/${id}/cancel`, { method: 'POST', json });
 }
 
 export function saveNotice(id: number, body: string) {

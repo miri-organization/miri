@@ -1,4 +1,5 @@
 import { ApiError, apiRequest } from './client';
+import type { MyPurchase } from './purchase';
 
 export interface OrderLineRequest {
   menuId: number;
@@ -31,6 +32,8 @@ export interface OrderContents {
 
 export interface MyOrder extends OrderContents {
   recruitmentId: number;
+  /** 본인의 구매 결과와 요청 금액. 구매 확정 이후에만 값이 있다(구매 정책 8.3) */
+  purchase: MyPurchase | null;
 }
 
 export interface HostOrders {
