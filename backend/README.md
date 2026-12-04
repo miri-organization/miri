@@ -148,7 +148,7 @@ IntelliJ에서는 `BackendApplication` 실행 설정의 Active profiles에 `loca
 
 ## 영수증 이미지 API
 
-기본 경로는 `/api/recruitments/{recruitmentId}/receipt`입니다. 현재 구매 담당자만 접근할 수 있으며 `PUT`에는 세션 CSRF 토큰을 `X-CSRF-TOKEN` 헤더로 보냅니다.
+기본 경로는 `/api/recruitments/{recruitmentId}/receipt`입니다. 현재 구매 담당자만 접근할 수 있습니다. 세 엔드포인트 모두 `X-Miri-Expected-Actor`에 로그인한 회원 ID를 한 번 보내며, 성공 응답의 `X-Miri-Actor`에서 처리한 회원을 확인합니다. `PUT`에는 세션 CSRF 토큰을 `X-CSRF-TOKEN`으로 함께 보냅니다.
 
 | 메서드와 경로 | 요청과 응답 |
 |---|---|
