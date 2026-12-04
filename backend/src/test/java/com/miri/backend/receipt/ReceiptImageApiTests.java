@@ -1,5 +1,8 @@
 package com.miri.backend.receipt;
 
+import static com.miri.backend.ExpectedActorRequests.asActor;
+import static com.miri.backend.ExpectedActorRequests.authenticatedMember;
+import static com.miri.backend.ExpectedActorRequests.expectActor;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -15,7 +18,6 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -67,8 +69,6 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpMethod;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -78,7 +78,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
-import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.context.WebApplicationContext;
@@ -86,7 +85,7 @@ import org.testcontainers.mysql.MySQLContainer;
 
 import com.miri.backend.BackendApplication;
 import com.miri.backend.TestcontainersConfiguration;
-import com.miri.backend.global.security.MemberPrincipal;
+import com.miri.backend.global.security.ActorBinding;
 import com.miri.backend.participation.OrderTestData;
 import com.miri.backend.receipt.service.ReceiptImageCleanup;
 import com.miri.backend.receipt.service.ReceiptImageService;
@@ -199,7 +198,7 @@ class ReceiptImageApiTests {
 
 	@Test
 	void emptyReceiptHasNoImagesOrAnalysis() throws Exception {
-		mvc.perform(get(url()).with(member(host)))
+		mvc.perform(get(url()).with(asActor(host)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.lastRevision").value(0))
 				.andExpect(jsonPath("$.image").value(org.hamcrest.Matchers.nullValue()))
@@ -251,7 +250,7 @@ class ReceiptImageApiTests {
 			var replacement = executor.submit(() -> register(1, UUID.randomUUID(), png));
 			try {
 				assertThat(acquired.await(10, TimeUnit.SECONDS)).isTrue();
-				mvc.perform(upload(otherUrl, 0, UUID.randomUUID(), png).with(member(other)).with(csrf().asHeader()))
+				mvc.perform(upload(otherUrl, 0, UUID.randomUUID(), png).with(asActor(other)).with(csrf().asHeader()))
 						.andExpect(status().isServiceUnavailable())
 						.andExpect(jsonPath("$.code").value("RECEIPT_IMAGE_PROCESSING_BUSY"));
 				var replay = register(0, originalKey, png).andExpect(status().isCreated()).andReturn().getResponse();
@@ -270,7 +269,7 @@ class ReceiptImageApiTests {
 		}
 
 		assertThat(permits.availablePermits()).isEqualTo(1);
-		mvc.perform(upload(otherUrl, 0, UUID.randomUUID(), png).with(member(other)).with(csrf().asHeader()))
+		mvc.perform(upload(otherUrl, 0, UUID.randomUUID(), png).with(asActor(other)).with(csrf().asHeader()))
 				.andExpect(status().isCreated());
 		assertThat(permits.availablePermits()).isEqualTo(1);
 	}
@@ -293,17 +292,19 @@ class ReceiptImageApiTests {
 		byte[] png = image("png");
 		register(0, UUID.randomUUID(), png).andExpect(status().isCreated())
 				.andExpect(header().string("Location", url()))
+				.andExpect(header().string(ActorBinding.ACTUAL_ACTOR, Long.toString(host)))
 				.andExpect(jsonPath("$.revision").value(1));
-		mvc.perform(get(url() + "/image").param("revision", "1").with(member(host)))
+		mvc.perform(get(url() + "/image").param("revision", "1").with(asActor(host)))
 				.andExpect(status().isOk()).andExpect(header().string("Content-Type", "image/png"))
-				.andExpect(header().string("Cache-Control", "private, no-store"))
+				.andExpect(header().string(ActorBinding.ACTUAL_ACTOR, Long.toString(host)))
+				.andExpect(header().stringValues("Cache-Control", "private, no-store"))
 				.andExpect(header().string("X-Content-Type-Options", "nosniff"));
 
 		register(1, UUID.randomUUID(), image("jpeg")).andExpect(status().isOk())
 				.andExpect(jsonPath("$.revision").value(2));
-		mvc.perform(get(url() + "/image").param("revision", "1").with(member(host)))
+		mvc.perform(get(url() + "/image").param("revision", "1").with(asActor(host)))
 				.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("RECEIPT_REVISION_CONFLICT"));
-		byte[] response = mvc.perform(get(url() + "/image").param("revision", "2").with(member(host)))
+		byte[] response = mvc.perform(get(url() + "/image").param("revision", "2").with(asActor(host)))
 				.andExpect(status().isOk()).andExpect(header().string("Content-Type", "image/jpeg"))
 				.andReturn().getResponse().getContentAsByteArray();
 		assertThat(ImageIO.read(new java.io.ByteArrayInputStream(response)).getWidth()).isEqualTo(160);
@@ -313,17 +314,38 @@ class ReceiptImageApiTests {
 	@Test
 	void requiresOwnerAndCsrfAndRejectsAmbiguousParts() throws Exception {
 		byte[] content = image("png");
-		mvc.perform(upload(0, UUID.randomUUID(), content).with(member(host)))
+		mvc.perform(upload(0, UUID.randomUUID(), content).with(asActor(host)))
 				.andExpect(status().isForbidden());
-		mvc.perform(upload(0, UUID.randomUUID(), content).with(member(other)).with(csrf().asHeader()))
+		mvc.perform(upload(0, UUID.randomUUID(), content).with(asActor(other)).with(csrf().asHeader()))
 				.andExpect(status().isForbidden());
-		mvc.perform(get(url()).with(member(other))).andExpect(status().isForbidden());
+		mvc.perform(get(url()).with(asActor(other))).andExpect(status().isForbidden());
 		mvc.perform(get(url())).andExpect(status().isUnauthorized());
 		mvc.perform(upload(0, UUID.randomUUID(), content).file(
-				new MockMultipartFile("image", "duplicate", "image/png", content)).with(member(host)).with(csrf().asHeader()))
+				new MockMultipartFile("image", "duplicate", "image/png", content)).with(asActor(host)).with(csrf().asHeader()))
 				.andExpect(status().isBadRequest());
 		mvc.perform(upload(0, UUID.randomUUID(), content).param("unexpected", "1")
-				.with(member(host)).with(csrf().asHeader())).andExpect(status().isBadRequest());
+				.with(asActor(host)).with(csrf().asHeader())).andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void rejectsMissingAndStaleActorBeforeReceiptAccess() throws Exception {
+		byte[] content = image("png");
+		mvc.perform(upload(0, UUID.randomUUID(), content).with(authenticatedMember(host)).with(csrf().asHeader()))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_EXPECTED_ACTOR"));
+		mvc.perform(upload(0, UUID.randomUUID(), content).with(authenticatedMember(host))
+				.with(expectActor(Long.toString(other))).with(csrf().asHeader()))
+				.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ACCOUNT_CHANGED"))
+				.andExpect(header().doesNotExist(ActorBinding.ACTUAL_ACTOR));
+		assertThat(countImages()).isZero();
+
+		register(0, UUID.randomUUID(), content).andExpect(status().isCreated());
+		mvc.perform(get(url()).with(asActor(host))).andExpect(status().isOk())
+				.andExpect(header().string(ActorBinding.ACTUAL_ACTOR, Long.toString(host)));
+		mvc.perform(get(url() + "/image").param("revision", "1")
+				.with(authenticatedMember(other)).with(expectActor(Long.toString(host))))
+				.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ACCOUNT_CHANGED"));
+		mvc.perform(get(url() + "/image").param("revision", "1").with(asActor(other)))
+				.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
 	}
 
 	@Test
@@ -360,7 +382,7 @@ class ReceiptImageApiTests {
 				.andExpect(jsonPath("$.code").value("RECEIPT_IDEMPOTENCY_CONFLICT"));
 		register(1, key, png).andExpect(status().isConflict())
 				.andExpect(jsonPath("$.code").value("RECEIPT_IDEMPOTENCY_CONFLICT"));
-		mvc.perform(upload(0, key, png).with(member(other)).with(csrf().asHeader()))
+		mvc.perform(upload(0, key, png).with(asActor(other)).with(csrf().asHeader()))
 				.andExpect(status().isForbidden());
 		verify(validator, never()).validate(any(byte[].class));
 		verifyNoInteractions(storage);
@@ -486,9 +508,9 @@ class ReceiptImageApiTests {
 	void expiredImageReturnsGoneAndMetadataRemainsVisible() throws Exception {
 		register(0, UUID.randomUUID(), image("png")).andExpect(status().isCreated());
 		CLOCK.set(NOW.plus(Duration.ofDays(30)));
-		mvc.perform(get(url() + "/image").param("revision", "1").with(member(host)))
+		mvc.perform(get(url() + "/image").param("revision", "1").with(asActor(host)))
 				.andExpect(status().isGone()).andExpect(jsonPath("$.code").value("RECEIPT_IMAGE_EXPIRED"));
-		mvc.perform(get(url()).with(member(host))).andExpect(status().isOk())
+		mvc.perform(get(url()).with(asActor(host))).andExpect(status().isOk())
 				.andExpect(jsonPath("$.image.availability").value("EXPIRED"))
 				.andExpect(jsonPath("$.lastRevision").value(1));
 		cleanup.run();
@@ -520,7 +542,7 @@ class ReceiptImageApiTests {
 		assertThat(countImages()).isEqualTo(1);
 		assertThat(Files.exists(path(storageKey(1)))).isTrue();
 		register(0, key, content).andExpect(status().isCreated()).andExpect(jsonPath("$.revision").value(1));
-		mvc.perform(get(url() + "/image?revision=1").with(member(host))).andExpect(status().isOk());
+		mvc.perform(get(url() + "/image?revision=1").with(asActor(host))).andExpect(status().isOk());
 	}
 
 	@Test
@@ -592,14 +614,15 @@ class ReceiptImageApiTests {
 			assertThat(oversizedRequest.statusCode()).isEqualTo(413);
 			assertThat(JsonPath.<String>read(oversizedRequest.body(), "$.code")).isEqualTo("RECEIPT_IMAGE_TOO_LARGE");
 			assertThat(liveUpload(client, port, csrf, key, image("jpeg"), 0).statusCode()).isEqualTo(201);
-			var read = client.send(request(port, url() + "/image?revision=1").GET().build(),
+			var read = client.send(request(port, url() + "/image?revision=1")
+					.header(ActorBinding.EXPECTED_ACTOR, Long.toString(host)).GET().build(),
 					HttpResponse.BodyHandlers.ofByteArray());
 			assertThat(read.statusCode()).isEqualTo(200);
 			stored = read.body();
 		}
 		try (var restarted = restartedContext()) {
 			MockMvc live = MockMvcBuilders.webAppContextSetup(restarted).apply(springSecurity()).build();
-			byte[] afterRestart = live.perform(get(url() + "/image?revision=1").with(member(host)))
+			byte[] afterRestart = live.perform(get(url() + "/image?revision=1").with(asActor(host)))
 					.andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
 			assertThat(afterRestart).isEqualTo(stored);
 		}
@@ -632,7 +655,8 @@ class ReceiptImageApiTests {
 		parts.add(BodyPublishers.ofString("\r\n--" + boundary + "--\r\n"));
 		var body = BodyPublishers.concat(parts.toArray(HttpRequest.BodyPublisher[]::new));
 		var request = request(port, url()).header("Content-Type", "multipart/form-data; boundary=" + boundary)
-				.header("X-CSRF-TOKEN", csrf).header("Idempotency-Key", key.toString()).PUT(body).build();
+				.header("X-CSRF-TOKEN", csrf).header("Idempotency-Key", key.toString())
+				.header(ActorBinding.EXPECTED_ACTOR, Long.toString(host)).PUT(body).build();
 		return client.send(request, HttpResponse.BodyHandlers.ofString());
 	}
 
@@ -656,7 +680,7 @@ class ReceiptImageApiTests {
 	}
 
 	private ResultActions register(long revision, UUID key, byte[] bytes) throws Exception {
-		return mvc.perform(upload(revision, key, bytes).with(member(host)).with(csrf().asHeader()));
+		return mvc.perform(upload(revision, key, bytes).with(asActor(host)).with(csrf().asHeader()));
 	}
 
 	private MockMultipartHttpServletRequestBuilder upload(long revision, UUID key, byte[] bytes) {
@@ -668,11 +692,6 @@ class ReceiptImageApiTests {
 				new MockMultipartFile("image", "original.txt", "text/plain", bytes));
 		request.param("expectedRevision", Long.toString(revision)).header("Idempotency-Key", key);
 		return request;
-	}
-
-	private RequestPostProcessor member(long id) {
-		return authentication(UsernamePasswordAuthenticationToken.authenticated(
-				new MemberPrincipal(id), null, AuthorityUtils.createAuthorityList("ROLE_USER")));
 	}
 
 	private long countImages() {
