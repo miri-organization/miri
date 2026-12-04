@@ -18,6 +18,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INITIAL_LOAD = os.path.join("changes", "0001-initial-load.sql")
+CUSTOM_OPTIONS = os.path.join("changes", "0002-custom-options.sql")
 ID_MAPPINGS = ["cafe.csv", "menu_category.csv", "menu.csv", "menu_option_group.csv", "menu_option.csv"]
 
 
@@ -257,7 +258,8 @@ class IdMappingTests(GenerateTestCase):
         new_menu = {k: v for k, v in after["menu.csv"].items() if k not in before["menu.csv"]}
         self.assertEqual(new_menu, {("PK999", ""): "1276"})
         new_options = sorted(v for k, v in after["menu_option.csv"].items() if k not in before["menu_option.csv"])
-        self.assertEqual(new_options, ["110235", "110236"])
+        # 빽다방 옵션 110235~110253은 0002의 추가 옵션(19개)이 쓴다. 신규 메뉴는 그 다음 ID를 받는다.
+        self.assertEqual(new_options, ["110254", "110255"])
         self.assertEqual(self.read_bytes(INITIAL_LOAD), initial_load)
         self.assert_succeeds("--check")
 
@@ -265,7 +267,7 @@ class IdMappingTests(GenerateTestCase):
         committed = self.snapshot()
         for name in ID_MAPPINGS + ["sale_combination.csv"]:
             os.remove(self.path(os.path.join("mapping", name)))
-        for name in ("0001-initial-load.sql", "checksums.csv"):
+        for name in ("0001-initial-load.sql", "0002-custom-options.sql", "checksums.csv"):
             os.remove(self.path(os.path.join("changes", name)))
 
         self.assert_succeeds("--init")
@@ -423,3 +425,90 @@ class RegisterPathTests(GenerateTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExtraOptionTests(GenerateTestCase):
+    """추가 옵션(샷·시럽·우유 변경·원두): 0001과 분리된 변경분, 원본을 좁히기만 하는 승인 범위."""
+
+    APPROVED_MILK = '("우유 변경", ["PK004", "PK024", "MG007", "MG010"], None)'
+    APPROVED_SB023 = '("원두", ["SB023"], ["1/2디카페인"])'
+
+    def patch_tool(self, old, new):
+        text = self.read_text("tools/generate.py")
+        self.assertEqual(text.count(old), 1, old)
+        self.write_text("tools/generate.py", text.replace(old, new))
+
+    def source_rows(self, file_name):
+        with open(self.path(os.path.join("source", file_name)), encoding="utf-8", newline="") as f:
+            return list(csv.DictReader(f))
+
+    def mapping_rows(self, file_name):
+        with open(self.path(os.path.join("mapping", file_name)), encoding="utf-8", newline="") as f:
+            return list(csv.DictReader(f))
+
+    def test_extra_options_are_mapped_but_not_in_initial_load(self):
+        initial = self.read_text(INITIAL_LOAD)
+        custom = self.read_text(CUSTOM_OPTIONS)
+        for name in ("샷 추가", "시럽 추가", "우유 변경", "원두"):
+            self.assertNotIn(f"'{name}'", initial)
+            self.assertIn(f"'{name}'", custom)
+        groups = [r for r in self.mapping_rows("menu_option_group.csv") if r["name"] not in ("온도", "사이즈")]
+        options = [r for r in self.mapping_rows("menu_option.csv") if r["group_name"] not in ("온도", "사이즈")]
+        self.assertEqual((len(groups), len(options)), (63, 108))
+        self.assertEqual(custom.count("\n  ROW("), 63 + 108)
+        self.assertTrue(all(r["min_select"] == "0" for r in groups))
+        self.assertTrue(all(r["is_default"] == "N" for r in options))
+
+    def test_split_menu_gets_both_temperatures_and_restriction_is_kept(self):
+        groups = {(r["source_menu_id"], r["split_temperature"], r["name"]) for r in self.mapping_rows("menu_option_group.csv")}
+        for temperature in ("HOT", "ICE"):
+            self.assertIn(("SB015", temperature, "샷 추가"), groups)
+            self.assertIn(("SB015", temperature, "시럽 추가"), groups)
+        self.assertNotIn(("SB015", "HOT", "원두"), groups)
+        sb023 = [r["name"] for r in self.mapping_rows("menu_option.csv") if r["source_menu_id"] == "SB023" and r["group_name"] == "원두"]
+        self.assertEqual(sb023, ["1/2디카페인"])
+
+    def test_update_recreates_missing_change_identically_and_check_waits_for_register(self):
+        committed = self.snapshot()
+        os.remove(self.path(CUSTOM_OPTIONS))
+        lines = self.read_text("changes/checksums.csv").splitlines(keepends=True)
+        self.write_text("changes/checksums.csv", "".join(l for l in lines if not l.startswith("0002-custom-options.sql,")))
+        self.assert_fails_without_changes("--check", message="승인한 추가 옵션 변경분이 없다")
+
+        self.assert_succeeds()
+        self.assertEqual(self.read_bytes(CUSTOM_OPTIONS), committed["changes/0002-custom-options.sql"])
+        self.assert_fails_without_changes("--check", message="체크섬이 기록되지 않은 변경분")
+        self.assert_succeeds("--register", self.path(CUSTOM_OPTIONS))
+        self.assert_succeeds("--check")
+        self.assertEqual(self.snapshot(), committed)
+
+    def test_changed_source_value_of_applied_change_fails(self):
+        text = self.read_text("source/Option.csv")
+        old = "\nOPT000001,OG00001,샷 추가,600,"
+        self.assertIn(old, text)
+        self.write_text("source/Option.csv", text.replace(old, "\nOPT000001,OG00001,샷 추가,700,"))
+        # PK001은 승인 범위가 아니므로 결과가 같다. 승인 범위인 PK002의 샷 가격을 바꾼다.
+        self.assert_succeeds("--check")
+        groups = self.source_rows("OptionGroup.csv")
+        group = next(g["option_group_id"] for g in groups if g["menu_id"] == "PK002" and g["group_name"] == "샷 추가")
+        text = self.read_text("source/Option.csv")
+        line = next(l for l in text.splitlines() if l.split(",")[1] == group and l.split(",")[2] == "샷 추가")
+        self.write_text("source/Option.csv", text.replace(line, line.replace(",샷 추가,600,", ",샷 추가,700,")))
+        self.assert_fails_without_changes("--check", message="다시 만든 changes/0002-custom-options.sql")
+
+    def test_approval_cannot_add_group_missing_from_source(self):
+        self.patch_tool(self.APPROVED_MILK, self.APPROVED_MILK.replace('"MG010"', '"MG010", "PK027"'))
+        self.assert_fails_without_changes("--check", message="원본 시트에 없는 추가 옵션 그룹")
+
+    def test_approval_cannot_add_option_missing_from_source(self):
+        self.patch_tool(self.APPROVED_SB023, self.APPROVED_SB023.replace('["1/2디카페인"]', '["1/2디카페인", "샷 추가"]'))
+        self.assert_fails_without_changes("--check", message="원본 그룹에 없는 옵션")
+
+    def test_required_extra_group_is_rejected(self):
+        text = self.read_text("source/OptionGroup.csv")
+        groups = self.source_rows("OptionGroup.csv")
+        group = next(g for g in groups if g["menu_id"] == "PK004" and g["group_name"] == "우유 변경")
+        line = next(l for l in text.splitlines() if l.startswith(group["option_group_id"] + ","))
+        self.write_text("source/OptionGroup.csv", text.replace(line, line.replace(",우유 변경,0,1,", ",우유 변경,1,1,")))
+        self.assert_fails_without_changes("--check", message="선택 그룹(최소 0)만")
+
