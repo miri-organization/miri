@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../auth/AuthContext';
-import { DemoSwitch } from '../demo/DemoSwitch';
 import { Icon, type IconName } from './Icon';
 import { Logo } from './Logo';
 import { useToast } from './toast';
@@ -94,8 +93,6 @@ export function AppShell() {
           {toast}
         </div>
       )}
-      {/* 데모 전환은 샘플 ID로 이동하므로 개발 서버에서만 보여 준다(빌드·배포 화면에는 없음). */}
-      {import.meta.env.DEV && <DemoSwitch />}
     </div>
   );
 }
