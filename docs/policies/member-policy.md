@@ -410,7 +410,7 @@ Google 인증 성공과 MIRI 회원가입 완료를 구분한다.
 | `frontend/src/pages/AuthPages.tsx` | 닉네임 중복을 대소문자 구분, 허용 문자 검증 없음 | 대소문자 무시, 문자 제한 | **해결(F-2)**. 목업 중복 목록 제거, 중복은 서버 409 `DUPLICATE_NICKNAME`을 입력 칸에 표시. 허용 문자는 NFC 정규화 후 사전 안내 |
 | `frontend/src/pages/AuthPages.tsx` | 비밀번호 최소 길이만 UTF-16 길이로 검사 | 8~64 코드포인트, 72바이트 | **해결(F-2)**. 코드포인트·UTF-8 바이트로 사전 안내, 원문 그대로 전송 |
 | `frontend/src/pages/AuthPages.tsx` | 이메일의 ASCII와 최대 길이 검증 없음 | ASCII, 254자 | **해결(F-2, 서버 판정)**. 클라이언트는 필수값만 확인하고 형식·ASCII·길이는 서버 400 `INVALID_EMAIL`을 입력 칸에 표시 |
-| `frontend/src/pages/MePage.tsx` | 닉네임 변경 UI 없음 | P0 | 미해결. F-6에서 연결. F-2는 내 정보의 닉네임·이메일 표시와 로그아웃만 실제 API로 전환 |
+| `frontend/src/pages/MePage.tsx` | 닉네임 변경 UI 없음 | P0 | **해결(F-6)**. 내 정보에서 `PATCH /api/members/me/nickname`으로 변경. 규칙은 사전 안내, 규칙 위반·중복은 서버 오류를 입력 칸에 표시. 성공 시 세션 재확인으로 회원 정보 갱신 |
 | 화면 전반 | Google 로그인, 가입 대기, 이메일 충돌, 429 안내 없음 | 필요 | 부분 해결. 429(`Retry-After`) 안내는 F-2에서 해결. Google 로그인·가입 대기·이메일 충돌 안내는 백엔드 Google 로그인 구현(현재 미구현) 이후 연결 |
 | `frontend/vite.config.ts` 및 코드 전반 | API 호출, CSRF 전달, 프록시 설정 없음 | 필요 | **해결(F-2, 인증 범위)**. Vite 프록시, 공통 API Client, 세션 쿠키·CSRF 토큰 처리, 가입·로그인·로그아웃·세션 복원 연결. 다른 화면의 API 연결은 F-3~F-6 |
 | `frontend/src/domain/types.ts` | `Member.id`가 string | Long | 부분 해결. 인증 API 타입(`frontend/src/api/auth.ts`)은 `memberId: number`. 목업 타입은 데모 데이터 제거(F-6) 때 정리 |
