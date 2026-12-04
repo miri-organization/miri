@@ -1,51 +1,51 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router';
+/**
+ * 내 활동: 작성한 모집·참여한 모집 × 진행 중·완료·취소 (활동 정책 4장)
+ *
+ * - 목록, 탭별 개수(`counts`), 내 주문 수량, 전달할 음료 없음은 모두 서버 응답을 그대로 쓴다. 화면에서 집계하지 않는다.
+ *   담당자 본인 주문은 서버 정책대로 작성한 모집에만 나온다.
+ * - 선택한 관계·탭은 주소(`?relation=&bucket=`)에 두어 새로고침·상세에서 돌아오기에도 유지한다.
+ * - 탭을 바꾸면 첫 페이지부터 읽고 `hasNext`로 더 보기를 제어한다. 다시 읽을 때(탭 복귀)는 펼친 페이지 수만큼
+ *   첫 페이지부터 다시 읽고, 페이지 사이에 항목이 이동해 생기는 중복은 ID로 거른다.
+ * - 회원별 화면이므로 인증 세대가 바뀌면 조회 결과를 모두 버리고, 세션 확인 중에는 이전 회원의 목록·개수를 보여 주지 않는다.
+ */
+import { useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
+import { fetchMyActivity, type ActivityBucket, type ActivityRelation, type MyActivityItem, type MyActivityPage } from '../api/activity';
+import { errorMessage, isAbortError } from '../api/client';
+import { useApiQuery, useNow } from '../api/useApiQuery';
+import { useAuth } from '../auth/AuthContext';
+import { AuthPending } from '../auth/routes';
 import { MobileHeader } from '../components/AppShell';
 import { Icon } from '../components/Icon';
 import { StatusChip } from '../components/status';
 import { Button, Segmented, Tabs } from '../components/ui';
-import { useDemo } from '../demo/DemoContext';
-import { whenLabel } from '../domain/format';
-import type { ActivityRelation, RecruitmentStatus } from '../domain/types';
-import { myActivity, recruitments } from '../mock/sampleData';
-import { LoginRequired } from './NotFoundPage';
-import { PendingFeature } from './PendingFeature';
+import { whenSeoul } from '../domain/time';
 import L from './layout.module.css';
 import s from './ActivityPage.module.css';
 
-type Bucket = 'ongoing' | 'done' | 'cancelled';
+type Counts = MyActivityPage['counts'];
 
-const bucketOf = (st: RecruitmentStatus): Bucket =>
-  st === 'COMPLETED' ? 'done' : st === 'CANCELLED' ? 'cancelled' : 'ongoing';
+const RELATIONS: ActivityRelation[] = ['joined', 'hosted'];
+const BUCKETS: ActivityBucket[] = ['ongoing', 'done', 'cancelled'];
 
-/** 내 활동(F-6에서 GET /api/members/me/recruitments로 연결). 그 전에는 샘플 기록을 보여 주지 않는다. */
+/** 주소의 값이 없거나 잘못되면 기본값(참여한 모집·진행 중, 활동 정책 K1) */
+const pick = <T extends string>(value: string | null, allowed: T[]): T => (allowed.includes(value as T) ? (value as T) : allowed[0]);
+
 export function ActivityPage() {
-  return (
-    <PendingFeature
-      title="내 활동"
-      heading="내 활동은 준비 중이에요"
-      message="작성하거나 참여한 모집 기록은 내 활동 연동(F-6) 이후에 보여요. 지금은 게시판에서 모집을 확인해 주세요."
-    />
-  );
-}
+  const { generation, session } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const relation = pick(params.get('relation'), RELATIONS);
+  const bucket = pick(params.get('bucket'), BUCKETS);
+  const [counts, setCounts] = useState<{ key: string; value: Counts } | null>(null);
 
-/** 기존 프로토타입(샘플 데이터). F-6에서 실제 API로 옮긴다. */
-export function ActivityPagePrototype() {
-  const demo = useDemo();
-  const navigate = useNavigate();
-  const [relation, setRelation] = useState<ActivityRelation>('JOINED');
-  const [bucket, setBucket] = useState<Bucket>('ongoing');
+  if (!session) return <AuthPending title="내 활동" />;
 
-  if (demo.role === 'GUEST') {
-    return <LoginRequired title="내 활동" message="작성하거나 참여한 모집을 다시 볼 수 있어요." />;
-  }
+  const select = (next: { relation?: ActivityRelation; bucket?: ActivityBucket }) =>
+    setParams({ relation: next.relation ?? relation, bucket: next.bucket ?? bucket }, { replace: true });
 
-  const rows = myActivity
-    .filter((a) => a.relation === relation)
-    .map((a) => ({ a, r: recruitments.find((r) => r.id === a.recruitmentId)! }))
-    .filter((x) => x.r);
-  const count = (b: Bucket) => rows.filter((x) => bucketOf(x.r.status) === b).length;
-  const shown = rows.filter((x) => bucketOf(x.r.status) === bucket);
+  // 개수는 선택한 관계의 가장 최근 응답 값이다. 관계나 회원이 바뀌면 새 응답이 올 때까지 표시하지 않는다.
+  const countsKey = `${relation}-${generation}`;
+  const shown = counts?.key === countsKey ? counts.value : undefined;
 
   return (
     <>
@@ -56,10 +56,10 @@ export function ActivityPagePrototype() {
           <Segmented
             label="작성 또는 참여"
             value={relation}
-            onChange={setRelation}
+            onChange={(v) => select({ relation: v, bucket: 'ongoing' })}
             options={[
-              { value: 'JOINED', label: '참여한 모집' },
-              { value: 'HOSTED', label: '작성한 모집' },
+              { value: 'joined', label: '참여한 모집' },
+              { value: 'hosted', label: '작성한 모집' },
             ]}
           />
         </header>
@@ -67,50 +67,158 @@ export function ActivityPagePrototype() {
         <Tabs
           label="진행 상태"
           value={bucket}
-          onChange={setBucket}
+          onChange={(v) => select({ bucket: v })}
           options={[
-            { value: 'ongoing', label: '진행 중', count: count('ongoing') },
-            { value: 'done', label: '완료', count: count('done') },
-            { value: 'cancelled', label: '취소', count: count('cancelled') },
+            { value: 'ongoing', label: '진행 중', count: shown?.ongoing },
+            { value: 'done', label: '완료', count: shown?.done },
+            { value: 'cancelled', label: '취소', count: shown?.cancelled },
           ]}
         />
 
-        {shown.length === 0 ? (
-          <div className={`${L.empty} ${s.emptyBox}`}>
-            <h2>{bucket === 'ongoing' ? '진행 중인 모집이 없어요' : bucket === 'done' ? '완료된 모집이 없어요' : '취소된 모집이 없어요'}</h2>
-            <p>{relation === 'JOINED' ? '게시판에서 마감 전인 모집에 주문을 담아 보세요.' : '커피 사러 갈 때 모집을 올려 보세요.'}</p>
-            <Button variant="secondary" to={relation === 'JOINED' ? '/' : '/new'}>
-              {relation === 'JOINED' ? '게시판 보기' : '모집 작성'}
-            </Button>
-          </div>
-        ) : (
-          <ul className={s.list}>
-            {shown.map(({ a, r }) => (
-              <li key={r.id}>
-                <button
-                  type="button"
-                  className={s.row}
-                  onClick={() => {
-                    demo.set({ role: a.relation === 'HOSTED' ? 'HOST' : 'PARTICIPANT', status: null });
-                    navigate(`/r/${r.id}`);
-                  }}
-                >
-                  <div className={s.rowTop}>
-                    <StatusChip status={r.status} size="sm" label={r.completionType === 'NO_DRINKS' ? '진행 종료' : undefined} />
-                    <span className={s.date}>{whenLabel(r.deadlineAt)} 마감</span>
-                  </div>
-                  <p className={s.title}>{r.title}</p>
-                  <p className={s.meta}>
-                    {r.cafe}
-                    <span>{a.relation === 'HOSTED' ? `전체 ${r.orderedQuantity}잔 중 내 주문 ${a.myQuantity}잔` : `내 주문 ${a.myQuantity}잔`}</span>
-                  </p>
-                  <Icon name="chevron" size={18} className={s.chev} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
+        <ActivityList
+          key={`${relation}-${bucket}-${generation}`}
+          relation={relation}
+          bucket={bucket}
+          onCounts={(value) => setCounts({ key: countsKey, value })}
+        />
       </div>
+    </>
+  );
+}
+
+interface ListData {
+  items: MyActivityItem[];
+  page: number;
+  hasNext: boolean;
+  counts: Counts;
+}
+
+function merge(prev: MyActivityItem[], next: MyActivityItem[]) {
+  const seen = new Set(prev.map((r) => r.recruitmentId));
+  return [...prev, ...next.filter((r) => !seen.has(r.recruitmentId))];
+}
+
+function ActivityList({ relation, bucket, onCounts }: { relation: ActivityRelation; bucket: ActivityBucket; onCounts: (counts: Counts) => void }) {
+  const { session } = useAuth();
+  const now = useNow();
+  /** 펼친 페이지 수. 다시 읽을 때 이만큼 읽는다 */
+  const pages = useRef(1);
+  const onCountsRef = useRef(onCounts);
+  onCountsRef.current = onCounts;
+
+  const query = useApiQuery<ListData>(
+    async (signal) => {
+      let items: MyActivityItem[] = [];
+      let page = 0;
+      for (;;) {
+        const res = await fetchMyActivity(relation, bucket, page, signal);
+        items = merge(items, res.items);
+        if (!res.hasNext || page + 1 >= pages.current) return { items, page: res.page, hasNext: res.hasNext, counts: res.counts };
+        page += 1;
+      }
+    },
+    [relation, bucket],
+    { session, refetchOnVisible: true },
+  );
+  const data = query.data;
+
+  useEffect(() => {
+    if (data) onCountsRef.current(data.counts);
+  }, [data]);
+
+  const [more, setMore] = useState<{ loading: boolean; error: unknown }>({ loading: false, error: null });
+  const moreCtl = useRef<AbortController | null>(null);
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  useEffect(() => () => moreCtl.current?.abort(), []);
+
+  const loadMore = async () => {
+    const base = data;
+    if (!base?.hasNext || more.loading || query.loading || !session?.isCurrent()) return;
+    const controller = new AbortController();
+    moreCtl.current = controller;
+    setMore({ loading: true, error: null });
+    try {
+      const res = await fetchMyActivity(relation, bucket, base.page + 1, controller.signal);
+      // 그 사이 다시 읽은 결과가 있으면(탭 복귀) 오래된 목록에 덧붙이지 않는다.
+      if (controller.signal.aborted || !session.isCurrent() || dataRef.current !== base) {
+        setMore({ loading: false, error: null });
+        return;
+      }
+      pages.current = res.page + 1;
+      query.setData({ items: merge(base.items, res.items), page: res.page, hasNext: res.hasNext, counts: res.counts });
+      setMore({ loading: false, error: null });
+    } catch (error) {
+      if (controller.signal.aborted || isAbortError(error)) return;
+      setMore({ loading: false, error });
+    }
+  };
+
+  if (!data) {
+    if (query.error) {
+      return (
+        <div className={`${L.empty} ${s.emptyBox}`}>
+          <Icon name="alert" size={28} />
+          <h2>내 활동을 불러오지 못했어요</h2>
+          <p>{errorMessage(query.error)}</p>
+          <Button variant="secondary" onClick={query.reload}>
+            다시 시도
+          </Button>
+        </div>
+      );
+    }
+    return (
+      <div className={`${L.empty} ${s.emptyBox}`} role="status">
+        <p>내 활동을 불러오고 있어요</p>
+      </div>
+    );
+  }
+
+  if (data.items.length === 0) {
+    return (
+      <div className={`${L.empty} ${s.emptyBox}`}>
+        <h2>{bucket === 'ongoing' ? '진행 중인 모집이 없어요' : bucket === 'done' ? '완료된 모집이 없어요' : '취소된 모집이 없어요'}</h2>
+        <p>{relation === 'joined' ? '게시판에서 마감 전인 모집에 주문을 담아 보세요.' : '커피 사러 갈 때 모집을 올려 보세요.'}</p>
+        <Button variant="secondary" to={relation === 'joined' ? '/' : '/new'}>
+          {relation === 'joined' ? '게시판 보기' : '모집 작성'}
+        </Button>
+      </div>
+    );
+  }
+
+  const error = more.error ?? query.error;
+  return (
+    <>
+      <ul className={s.list}>
+        {data.items.map((r) => (
+          <li key={r.recruitmentId}>
+            <Link className={s.row} to={`/r/${r.recruitmentId}`}>
+              <div className={s.rowTop}>
+                <StatusChip status={r.status} size="sm" label={r.status === 'COMPLETED' && r.nothingToDeliver ? '진행 종료' : undefined} />
+                <span className={s.date}>{whenSeoul(r.deadlineAt, now)} 마감</span>
+              </div>
+              <p className={s.title}>{r.title}</p>
+              <p className={s.meta}>
+                {r.cafe.name}
+                <span>{relation === 'hosted' ? `전체 ${r.orderedQuantity}잔 중 내 주문 ${r.myQuantity}잔` : `내 주문 ${r.myQuantity}잔`}</span>
+              </p>
+              <Icon name="chevron" size={18} className={s.chev} />
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {error ? (
+        <p className={s.notice} role="alert">
+          {errorMessage(error)}
+        </p>
+      ) : null}
+      {data.hasNext && (
+        <div className={s.more}>
+          <Button variant="secondary" onClick={loadMore} disabled={more.loading} aria-busy={more.loading}>
+            {more.loading ? '불러오는 중…' : '더 보기'}
+          </Button>
+        </div>
+      )}
     </>
   );
 }

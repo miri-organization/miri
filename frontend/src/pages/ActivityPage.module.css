@@ -53,3 +53,13 @@
 .emptyBox {
   margin-top: var(--sp-4);
 }
+.notice {
+  margin-top: var(--sp-3);
+  font-size: var(--fs-14);
+  color: var(--text-secondary);
+}
+.more {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--sp-5);
+}
