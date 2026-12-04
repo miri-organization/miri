@@ -146,6 +146,26 @@ function MenuCombobox({ item, menus, disabled, onType, onChoose }: {
   const id = useId();
   const [open, setOpen] = useState(false);
   const [highlighted, setHighlighted] = useState(-1);
+  const listRef = useRef<HTMLUListElement>(null);
+  // 목록은 스크롤되는 시트 본문 안에 있어 본문 아래쪽을 넘는 부분이 잘려 하단 고정 영역에 가려진다.
+  // 열려 있는 동안 목록(메뉴 로딩·검색으로 길이가 바뀜)이나 본문 크기가 바뀌면 넘친 만큼 본문을 스크롤해 목록 전체를 보인다.
+  useEffect(() => {
+    const list = listRef.current;
+    if (!open || !list) return;
+    let found = list.parentElement;
+    while (found && !/(auto|scroll)/.test(getComputedStyle(found).overflowY)) found = found.parentElement;
+    if (!found) return;
+    const scroller = found;
+    const reveal = () => {
+      const hidden = list.getBoundingClientRect().bottom + 8 - scroller.getBoundingClientRect().bottom;
+      if (hidden > 0) scroller.scrollTop += hidden;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(list);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [open]);
   const q = item.menuId === null ? item.menuName.replace(/\s+/g, '').toLowerCase() : '';
   const filtered = menus.filter((menu) => `${menu.name} ${menu.category}`.replace(/\s+/g, '').toLowerCase().includes(q));
   const active = highlighted >= 0 && highlighted < filtered.length ? `${id}-${highlighted}` : undefined;
@@ -179,7 +199,9 @@ function MenuCombobox({ item, menus, disabled, onType, onChoose }: {
           aria-activedescendant={open ? active : undefined} autoComplete="off" className={s.menuInput} placeholder="메뉴 이름 검색"
           disabled={disabled} value={item.menuName} onFocus={() => setOpen(true)} onKeyDown={onKeyDown}
           onChange={(e) => { onType(e.target.value); setHighlighted(-1); setOpen(true); }} />
-        {open && <ul id={`${id}-list`} className={s.menuDropdown} role="listbox" aria-label="카페 메뉴 목록">
+        {/* 스크롤바·여백을 누를 때 포커스가 시트(tabIndex=-1)로 옮겨 가 목록이 닫히지 않게 입력 칸에 포커스를 유지한다. */}
+        {open && <ul ref={listRef} id={`${id}-list`} className={s.menuDropdown} role="listbox" aria-label="카페 메뉴 목록"
+          onMouseDown={(e) => e.preventDefault()}>
           {filtered.length === 0 && <li className={s.note} role="presentation">검색 결과가 없어요.</li>}
           {filtered.map((menu, index) => (
             <li key={menu.menuId} role="presentation">
