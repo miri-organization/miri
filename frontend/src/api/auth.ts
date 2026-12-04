@@ -55,3 +55,8 @@ export async function fetchMe(signal?: AbortSignal): Promise<Member | null> {
     throw error;
   }
 }
+
+/** 본인 닉네임 변경. 성공 응답은 `GET /members/me`와 같다. 중복은 409 DUPLICATE_NICKNAME, 규칙 위반은 400 INVALID_NICKNAME */
+export function changeNickname(nickname: string) {
+  return apiRequest<Member>('/members/me/nickname', { method: 'PATCH', json: { nickname } });
+}

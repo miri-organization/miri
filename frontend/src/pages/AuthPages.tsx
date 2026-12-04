@@ -129,9 +129,9 @@ export function LoginPage() {
 
 // ── 회원가입 ─────────────────────────────────────
 // 회원 정책 3~5장. 서버가 최종 판단하며, 여기서는 필수값과 길이·문자 규칙만 미리 안내한다.
-const NICKNAME_RE = /^[가-힣A-Za-z0-9]{2,20}$/;
+export const NICKNAME_RE = /^[가-힣A-Za-z0-9]{2,20}$/;
 const PASSWORD_MESSAGE = '비밀번호는 8~64자이며 UTF-8 기준 72바이트 이하여야 합니다.';
-const NICKNAME_MESSAGE = '닉네임은 2~20자의 한글, 영문, 숫자만 사용할 수 있습니다.';
+export const NICKNAME_MESSAGE = '닉네임은 2~20자의 한글, 영문, 숫자만 사용할 수 있습니다.';
 
 type SignupField = 'email' | 'nickname' | 'password';
 type SignupErrors = Partial<Record<SignupField, string>>;
