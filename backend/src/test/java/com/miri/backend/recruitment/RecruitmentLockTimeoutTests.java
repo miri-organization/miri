@@ -1,8 +1,8 @@
 package com.miri.backend.recruitment;
 
+import static com.miri.backend.ExpectedActorRequests.asActor;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -26,8 +26,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -37,7 +35,6 @@ import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.mysql.MySQLContainer;
 
 import com.miri.backend.TestcontainersConfiguration;
-import com.miri.backend.global.security.MemberPrincipal;
 import com.miri.backend.recruitment.RecruitmentLockSupport.HeldLock;
 import com.miri.backend.recruitment.dto.RecruitmentRequest;
 import com.miri.backend.recruitment.repository.RecruitmentRepository;
@@ -124,8 +121,7 @@ class RecruitmentLockTimeoutTests {
 
 			MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext).apply(springSecurity()).build();
 			mockMvc.perform(post("/api/recruitments/" + recruitmentId + "/close").with(csrf())
-					.with(authentication(UsernamePasswordAuthenticationToken.authenticated(new MemberPrincipal(hostId),
-							null, AuthorityUtils.createAuthorityList("ROLE_USER")))))
+					.with(asActor(hostId)))
 					.andExpectAll(
 							status().isServiceUnavailable(),
 							jsonPath("$.code").value("SERVICE_UNAVAILABLE"),

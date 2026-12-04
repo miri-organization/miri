@@ -1,53 +1,8 @@
 /**
- * 표시용 계산 도우미 (프로토타입 화면 표현 전용)
- * 정원·마감·확정 정책 검증은 이후 기능 단계에서 별도 모듈로 구현한다.
+ * 표시용 계산 도우미. `won`은 실제 화면에서도 쓰고, 나머지는 샘플 주문 모양(Order)을 쓰는
+ * 프로토타입(구매 관리·영수증) 전용이다. 시간 표시는 실제 시각 기준의 time.ts를 쓴다.
  */
-import { DEMO_NOW } from '../mock/sampleData';
 import type { MenuSummary, Order, OrderItem, PurchaseResult } from './types';
-
-const KST_OFFSET_MIN = 9 * 60;
-
-function kst(iso: string) {
-  const d = new Date(iso);
-  return new Date(d.getTime() + KST_OFFSET_MIN * 60_000);
-}
-
-/** 14:20 */
-export function hm(iso: string) {
-  const d = kst(iso);
-  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
-}
-
-/** 11월 24일 */
-export function md(iso: string) {
-  const d = kst(iso);
-  return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일`;
-}
-
-export function isToday(iso: string) {
-  return md(iso) === md(DEMO_NOW);
-}
-
-/** 오늘이면 시각만, 아니면 날짜와 시각 */
-export function whenLabel(iso: string) {
-  return isToday(iso) ? hm(iso) : `${md(iso)} ${hm(iso)}`;
-}
-
-export function minutesUntil(iso: string) {
-  return Math.round((new Date(iso).getTime() - new Date(DEMO_NOW).getTime()) / 60_000);
-}
-
-export function remainLabel(iso: string) {
-  const min = minutesUntil(iso);
-  if (min <= 0) return '마감됨';
-  if (min < 60) return `${min}분 남음`;
-  const h = Math.floor(min / 60);
-  const r = min % 60;
-  return r ? `${h}시간 ${r}분 남음` : `${h}시간 남음`;
-}
-
-/** 마감 임박 기준: 15분 이하 */
-export const SOON_MINUTES = 15;
 
 export function won(n: number) {
   return `${n.toLocaleString('ko-KR')}원`;

@@ -26,6 +26,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -41,6 +42,7 @@ import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 import com.miri.backend.TestcontainersConfiguration;
+import com.miri.backend.global.security.ActorBinding;
 import com.miri.backend.global.security.MemberPrincipal;
 
 import io.swagger.v3.core.util.Json31;
@@ -61,6 +63,21 @@ class OpenApiDocsTests {
 
 	/** 컨트롤러가 없고 Spring Security 필터가 처리하는 API. */
 	private static final Set<String> FILTER_OPERATIONS = Set.of("POST /api/auth/login", "POST /api/auth/logout");
+
+	private static final Set<String> ACTOR_BOUND_OPERATIONS = Set.of(
+			"POST /api/recruitments",
+			"GET /api/recruitments/{recruitmentId}", "PUT /api/recruitments/{recruitmentId}",
+			"POST /api/recruitments/{recruitmentId}/close", "POST /api/recruitments/{recruitmentId}/cancel",
+			"PUT /api/recruitments/{recruitmentId}/notice", "PATCH /api/recruitments/{recruitmentId}/expected-return",
+			"GET /api/recruitments/{recruitmentId}/participations/me",
+			"PUT /api/recruitments/{recruitmentId}/participations/me",
+			"DELETE /api/recruitments/{recruitmentId}/participations/me", "GET /api/recruitments/{recruitmentId}/orders",
+			"POST /api/recruitments/{recruitmentId}/purchase/start", "GET /api/recruitments/{recruitmentId}/purchase",
+			"PATCH /api/recruitments/{recruitmentId}/purchase/items",
+			"POST /api/recruitments/{recruitmentId}/purchase/apply-all",
+			"PATCH /api/recruitments/{recruitmentId}/purchase/amounts",
+			"POST /api/recruitments/{recruitmentId}/purchase/confirm", "POST /api/recruitments/{recruitmentId}/complete",
+			"GET /api/members/me/recruitments", "PATCH /api/members/me/nickname");
 
 	@Autowired
 	private WebApplicationContext webApplicationContext;
@@ -178,7 +195,11 @@ class OpenApiDocsTests {
 			Set<String> required = new HashSet<>();
 			entry.getValue().path("security").forEach(item -> item.propertyNames().forEach(required::add));
 
-			MvcResult anonymous = mockMvc.perform(withBody(request(method, path).with(csrf()), method)).andReturn();
+			MockHttpServletRequestBuilder anonymousRequest = request(method, path).with(csrf());
+			if (!required.contains(OpenApiConfig.SESSION) && ACTOR_BOUND_OPERATIONS.contains(entry.getKey())) {
+				anonymousRequest.header(ActorBinding.EXPECTED_ACTOR, "guest");
+			}
+			MvcResult anonymous = mockMvc.perform(withBody(anonymousRequest, method)).andReturn();
 			if (required.contains(OpenApiConfig.SESSION)) {
 				assertThat(anonymous.getResponse().getStatus()).as(entry.getKey()).isEqualTo(401);
 			}
@@ -193,6 +214,43 @@ class OpenApiDocsTests {
 						status().isForbidden(), jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
 			}
 		}
+	}
+
+	@Test
+	void documentsActorBindingForAccountSensitiveOperations() {
+		Map<String, JsonNode> documentedOperations = operations();
+		assertThat(documentedOperations.keySet()).containsAll(ACTOR_BOUND_OPERATIONS);
+		documentedOperations.forEach((name, operation) -> {
+			boolean actorBound = ACTOR_BOUND_OPERATIONS.contains(name);
+			List<JsonNode> headers = new ArrayList<>();
+			operation.path("parameters").forEach(parameter -> {
+				if ("header".equals(parameter.path("in").asString())) {
+					headers.add(parameter);
+				}
+			});
+			assertThat(headers).as(name).hasSize(actorBound ? 1 : 0);
+			if (actorBound) {
+				JsonNode header = headers.getFirst();
+				assertThat(header.path("name").asString()).as(name).isEqualTo(ActorBinding.EXPECTED_ACTOR);
+				assertThat(header.path("required").asBoolean()).as(name).isTrue();
+				assertThat(header.at("/schema/type").asString()).as(name).isEqualTo("string");
+				assertThat(operation.at("/responses/400/description").asString()).as(name)
+						.contains("`INVALID_EXPECTED_ACTOR`");
+				assertThat(operation.at("/responses/409/description").asString()).as(name).contains("`ACCOUNT_CHANGED`");
+			}
+			operation.path("responses").properties().forEach(response -> {
+				if (response.getKey().startsWith("2")) {
+					JsonNode responseHeaders = response.getValue().path("headers");
+					assertThat(responseHeaders.has(ActorBinding.ACTUAL_ACTOR)).as(name).isEqualTo(actorBound);
+					if (actorBound) {
+						assertThat(responseHeaders.get(ActorBinding.ACTUAL_ACTOR).path("required").asBoolean())
+								.as(name).isTrue();
+						assertThat(responseHeaders.at("/" + HttpHeaders.CACHE_CONTROL + "/schema/example").asString())
+								.as(name).isEqualTo("no-store");
+					}
+				}
+			});
+		});
 	}
 
 	@Test
@@ -227,8 +285,11 @@ class OpenApiDocsTests {
 	void hidesInternalTypes() {
 		assertThat(spec.at("/components/schemas").propertyNames()).noneMatch(name -> name.contains("Principal")
 				|| name.endsWith("CsrfToken") || name.contains("Servlet") || name.contains("Authentication"));
-		operations().forEach((name, operation) -> operation.path("parameters")
-				.forEach(parameter -> assertThat(parameter.get("in").asString()).as(name).isIn("path", "query")));
+		operations().forEach((name, operation) -> operation.path("parameters").forEach(parameter -> {
+			if (!ActorBinding.EXPECTED_ACTOR.equals(parameter.path("name").asString())) {
+				assertThat(parameter.get("in").asString()).as(name).isIn("path", "query");
+			}
+		}));
 		assertThat(spec.at("/paths/~1api~1auth~1csrf/get/parameters").isMissingNode()).isTrue();
 		assertThat(spec.at("/components/schemas/MemberResponse/properties").propertyNames())
 				.doesNotContain("password", "passwordHash");

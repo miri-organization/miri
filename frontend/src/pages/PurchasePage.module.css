@@ -667,3 +667,38 @@
   accent-color: var(--action-primary);
   flex-shrink: 0;
 }
+
+/* 실제 API 연동: 저장 버튼 줄, 확정 이후 읽기 전용 표시 */
+.saveRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+.saveRow > div {
+  flex-basis: 100%;
+}
+.readQty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--sp-3);
+  font-size: var(--fs-15);
+  color: var(--text-secondary);
+}
+.readQty b {
+  font-family: var(--font-number);
+  font-size: var(--fs-20);
+  color: var(--text-primary);
+}
+.readQty span {
+  flex-basis: 100%;
+  font-size: var(--fs-14);
+}
+.amountRead {
+  font-family: var(--font-number);
+  font-size: var(--fs-20);
+  color: var(--text-primary);
+}

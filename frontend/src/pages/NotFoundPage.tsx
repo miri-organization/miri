@@ -1,3 +1,4 @@
+import { useLocation } from 'react-router';
 import { MobileHeader } from '../components/AppShell';
 import { Icon } from '../components/Icon';
 import { Button } from '../components/ui';
@@ -21,8 +22,10 @@ export function NotFoundPage() {
   );
 }
 
-/** 비로그인 사용자가 회원 전용 탭에 들어왔을 때 */
+/** 비로그인 사용자가 회원 전용 탭에 들어왔을 때. 로그인하면 지금 화면으로 돌아온다. */
 export function LoginRequired({ title, message }: { title: string; message: string }) {
+  const { pathname, search, hash } = useLocation();
+  const next = `?next=${encodeURIComponent(`${pathname}${search}${hash}`)}`;
   return (
     <>
       <MobileHeader title={title} />
@@ -31,8 +34,8 @@ export function LoginRequired({ title, message }: { title: string; message: stri
           <Icon name="lock" size={28} />
           <h2>로그인 후 이용할 수 있어요</h2>
           <p>{message}</p>
-          <Button to="/login">로그인</Button>
-          <Button to="/signup" variant="quiet">
+          <Button to={`/login${next}`}>로그인</Button>
+          <Button to={`/signup${next}`} variant="quiet">
             처음이면 가입하기
           </Button>
         </div>

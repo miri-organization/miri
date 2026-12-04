@@ -142,6 +142,34 @@
   font-size: var(--fs-15);
   color: var(--text-tertiary);
 }
+.orderTotal {
+  margin-top: var(--sp-3);
+  font-size: var(--fs-14);
+  color: var(--text-secondary);
+}
+.orderActions,
+.orderGroups {
+  display: flex;
+  gap: var(--sp-3);
+}
+.orderActions {
+  flex-wrap: wrap;
+  margin-top: var(--sp-3);
+}
+.orderGroups {
+  flex-direction: column;
+}
+.orderGroups h3 {
+  margin-bottom: var(--sp-2);
+  font-size: var(--fs-15);
+}
+.orderPerson {
+  padding: var(--sp-2) 0;
+  border-top: 1px solid var(--border-default);
+}
+.orderPerson summary {
+  cursor: pointer;
+}
 .stamp {
   font-size: var(--fs-13);
   color: var(--text-tertiary);
@@ -483,4 +511,38 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-4);
+}
+
+/* 구매 확정 이후 본인 실제 구매 결과: 실제 수량과 요청 금액을 강조한다 */
+.actualQty {
+  color: var(--text-primary);
+  font-weight: var(--fw-bold);
+}
+.purchaseTotals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-4);
+  margin-top: var(--sp-3);
+  padding: var(--sp-4);
+  border-radius: var(--r-card);
+  background: var(--bg-muted);
+}
+.purchaseAmountLabel {
+  font-size: var(--fs-15);
+  font-weight: var(--fw-semibold);
+}
+.purchaseAmount {
+  margin-left: var(--sp-1);
+  font-family: var(--font-number);
+  font-size: var(--fs-24);
+  font-weight: var(--fw-bold);
+}
+.purchaseCups {
+  font-size: var(--fs-14);
+  color: var(--text-secondary);
+}
+.purchaseCups strong {
+  color: var(--text-primary);
 }

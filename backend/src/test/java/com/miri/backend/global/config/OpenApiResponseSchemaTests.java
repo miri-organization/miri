@@ -1,9 +1,9 @@
 package com.miri.backend.global.config;
 
+import static com.miri.backend.ExpectedActorRequests.asActor;
 import static com.miri.backend.participation.OrderTestData.item;
 import static com.miri.backend.participation.OrderTestData.order;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -27,17 +27,13 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import com.miri.backend.TestcontainersConfiguration;
-import com.miri.backend.global.security.MemberPrincipal;
 import com.miri.backend.participation.OrderTestData;
 import com.miri.backend.recruitment.RecruitmentFixture;
 import com.networknt.schema.Schema;
@@ -105,10 +101,11 @@ class OpenApiResponseSchemaTests {
 	void validatesMyOrderBeforePurchaseConfirmation() throws Exception {
 		long id = body(createRecruitment()).required("recruitmentId").asLong();
 		String myOrder = RECRUITMENTS + "/" + id + "/participations/me";
-		mockMvc.perform(put(myOrder).with(member()).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+		mockMvc.perform(put(myOrder).with(asActor(hostId)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
 				.content(order(item(101, 1)))).andExpect(status().isOk());
 
-		JsonNode response = body(mockMvc.perform(get(myOrder).with(member())).andExpect(status().isOk()).andReturn());
+		JsonNode response = body(mockMvc.perform(get(myOrder).with(asActor(hostId)))
+				.andExpect(status().isOk()).andReturn());
 		assertThat(response.path("purchase").isNull()).isTrue();
 		assertThat(responseSchema(RECRUITMENT_PATH + "~1{recruitmentId}~1participations~1me/get/responses/200")
 				.validate(response)).isEmpty();
@@ -118,7 +115,7 @@ class OpenApiResponseSchemaTests {
 	void validatesMyActivityBeforePurchaseConfirmation() throws Exception {
 		long id = body(createRecruitment()).required("recruitmentId").asLong();
 		JsonNode response = body(mockMvc.perform(get("/api/members/me/recruitments").param("relation", "hosted")
-				.with(member())).andExpect(status().isOk()).andReturn());
+				.with(asActor(hostId))).andExpect(status().isOk()).andReturn());
 
 		assertThat(response.at("/items/0/recruitmentId").asLong()).isEqualTo(id);
 		assertThat(response.at("/items/0/nothingToDeliver").isNull()).isTrue();
@@ -178,7 +175,7 @@ class OpenApiResponseSchemaTests {
 	@Test
 	void documentsDefaultScopeThatReturnsOpenRecruitments() throws Exception {
 		long closedId = body(createRecruitment()).required("recruitmentId").asLong();
-		mockMvc.perform(post(RECRUITMENTS + "/" + closedId + "/close").with(member()).with(csrf()))
+		mockMvc.perform(post(RECRUITMENTS + "/" + closedId + "/close").with(asActor(hostId)).with(csrf()))
 				.andExpect(status().isOk());
 		long openId = body(createRecruitment()).required("recruitmentId").asLong();
 
@@ -196,7 +193,7 @@ class OpenApiResponseSchemaTests {
 
 	private MvcResult createRecruitment() throws Exception {
 		OffsetDateTime deadline = OffsetDateTime.now(ZoneOffset.UTC).plusMinutes(30).truncatedTo(ChronoUnit.SECONDS);
-		return mockMvc.perform(post(RECRUITMENTS).with(member()).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+		return mockMvc.perform(post(RECRUITMENTS).with(asActor(hostId)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{"title":"커피 사러 가요","cafeId":%d,"pickupPlace":"AI공학관",
 						 "deadlineAt":"%s","expectedReturnAt":"%s","maxQuantity":6}
@@ -219,10 +216,4 @@ class OpenApiResponseSchemaTests {
 		root.putArray("allOf").add(schema);
 		return SCHEMAS.getSchema(root);
 	}
-
-	private RequestPostProcessor member() {
-		return authentication(UsernamePasswordAuthenticationToken.authenticated(new MemberPrincipal(hostId), null,
-				AuthorityUtils.createAuthorityList("ROLE_USER")));
-	}
-
 }

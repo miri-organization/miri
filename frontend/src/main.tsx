@@ -4,14 +4,17 @@ import { BrowserRouter } from 'react-router';
 import './styles/tokens.css';
 import './styles/base.css';
 import { App } from './App';
-import { DemoProvider } from './demo/DemoContext';
+import { AuthProvider } from './auth/AuthContext';
+import { ToastProvider } from './components/toast';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>
-      <DemoProvider>
-        <App />
-      </DemoProvider>
+      <ToastProvider>
+        <AuthProvider>
+          <App />
+        </AuthProvider>
+      </ToastProvider>
     </BrowserRouter>
   </StrictMode>,
 );
