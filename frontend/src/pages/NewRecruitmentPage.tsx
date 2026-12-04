@@ -1,86 +1,304 @@
-import { useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
+import { fetchCafes, type CafeItem } from '../api/cafes';
+import { ApiError, errorMessage, isAccountChanged } from '../api/client';
+import { fetchHostOrders } from '../api/orders';
+import {
+  createRecruitment,
+  fetchRecruitment,
+  parseRecruitmentId,
+  updateRecruitment,
+  type RecruitmentDetail,
+  type RecruitmentRequest,
+} from '../api/recruitments';
+import { useApiQuery, useNow } from '../api/useApiQuery';
+import { useAuth } from '../auth/AuthContext';
 import { ActionBar, MobileHeader } from '../components/AppShell';
+import { Icon } from '../components/Icon';
 import { CapacityMeter } from '../components/status';
+import { useToast } from '../components/toast';
 import { Button, Callout, Field, Stepper } from '../components/ui';
-import { useDemo } from '../demo/DemoContext';
-import { hm } from '../domain/format';
-import { editExample, newRecruitmentDefaults, recruitments } from '../mock/sampleData';
-import { LoginRequired } from './NotFoundPage';
+import { addHours, defaultTimes, hmSeoul, isHm, needsDeadlineCheck, nextOccurrence, toSeoulIso, whenSeoul } from '../domain/time';
 import L from './layout.module.css';
 import s from './NewRecruitmentPage.module.css';
 
+/** 회원 전용 경로(RequireAuth) 안에서만 표시된다. `?edit=ID`면 수정 화면이다. */
 export function NewRecruitmentPage() {
   const [params] = useSearchParams();
-  const editId = params.get('edit');
-  return <RecruitmentForm key={editId ?? 'new'} editId={editId} />;
+  const { generation } = useAuth();
+  const editParam = params.get('edit');
+  if (editParam === null) return <RecruitmentForm key="new" />;
+  return <EditLoader key={`${editParam}:${generation}`} editParam={editParam} />;
 }
 
-function RecruitmentForm({ editId }: { editId: string | null }) {
-  const demo = useDemo();
-  const navigate = useNavigate();
-  const target = editId ? recruitments.find((r) => r.id === editId) : undefined;
-  const editing = Boolean(target);
-  const hasOthers = editing && target?.id === editExample.recruitmentId;
+/** 수정: 실제 상세로 초안을 만든다. 담당자·모집 중일 때만 편집할 수 있다(서버가 최종 판단). */
+function EditLoader({ editParam }: { editParam: string }) {
+  const { session } = useAuth();
+  const id = parseRecruitmentId(editParam);
+  const query = useApiQuery((signal) => (id === null ? Promise.reject(notFound()) : fetchRecruitment(id, signal)), [id], { session, refetchOnVisible: true });
+  const r = query.data;
+  const orders = useApiQuery((signal) => id === null ? Promise.reject(notFound()) : fetchHostOrders(id, signal), [id], {
+    session, enabled: r?.viewerRole === 'HOST' && r.status === 'OPEN' && !query.loading && !query.error,
+  });
 
-  const [title, setTitle] = useState(target?.title ?? newRecruitmentDefaults.title);
-  const [cafe, setCafe] = useState(target?.cafe ?? newRecruitmentDefaults.cafe);
-  const [place, setPlace] = useState(target?.pickupPlace ?? newRecruitmentDefaults.pickupPlace);
-  const [deadline, setDeadline] = useState(target ? hm(target.deadlineAt) : newRecruitmentDefaults.deadline);
-  const [back, setBack] = useState(target ? hm(target.returnAt) : newRecruitmentDefaults.returnTime);
-  const [max, setMax] = useState(target?.maxQuantity ?? newRecruitmentDefaults.maxQuantity);
-  const [tried, setTried] = useState(false);
-
-  if (demo.role === 'GUEST') {
-    return <LoginRequired title="모집 작성" message="커피를 사러 갈 때 모집글을 올리면 같은 건물 사람들이 주문을 담아요." />;
+  if (!session) return <FormMessage icon="clock" title="로그인 상태를 확인하고 있어요" />;
+  if (query.loading && !query.data) return <FormMessage icon="clock" title="모집 정보를 불러오고 있어요" />;
+  if (query.error || !r) {
+    const missing = query.error instanceof ApiError && query.error.code === 'RECRUITMENT_NOT_FOUND';
+    return (
+      <FormMessage
+        icon="alert"
+        title={missing ? '찾는 모집이 없어요' : '모집 정보를 불러오지 못했어요'}
+        body={missing ? undefined : errorMessage(query.error)}
+        onRetry={missing ? undefined : query.reload}
+        back="/"
+      />
+    );
   }
+  if (r.viewerRole !== 'HOST') {
+    return <FormMessage icon="lock" title="담당자만 모집 정보를 바꿀 수 있어요" back={`/r/${r.recruitmentId}`} />;
+  }
+  if (r.status !== 'OPEN') {
+    return <FormMessage icon="lock" title="모집 중일 때만 정보를 바꿀 수 있어요" body="마감 후에는 공지와 예상 복귀 시각만 바꿀 수 있어요." back={`/r/${r.recruitmentId}`} />;
+  }
+  if (!orders.data) {
+    return orders.error
+      ? <FormMessage icon="alert" title="참여 현황을 확인하지 못했어요" body={errorMessage(orders.error)} onRetry={orders.reload} back={`/r/${id}`} />
+      : <FormMessage icon="clock" title="참여 현황을 불러오고 있어요" />;
+  }
+  const hasOtherParticipants = orders.data.participants.some((participant) => !participant.host);
+  const reload = () => { query.reload(); orders.reload(); };
+  return <RecruitmentForm key={r.recruitmentId} target={r} hasOtherParticipants={hasOtherParticipants}
+    ordered={orders.data.totalQuantity} checking={query.loading || orders.loading} readError={orders.error} onConflict={reload} />;
+}
 
-  const originalDeadline = target ? hm(target.deadlineAt) : null;
-  const minMax = target ? target.orderedQuantity : 1;
-  const deadlineErr =
-    hasOthers && originalDeadline && deadline < originalDeadline
-      ? `참여자가 있어 마감 시간은 늘리기만 할 수 있어요 (${originalDeadline} 이후)`
-      : undefined;
-  const backErr = back <= deadline ? '복귀 시간은 마감 시간보다 뒤여야 해요' : undefined;
-  const titleErr = tried && !title.trim() ? '제목을 입력해 주세요' : undefined;
-  const cafeErr = tried && !cafe.trim() ? '방문할 카페를 입력해 주세요' : undefined;
-  const placeErr = tried && !place.trim() ? '픽업 장소를 입력해 주세요' : undefined;
+function notFound() {
+  return new ApiError(404, 'RECRUITMENT_NOT_FOUND', '모집글을 찾을 수 없습니다.');
+}
 
-  const submit = () => {
+function FormMessage({
+  icon,
+  title,
+  body,
+  back,
+  onRetry,
+}: {
+  icon: 'clock' | 'alert' | 'lock';
+  title: string;
+  body?: string;
+  back?: string;
+  onRetry?: () => void;
+}) {
+  return (
+    <>
+      <MobileHeader back={back ?? '/'} title="모집 정보 수정" />
+      <div className={`${L.page} ${L.narrow}`}>
+        <div className={L.empty} role={icon === 'clock' ? 'status' : undefined}>
+          <Icon name={icon} size={28} />
+          <h2>{title}</h2>
+          {body && <p>{body}</p>}
+          {onRetry && (
+            <Button variant="secondary" onClick={onRetry}>
+              다시 시도
+            </Button>
+          )}
+          {back && !onRetry && icon !== 'clock' && (
+            <Button variant="secondary" to={back}>
+              돌아가기
+            </Button>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+type FieldKey = 'title' | 'cafe' | 'place' | 'deadline' | 'back' | 'max';
+type FieldErrors = Partial<Record<FieldKey, string>>;
+
+/** 서버 오류 코드 → 입력 칸 */
+const ERROR_FIELD: Record<string, FieldKey> = {
+  INVALID_RECRUITMENT_TITLE: 'title',
+  INVALID_CAFE: 'cafe',
+  CAFE_CANNOT_BE_CHANGED: 'cafe',
+  INVALID_PICKUP_PLACE: 'place',
+  RECRUITMENT_HAS_PARTICIPANTS: 'place',
+  INVALID_DEADLINE: 'deadline',
+  DEADLINE_CANNOT_BE_SHORTENED: 'deadline',
+  INVALID_EXPECTED_RETURN: 'back',
+  INVALID_MAX_QUANTITY: 'max',
+  MAX_QUANTITY_BELOW_ORDERED: 'max',
+};
+
+/** 코드 포인트 수(서버와 같은 기준) */
+const length = (v: string) => [...v].length;
+
+function RecruitmentForm({ target, onConflict, hasOtherParticipants = false, ordered = 0, checking = false, readError }: {
+  target?: RecruitmentDetail; onConflict?: () => void; hasOtherParticipants?: boolean; ordered?: number; checking?: boolean; readError?: unknown;
+}) {
+  const navigate = useNavigate();
+  const { showToast } = useToast();
+  const editing = Boolean(target);
+  const now = useNow(15_000, target?.deadlineAt);
+
+  // 시각의 기준값: 수정은 서버 원본, 작성은 기본값(현재+20분을 10분 단위로 올림, 복귀는 +30분)
+  const [baseline] = useState(() => {
+    if (target) return { deadline: new Date(target.deadlineAt), back: new Date(target.expectedReturnAt) };
+    const d = defaultTimes(new Date());
+    return { deadline: d.deadline, back: d.expectedReturn };
+  });
+
+  const [title, setTitle] = useState(target?.title ?? '');
+  const [cafeQuery, setCafeQuery] = useState(target?.cafe.name ?? '');
+  const [cafeId, setCafeId] = useState<number | null>(target?.cafe.cafeId ?? null);
+  const [place, setPlace] = useState(target?.pickupPlace ?? '');
+  const [deadlineHm, setDeadlineHm] = useState(hmSeoul(baseline.deadline));
+  const [backHm, setBackHm] = useState(hmSeoul(baseline.back));
+  const [deadlineTouched, setDeadlineTouched] = useState(false);
+  const [backTouched, setBackTouched] = useState(false);
+  const [max, setMax] = useState(target?.maxQuantity ?? 6);
+  const [tried, setTried] = useState(false);
+  const [serverErrors, setServerErrors] = useState<FieldErrors>({});
+  const [formError, setFormError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const inFlight = useRef(false);
+
+  const currentOrdered = Math.max(ordered, target?.orderedQuantity ?? 0);
+  const cafeLocked = editing && currentOrdered > 0;
+  const selectedCafe = cafeLocked ? target!.cafe.cafeId : cafeId;
+  const pickupPlace = hasOtherParticipants && target ? target.pickupPlace : place;
+  const deadlinePending = Boolean(target && needsDeadlineCheck(target, now));
+  const unavailable = checking || Boolean(readError) || deadlinePending;
+
+  // 마감은 현재 이후의 가장 가까운 HH:MM, 복귀는 마감 이후의 가장 가까운 HH:MM.
+  // 손대지 않은 값은 기준값을 그대로 쓴다. 수정에서 복귀를 손대지 않으면 마감만 바꿔도 서버 원본(날짜·초 포함)을 유지하고,
+  // 새 마감과 맞지 않으면 옮기지 않고 다시 정하도록 안내한다. 작성에서는 복귀가 마감을 따라간다.
+  const deadlineAt = !deadlineTouched ? baseline.deadline : isHm(deadlineHm) ? nextOccurrence(deadlineHm, now) : null;
+  const keepOriginalBack = !backTouched && (editing || !deadlineTouched);
+  const backAt = keepOriginalBack ? baseline.back : deadlineAt && isHm(backHm) ? nextOccurrence(backHm, deadlineAt) : null;
+  const backConflictHint = editing && !backTouched ? ' 마감 시각을 바꿨다면 예상 복귀 시각도 다시 정해 주세요.' : '';
+
+  const local: FieldErrors = {};
+  if (!title.trim()) local.title = '제목을 입력해 주세요';
+  else if (length(title.trim()) > 40) local.title = '제목은 40자까지 쓸 수 있어요';
+  if (selectedCafe === null) local.cafe = cafeQuery.trim() ? '목록에서 카페를 골라 주세요' : '방문할 카페를 골라 주세요';
+  if (!pickupPlace.trim()) local.place = '픽업 장소를 입력해 주세요';
+  else if (length(pickupPlace.trim()) > 60) local.place = '픽업 장소는 60자까지 쓸 수 있어요';
+  if (!deadlineAt) local.deadline = '마감 시각을 입력해 주세요';
+  else if (deadlineAt.getTime() <= now.getTime()) local.deadline = '마감 시각이 지났어요. 다시 정해 주세요';
+  else if (deadlineAt.getTime() > addHours(now, 24).getTime()) local.deadline = '마감은 지금부터 24시간 안으로 정해 주세요';
+  else if (target && hasOtherParticipants && deadlineAt.getTime() < Date.parse(target.deadlineAt)) local.deadline = '다른 참여자가 있으면 마감 시각을 앞당길 수 없어요';
+  if (!backAt) local.back = '예상 복귀 시각을 입력해 주세요';
+  else if (deadlineAt && backAt.getTime() <= deadlineAt.getTime()) local.back = `복귀 시각은 마감 시각보다 뒤여야 해요.${backConflictHint}`;
+  else if (deadlineAt && backAt.getTime() > addHours(deadlineAt, 24).getTime()) local.back = `복귀는 마감부터 24시간 안으로 정해 주세요.${backConflictHint}`;
+  if (max < currentOrdered) local.max = `현재 주문 ${currentOrdered}잔 이상으로 정해 주세요`;
+
+  // 입력 중에는 시각 오류만 바로 보여 주고, 나머지는 제출을 시도한 뒤 보여 준다.
+  const shown = (key: FieldKey) => serverErrors[key] ?? (tried || key === 'deadline' || key === 'back' ? local[key] : undefined);
+
+  const clearServerError = (key: FieldKey) =>
+    setServerErrors((prev) => (prev[key] ? { ...prev, [key]: undefined } : prev));
+
+  const submit = async () => {
+    if (inFlight.current || unavailable || (target && needsDeadlineCheck(target, new Date()))) return;
     setTried(true);
-    if (!title.trim() || !cafe.trim() || !place.trim() || deadlineErr || backErr) return;
-    demo.showToast(editing ? '수정 내용을 저장했어요 (프로토타입: 저장되지 않음)' : '모집을 올렸어요 (프로토타입: 저장되지 않음)');
-    navigate(editing && target ? `/r/${target.id}` : '/');
+    setFormError(null);
+    if (Object.values(local).some(Boolean) || !deadlineAt || !backAt || selectedCafe === null) return;
+
+    const request: RecruitmentRequest = {
+      title: title.trim(),
+      cafeId: selectedCafe,
+      pickupPlace: pickupPlace.trim(),
+      // 손대지 않은 원본 값은 서버 값 그대로 보낸다(날짜·오프셋 보존).
+      deadlineAt: target && !deadlineTouched ? target.deadlineAt : toSeoulIso(deadlineAt),
+      expectedReturnAt: target && !backTouched ? target.expectedReturnAt : toSeoulIso(backAt),
+      maxQuantity: max,
+    };
+
+    inFlight.current = true;
+    setSubmitting(true);
+    try {
+      const saved = target ? await updateRecruitment(target.recruitmentId, request) : await createRecruitment(request);
+      showToast(target ? '수정 내용을 저장했어요' : '모집을 올렸어요');
+      navigate(`/r/${saved.recruitmentId}`, { replace: true });
+    } catch (err) {
+      const field = err instanceof ApiError ? ERROR_FIELD[err.code] : undefined;
+      if (field) {
+        setServerErrors({ [field]: errorMessage(err) });
+        // 409는 최신 상태(주문 수량 등)를 다시 읽어 사용자가 다시 판단하게 한다.
+        if (err instanceof ApiError && err.status === 409) onConflict?.();
+      } else if (isAccountChanged(err)) {
+        setFormError(errorMessage(err));
+      } else if (err instanceof ApiError && (err.code === 'RECRUITMENT_NOT_OPEN' || err.code === 'ACCESS_DENIED' || err.code === 'RECRUITMENT_NOT_FOUND')) {
+        setFormError(errorMessage(err));
+        onConflict?.();
+      } else if (!target && err instanceof ApiError && (err.isNetworkError || err.status >= 500)) {
+        // 작성 결과가 불명확하면 중복 작성을 막기 위해 먼저 확인하게 한다.
+        setFormError(`${errorMessage(err)} 모집이 올라갔는지 게시판이나 내 활동에서 먼저 확인해 주세요.`);
+      } else {
+        setFormError(errorMessage(err));
+      }
+    } finally {
+      inFlight.current = false;
+      setSubmitting(false);
+    }
   };
+
+  const heading = editing ? '모집 정보 수정' : '모집 작성';
+  const back = editing ? `/r/${target!.recruitmentId}` : '/';
+  const deadlineHint = deadlineAt && !local.deadline ? `${whenSeoul(deadlineAt, now)}에 주문이 자동으로 마감돼요` : '지금부터 24시간 안으로 정해요';
+  const backHint = backAt && !local.back ? `${whenSeoul(backAt, now)} 픽업 장소 도착 예정` : '픽업 장소에 도착하는 시간';
 
   return (
     <>
-      <MobileHeader back={editing ? `/r/${target!.id}` : '/'} title={editing ? '모집 정보 수정' : '모집 작성'} />
+      <MobileHeader back={back} title={heading} />
       <div className={`${L.page} ${L.narrow}`}>
         <header className={L.pageHead}>
           <div>
-            <h1 className={L.desktopOnly}>{editing ? '모집 정보 수정' : '모집 작성'}</h1>
+            <h1 className={L.desktopOnly}>{heading}</h1>
             <p>{editing ? target!.title : '어느 카페에 가서 어디로 가져올지 알려 주세요. 올리면 바로 게시판에 보여요.'}</p>
           </div>
         </header>
 
-        {hasOthers && (
-          <Callout tone="warn" icon="lock" title={`다른 참여자 ${editExample.otherParticipantCount}명이 주문했어요`}>
-            카페와 픽업 장소는 바꿀 수 없고, 마감 시간은 늘리기만 할 수 있어요. 최대 수량은 현재 주문 {target!.orderedQuantity}잔보다 줄일 수 없어요.
+        {hasOtherParticipants && (
+          <Callout tone="info" icon="lock" title="다른 참여자가 있어요">픽업 장소를 바꿀 수 없고, 마감 시각은 늘리기만 할 수 있어요.</Callout>
+        )}
+        {editing && currentOrdered > 0 && (
+          <Callout tone="warn" icon="lock" title={`주문이 ${currentOrdered}잔 모였어요`}>
+            카페는 바꿀 수 없고, 최대 수량은 {currentOrdered}잔보다 줄일 수 없어요.
           </Callout>
         )}
+        {formError && (
+          <Callout tone="danger" icon="alert" title={editing ? '저장하지 못했어요' : '모집을 올리지 못했어요'}>
+            {formError}
+          </Callout>
+        )}
+        {(deadlinePending || Boolean(readError)) && <Callout tone="warn" icon="clock" title="최신 모집 상태를 확인해 주세요"
+          action={<Button variant="secondary" disabled={checking} onClick={onConflict}>모집 상태 다시 조회</Button>}>
+          {readError ? errorMessage(readError) : '예정된 마감 시각이 지났어요.'}
+        </Callout>}
 
-        <form className={s.form} onSubmit={(e) => e.preventDefault()} noValidate>
+        <form
+          className={s.form}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+          noValidate
+        >
           <fieldset className={s.group}>
             <legend>모집 제목</legend>
             <Field
               label="제목"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                clearServerError('title');
+              }}
               placeholder="예: 4시 수업 전에 메가커피 같이 시켜요"
               maxLength={40}
-              error={titleErr}
-              hint={`${title.length}/40`}
+              error={shown('title')}
+              hint={`${length(title)}/40`}
             />
           </fieldset>
 
@@ -88,23 +306,36 @@ function RecruitmentForm({ editId }: { editId: string | null }) {
             <legend>카페와 픽업 장소</legend>
             <div className={s.route}>
               <div className={s.routeFields}>
-                <Field
-                  label="방문할 카페"
-                  icon="cup"
-                  value={cafe}
-                  onChange={(e) => setCafe(e.target.value)}
-                  placeholder="예: 메가MGC커피 가천대역점"
-                  locked={hasOthers ? '참여자가 있어 바꿀 수 없어요' : undefined}
-                  error={cafeErr}
+                <CafeCombobox
+                  query={cafeLocked ? target!.cafe.name : cafeQuery}
+                  selectedId={selectedCafe}
+                  locked={cafeLocked}
+                  error={shown('cafe')}
+                  onQueryChange={(q) => {
+                    setCafeQuery(q);
+                    // 입력을 바꾸면 선택을 해제한다. 목록에서 고른 카페만 제출할 수 있다.
+                    setCafeId(null);
+                    clearServerError('cafe');
+                  }}
+                  onSelect={(cafe) => {
+                    setCafeQuery(cafe.name);
+                    setCafeId(cafe.cafeId);
+                    clearServerError('cafe');
+                  }}
+                  original={target?.cafe}
                 />
                 <Field
                   label="픽업 장소"
                   icon="pin"
-                  value={place}
-                  onChange={(e) => setPlace(e.target.value)}
+                  value={pickupPlace}
+                  locked={hasOtherParticipants ? '다른 참여자가 있어 바꿀 수 없어요' : undefined}
+                  onChange={(e) => {
+                    setPlace(e.target.value);
+                    clearServerError('place');
+                  }}
                   placeholder="예: AI공학관 1층 로비"
-                  locked={hasOthers ? '참여자가 있어 바꿀 수 없어요' : undefined}
-                  error={placeErr}
+                  maxLength={60}
+                  error={shown('place')}
                 />
               </div>
             </div>
@@ -116,19 +347,28 @@ function RecruitmentForm({ editId }: { editId: string | null }) {
               <Field
                 label="주문 마감"
                 type="time"
-                value={deadline}
-                onChange={(e) => setDeadline(e.target.value)}
-                error={deadlineErr}
-                hint={hasOthers ? `연장만 가능 (현재 ${originalDeadline})` : '이 시간에 주문이 자동으로 마감돼요'}
+                value={deadlineHm}
+                onChange={(e) => {
+                  setDeadlineHm(e.target.value);
+                  setDeadlineTouched(true);
+                  clearServerError('deadline');
+                  clearServerError('back');
+                }}
+                error={shown('deadline')}
+                hint={deadlineHint}
                 className={s.timeField}
               />
               <Field
                 label="예상 복귀"
                 type="time"
-                value={back}
-                onChange={(e) => setBack(e.target.value)}
-                error={backErr}
-                hint="픽업 장소에 도착하는 시간"
+                value={backHm}
+                onChange={(e) => {
+                  setBackHm(e.target.value);
+                  setBackTouched(true);
+                  clearServerError('back');
+                }}
+                error={shown('back')}
+                hint={backHint}
                 className={s.timeField}
               />
             </div>
@@ -139,20 +379,36 @@ function RecruitmentForm({ editId }: { editId: string | null }) {
             <div className={s.maxRow}>
               <div>
                 <p className={s.maxText}>담당자 본인 주문을 포함한 전체 잔 수예요.</p>
-                <CapacityMeter ordered={target?.orderedQuantity ?? 0} max={max} lead={editing ? undefined : `최대 ${max}잔까지 받아요`} />
+                <CapacityMeter ordered={currentOrdered} max={max} lead={editing ? undefined : `최대 ${max}잔까지 받아요`} />
               </div>
-              <Stepper label="최대 주문 수량" value={max} min={minMax} max={30} onChange={setMax} size="lg" />
+              <Stepper
+                label="최대 주문 수량"
+                value={max}
+                min={Math.max(1, currentOrdered)}
+                max={30}
+                onChange={(v) => {
+                  setMax(v);
+                  clearServerError('max');
+                }}
+                size="lg"
+              />
             </div>
-            {editing && <p className={s.maxHint}>현재 주문 {minMax}잔보다 적게 정할 수 없어요.</p>}
+            {shown('max') ? (
+              <p className={s.maxHint} role="alert">
+                {shown('max')}
+              </p>
+            ) : (
+              editing && currentOrdered > 0 && <p className={s.maxHint}>현재 주문 {currentOrdered}잔보다 적게 정할 수 없어요.</p>
+            )}
           </fieldset>
 
           <div className={L.desktopOnly}>
             <div className={s.desktopSubmit}>
-              <Button variant="ghost" onClick={() => navigate(-1)}>
+              <Button variant="ghost" onClick={() => navigate(back)}>
                 취소
               </Button>
-              <Button size="lg" onClick={submit}>
-                {editing ? '수정 저장' : '모집 올리기'}
+              <Button size="lg" type="submit" disabled={submitting || unavailable} aria-busy={submitting}>
+                {submitting ? '저장하는 중…' : editing ? '수정 저장' : '모집 올리기'}
               </Button>
             </div>
           </div>
@@ -160,11 +416,173 @@ function RecruitmentForm({ editId }: { editId: string | null }) {
       </div>
       <div className={L.mobileOnly}>
         <ActionBar>
-          <Button size="lg" block onClick={submit}>
-            {editing ? '수정 저장' : '모집 올리기'}
+          <Button size="lg" block onClick={() => void submit()} disabled={submitting || unavailable} aria-busy={submitting}>
+            {submitting ? '저장하는 중…' : editing ? '수정 저장' : '모집 올리기'}
           </Button>
         </ActionBar>
       </div>
     </>
+  );
+}
+
+/** 공백·대소문자를 무시한 검색 */
+const normalize = (v: string) => v.replace(/\s+/g, '').toLowerCase();
+
+/**
+ * 방문할 카페 콤보박스. 검색어와 선택된 cafeId를 따로 가진다.
+ * 목록은 판매 중인 지점(GET /api/cafes)만 보여 주고 자유 입력은 제출하지 않는다.
+ * 수정 중인 모집의 기존 카페가 판매 중단이면 목록에 없지만 원래 ID를 그대로 유지할 수 있다.
+ */
+function CafeCombobox({
+  query,
+  selectedId,
+  locked,
+  error,
+  onQueryChange,
+  onSelect,
+  original,
+}: {
+  query: string;
+  selectedId: number | null;
+  locked: boolean;
+  error?: string;
+  onQueryChange: (q: string) => void;
+  onSelect: (cafe: CafeItem) => void;
+  original?: { cafeId: number; name: string; active: boolean };
+}) {
+  const cafes = useApiQuery((signal) => fetchCafes(signal), []);
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
+
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, []);
+
+  const options = useMemo(() => {
+    const all = cafes.data ?? [];
+    // 이미 고른 카페는 검색어가 그 이름이므로 전체 목록을 보여 준다.
+    const q = selectedId !== null ? '' : normalize(query);
+    if (!q) return all;
+    return all.filter((c) => normalize(c.name).includes(q) || (c.address !== null && normalize(c.address).includes(q)));
+  }, [cafes.data, query, selectedId]);
+
+  const choose = (cafe: CafeItem) => {
+    onSelect(cafe);
+    setOpen(false);
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (locked) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setOpen(true);
+      setActive((i) => Math.min(i + 1, Math.max(options.length - 1, 0)));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActive((i) => Math.max(i - 1, 0));
+    } else if (e.key === 'Enter') {
+      // 폼 제출 대신 강조된 항목을 고른다.
+      if (open && options[active]) {
+        e.preventDefault();
+        choose(options[active]);
+      }
+    } else if (e.key === 'Escape') {
+      setOpen(false);
+    }
+  };
+
+  const inactiveOriginal = original && !original.active && selectedId === original.cafeId;
+  const hint = locked
+    ? undefined
+    : inactiveOriginal
+      ? '판매가 중단된 카페예요. 이 카페를 유지하거나 다른 카페로 바꿀 수 있어요.'
+      : cafes.error
+        ? `카페 목록을 불러오지 못했어요. ${errorMessage(cafes.error)}`
+        : '등록된 카페 중에서 골라요';
+
+  return (
+    <div className={`${s.cafeCombo} ${query && !locked ? s.cafeHasClear : ''}`} ref={wrapRef}>
+      <Field
+        label="방문할 카페"
+        icon="cup"
+        value={query}
+        role="combobox"
+        aria-expanded={open && !locked}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        aria-activedescendant={open && options[active] ? `${listId}-${options[active].cafeId}` : undefined}
+        onFocus={() => !locked && setOpen(true)}
+        onChange={(e) => {
+          onQueryChange(e.target.value);
+          setActive(0);
+          setOpen(true);
+        }}
+        onKeyDown={onKeyDown}
+        placeholder="카페 이름이나 주소로 검색"
+        locked={locked ? '주문이 있어 바꿀 수 없어요' : undefined}
+        error={error}
+        hint={hint}
+        autoComplete="off"
+      />
+
+      {query && !locked && (
+        <button
+          type="button"
+          className={s.cafeClearBtn}
+          aria-label="선택한 카페 지우기"
+          onClick={() => {
+            onQueryChange('');
+            setActive(0);
+            setOpen(true);
+          }}
+        >
+          <Icon name="close" size={16} />
+        </button>
+      )}
+
+      {open && !locked && (
+        <ul className={s.cafeDropdown} role="listbox" id={listId} aria-label="방문할 카페 목록">
+          {cafes.loading && !cafes.data ? (
+            <li className={s.cafeEmpty}>카페 목록을 불러오고 있어요</li>
+          ) : cafes.error && !cafes.data ? (
+            <li className={s.cafeEmpty}>
+              카페 목록을 불러오지 못했어요.{' '}
+              <button type="button" onClick={cafes.reload}>
+                다시 시도
+              </button>
+            </li>
+          ) : options.length > 0 ? (
+            options.map((item, i) => (
+              <li
+                key={item.cafeId}
+                id={`${listId}-${item.cafeId}`}
+                role="option"
+                aria-selected={item.cafeId === selectedId}
+                className={`${s.cafeOption} ${i === active || item.cafeId === selectedId ? s.cafeOptionActive : ''}`}
+                // 입력 칸의 blur보다 먼저 고르도록 mousedown에서 처리한다.
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  choose(item);
+                }}
+                onMouseEnter={() => setActive(i)}
+              >
+                <span className={s.cafeOptionName}>{item.name}</span>
+                {item.address && <span className={s.cafeOptionAddr}>{item.address}</span>}
+              </li>
+            ))
+          ) : (
+            <li className={s.cafeEmpty}>
+              {(cafes.data ?? []).length === 0 ? '등록된 카페가 없어요' : '일치하는 등록 카페가 없어요'}
+            </li>
+          )}
+        </ul>
+      )}
+    </div>
   );
 }

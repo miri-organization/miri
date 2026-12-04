@@ -1,5 +1,6 @@
 package com.miri.backend.member.controller;
 
+import static com.miri.backend.ExpectedActorRequests.EXPECTED_ACTOR_HEADER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
@@ -142,8 +143,9 @@ class MemberApiTests {
 		mockMvc.perform(get(ME).session(session)).andExpectAll(me("kim"));
 	}
 
-	private static MockHttpServletRequestBuilder changeNickname(String body) {
-		return patch(NICKNAME).contentType(MediaType.APPLICATION_JSON).content(body);
+	private MockHttpServletRequestBuilder changeNickname(String body) {
+		return patch(NICKNAME).header(EXPECTED_ACTOR_HEADER, kim.getId())
+				.contentType(MediaType.APPLICATION_JSON).content(body);
 	}
 
 	private ResultMatcher[] me(String nickname) {

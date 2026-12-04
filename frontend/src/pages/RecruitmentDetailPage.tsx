@@ -1,152 +1,403 @@
-import { useMemo, useState, type ReactNode } from 'react';
-import { useParams } from 'react-router';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useNavigate, useParams } from 'react-router';
+import { ApiError, errorMessage, isAccountChanged } from '../api/client';
+import { fetchHostOrders, fetchMyOrder, replaceMyOrder, withdrawMyOrder, type HostOrders, type MyOrder, type OrderLineRequest } from '../api/orders';
+import { completePickup, fetchPurchaseSheet, startPurchase, type PurchaseSheet } from '../api/purchase';
+import {
+  cancelRecruitment,
+  changeExpectedReturn,
+  closeRecruitment,
+  fetchRecruitment,
+  parseRecruitmentId,
+  saveNotice,
+  type RecruitmentDetail,
+} from '../api/recruitments';
+import { useApiQuery, useAt, useNow, type QueryState } from '../api/useApiQuery';
+import { useAuth, type AuthState } from '../auth/AuthContext';
+import { AuthPending, AuthRecovery } from '../auth/routes';
 import { ActionBar, MobileHeader } from '../components/AppShell';
 import { Icon } from '../components/Icon';
 import { Sheet } from '../components/Sheet';
-import { Badge, CapacityMeter, ResultMark, StatusChip, StepProgress, TimePair } from '../components/status';
-import { Button, Callout, Field, InfoRow, Section, Segmented } from '../components/ui';
-import { useDemo } from '../demo/DemoContext';
-import {
-  cupsOf,
-  hm,
-  minutesUntil,
-  remainLabel,
-  resultOf,
-  SOON_MINUTES,
-  summarizeByMenu,
-  whenLabel,
-  won,
-} from '../domain/format';
-import { STATUS_LABEL, USAGE_LABEL } from '../domain/labels';
-import type { Order, Recruitment, RecruitmentStatus, Role } from '../domain/types';
-import { ordersByRecruitment, recruitments } from '../mock/sampleData';
+import { Badge, CapacityMeter, StatusChip, StepProgress, TimePair } from '../components/status';
+import { useToast } from '../components/toast';
+import { Button, Callout, Field, InfoRow, Section } from '../components/ui';
+import { STATUS_LABEL } from '../domain/labels';
+import { addHours, isHm, hmSeoul, minutesLeft, needsDeadlineCheck, nextOccurrence, remainText, SOON_MINUTES, toSeoulIso, whenSeoul } from '../domain/time';
+import type { RecruitmentStatus, Role } from '../domain/types';
 import { NotFoundPage } from './NotFoundPage';
+import { HostOrderSection, MyOrderSection } from './OrderSummary';
 import { OrderSheet } from './OrderSheet';
 import L from './layout.module.css';
 import s from './RecruitmentDetailPage.module.css';
 
-type SheetKind = null | 'order' | 'cancel' | 'close' | 'start' | 'pickup' | 'withdraw';
+type SheetKind = null | 'order' | 'cancel' | 'close' | 'start' | 'pickup' | 'withdraw' | 'return';
+type ManagementSheet = Exclude<SheetKind, 'order' | 'withdraw'>;
 
-const PROTO_TOAST = '프로토타입에서는 상태가 바뀌지 않아요. 데모 전환에서 다음 단계를 확인하세요.';
+/** 종료 전(공지·복귀 시각을 바꿀 수 있는 상태) */
+const isActive = (st: RecruitmentStatus) => st !== 'COMPLETED' && st !== 'CANCELLED';
 
 export function RecruitmentDetailPage() {
-  const { id } = useParams();
-  const demo = useDemo();
+  const { id: param } = useParams();
+  const id = parseRecruitmentId(param);
+  if (id === null) return <NotFoundPage />;
+  return <RecruitmentDetailRoute key={id} id={id} />;
+}
+
+type ConfirmedAuth = Extract<AuthState, { status: 'authenticated' | 'guest' }>;
+
+function RecruitmentDetailRoute({ id }: { id: number }) {
+  const { state: auth, generation } = useAuth();
+  // 회원이 바뀌어 상세를 새로 읽더라도 같은 모집의 재확인 횟수는 유지한다.
+  const authAttempts = useRef(0);
+  if (auth.status === 'restoring') return <AuthPending title="모집 상세" back="/" />;
+  if (auth.status === 'error') {
+    return (
+      <>
+        <MobileHeader back="/" title="모집 상세" />
+        <div className={`${L.page} ${L.narrow}`}>
+          <AuthRecovery />
+        </div>
+      </>
+    );
+  }
+  return <RecruitmentDetailView key={generation} id={id} auth={auth} authAttempts={authAttempts} />;
+}
+
+function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: ConfirmedAuth; authAttempts: RefObject<number> }) {
+  const { session, verifySession } = useAuth();
+  const { showToast } = useToast();
   const [sheet, setSheet] = useState<SheetKind>(null);
+  const draft = useRef<{ recruitment: RecruitmentDetail; order: MyOrder | null }>(null);
+  const query = useApiQuery((signal) => fetchRecruitment(id, signal), [id], { session, refetchOnVisible: true });
+  const r = query.data;
+  const deadline = r?.status === 'OPEN' ? r.deadlineAt : null;
+  const now = useNow(undefined, deadline);
+  const deadlinePending = r ? needsDeadlineCheck(r, now) : false;
+  // 화면을 연 채 마감 시각이 지나면 서버의 논리 상태를 다시 읽는다.
+  // 마감 전에 출발한 OPEN 응답이 마감 뒤에 도착해도 제한된 횟수만 다시 확인한다.
+  useAt(deadline, query.reload, r);
+  const reconciling = useAuthReconcile(query, auth, authAttempts);
+  const memberCanRead = session?.memberId != null && Boolean(r && r.viewerRole !== 'GUEST') && !reconciling;
+  // 구매 확정 뒤에만 본인 구매 결과가 오므로 모집 상태가 바뀌면 내 주문을 다시 읽는다.
+  const myOrder = useApiQuery((signal) => fetchMyOrder(id, signal), [id, r?.status], { session, enabled: memberCanRead, refetchOnVisible: true });
+  const hostOrders = useApiQuery((signal) => fetchHostOrders(id, signal), [id], {
+    session, enabled: memberCanRead && r?.viewerRole === 'HOST' && !query.loading && !query.error,
+  });
+  // 픽업 완료 문구(전달할 음료 없음)는 담당자 구매 시트로 판단한다.
+  const hostSheet = useApiQuery((signal) => fetchPurchaseSheet(id, signal), [id, r?.status], {
+    session, enabled: memberCanRead && r?.viewerRole === 'HOST' && (r.status === 'PURCHASE_CONFIRMED' || r.status === 'COMPLETED') && !query.loading,
+  });
+  const checkedDenial = useRef(false);
+  const orderInFlight = useRef(false);
+  const viewMounted = useRef(false);
+  const [withdrawError, setWithdrawError] = useState<unknown>(null);
+  const [withdrawing, setWithdrawing] = useState(false);
+  const orderSheet = sheet === 'order' || sheet === 'withdraw';
 
-  const base = recruitments.find((r) => r.id === id);
-  const orders = useMemo<Order[]>(() => (id && ordersByRecruitment[id]) || ordersByRecruitment['r-101'], [id]);
-  if (!base) return <NotFoundPage />;
+  useEffect(() => {
+    if (!session?.isCurrent()) return;
+    if (hostOrders.data && !hostOrders.error && !hostOrders.loading) checkedDenial.current = false;
+    if (!checkedDenial.current && hostOrders.error instanceof ApiError && hostOrders.error.status === 403) {
+      checkedDenial.current = true;
+      verifySession();
+    }
+  }, [hostOrders.data, hostOrders.error, hostOrders.loading, session, verifySession]);
 
-  const status: RecruitmentStatus = demo.status ?? base.status;
-  const r: Recruitment = { ...base, status };
-  const role: Role = demo.role;
-  const myOrder =
-    role === 'HOST'
-      ? orders.find((o) => o.isHost)
-      : role === 'PARTICIPANT'
-        ? (orders.find((o) => o.member.id === (r.viewerMemberId ?? 'u-me')) ?? orders.find((o) => !o.isHost))
-        : undefined;
-  const myCups = myOrder ? cupsOf(myOrder) : 0;
-  const left = r.maxQuantity - r.orderedQuantity;
-  const full = left <= 0;
-  const soon = status === 'OPEN' && minutesUntil(r.deadlineAt) <= SOON_MINUTES;
-  const cancelledFrom: RecruitmentStatus = r.id === 'r-103' ? 'CLOSED' : 'OPEN';
-  const resultFirst =
-    (role === 'PARTICIPANT' || role === 'HOST') && (status === 'PURCHASE_CONFIRMED' || status === 'COMPLETED' || status === 'CANCELLED');
+  useEffect(() => {
+    viewMounted.current = true;
+    return () => { viewMounted.current = false; };
+  }, []);
 
-  const statusLabel = status === 'COMPLETED' && r.completionType === 'NO_DRINKS' ? '진행 종료' : STATUS_LABEL[status];
+  useEffect(() => {
+    if (sheet && sheet !== 'cancel' && (deadlinePending || (orderSheet && ((r && r.status !== 'OPEN') || reconciling)))) {
+      draft.current = null;
+      setSheet(null);
+    }
+  }, [deadlinePending, orderSheet, r, reconciling, sheet]);
+
+  const orderInconsistent = Boolean(r && ((r.viewerRole === 'PARTICIPANT' && myOrder.data === null) || (r.viewerRole === 'MEMBER' && Boolean(myOrder.data))
+    || (myOrder.data?.totalQuantity ?? 0) > r.orderedQuantity));
+  const orderBlocked = deadlinePending || query.loading || Boolean(query.error) || !memberCanRead || myOrder.loading || Boolean(myOrder.error)
+    || myOrder.data === undefined || orderInconsistent;
+
+  /** 변경 응답을 바로 반영하거나, 상태가 바뀌었을 수 있는 오류면 다시 읽는다 */
+  const onUpdated = (next: RecruitmentDetail, message: string) => {
+    if (!session?.isCurrent()) return;
+    query.setData(next);
+    showToast(message);
+  };
+
+  const refreshOrders = () => {
+    query.reload();
+    myOrder.reload();
+    if (r?.viewerRole === 'HOST') hostOrders.reload();
+  };
+
+  const openSheet = (kind: SheetKind) => {
+    if (kind === 'order') {
+      if (!r || myOrder.data === undefined || orderBlocked || !session?.isCurrent()) return;
+      draft.current = { recruitment: r, order: myOrder.data };
+    } else {
+      draft.current = null;
+    }
+    setWithdrawError(null);
+    setSheet(kind);
+  };
+
+  const commitOrder = async (items?: OrderLineRequest[]) => {
+    if (orderInFlight.current) return;
+    if (!r || !session?.isCurrent() || orderBlocked || r.status !== 'OPEN' || needsDeadlineCheck(r, new Date())) {
+      throw new ApiError(0, 'ORDER_STATE_UNVERIFIED', '최신 모집과 주문 상태를 확인한 뒤 다시 시도해 주세요.');
+    }
+    orderInFlight.current = true;
+    try {
+      let next: MyOrder | null = null;
+      if (items) next = await replaceMyOrder(id, items);
+      else await withdrawMyOrder(id);
+      if (!viewMounted.current || !session.isCurrent()) return;
+      myOrder.setData(next);
+      query.reload();
+      if (r.viewerRole === 'HOST') hostOrders.reload();
+      openSheet(null);
+      showToast(items ? '주문을 저장했어요' : '주문을 철회했어요');
+    } catch (error) {
+      if (viewMounted.current && session.isCurrent()) {
+        if (shouldReload(error) || error instanceof ApiError && (error.isNetworkError || error.status >= 500)) refreshOrders();
+        if (error instanceof ApiError && error.code === 'RECRUITMENT_NOT_OPEN') showToast(errorMessage(error));
+      }
+      throw error;
+    } finally {
+      orderInFlight.current = false;
+    }
+  };
+
+  const confirmWithdraw = async () => {
+    if (orderInFlight.current) return;
+    setWithdrawing(true);
+    setWithdrawError(null);
+    try {
+      await commitOrder();
+    } catch (error) {
+      setWithdrawError(error);
+    } finally {
+      setWithdrawing(false);
+    }
+  };
+
+  // 확인 중에는 시트를 렌더링하지 않는다. 같은 세대가 확인되면 기존 초안을 이어서 쓸 수 있다.
+  const started = draft.current;
+  const editable = Boolean(session && r?.status === 'OPEN' && !reconciling && !deadlinePending && memberCanRead && myOrder.data !== undefined);
+  const editor = sheet === 'order' && started && (
+    <OrderSheet open={editable} cafe={(r ?? started.recruitment).cafe}
+      order={myOrder.data === undefined ? started.order : myOrder.data}
+      orderedQuantity={(r ?? started.recruitment).orderedQuantity} maxQuantity={(r ?? started.recruitment).maxQuantity}
+      blocked={orderBlocked} onClose={() => openSheet(null)} onWithdraw={() => openSheet('withdraw')} onSubmit={commitOrder} />
+  );
+
+  if (!session || reconciling) return <>{editor}<AuthPending title="모집 상세" back="/" /></>;
+  if (!r) {
+    if (query.error instanceof ApiError && query.error.code === 'RECRUITMENT_NOT_FOUND') return <NotFoundPage />;
+    return (
+      <>
+        {editor}
+        <MobileHeader back="/" title="모집 상세" />
+        <div className={`${L.page} ${L.narrow}`}>
+          {query.error ? (
+            <div className={L.empty}>
+              <Icon name="alert" size={28} />
+              <h2>모집을 불러오지 못했어요</h2>
+              <p>{errorMessage(query.error)}</p>
+              <Button variant="secondary" onClick={query.reload}>
+                다시 시도
+              </Button>
+            </div>
+          ) : (
+            <div className={L.empty} role="status">
+              <p>모집을 불러오고 있어요</p>
+            </div>
+          )}
+        </div>
+      </>
+    );
+  }
+
+  const status = r.status;
+  const role = r.viewerRole;
+  const full = r.remainingQuantity <= 0;
+  const managementSheet = sheet === 'order' || sheet === 'withdraw' || (deadlinePending && sheet !== 'cancel') ? null : sheet;
+  const soon = status === 'OPEN' && minutesLeft(r.deadlineAt, now) <= SOON_MINUTES;
+  const cancelledFrom: RecruitmentStatus = r.purchaseStartedAt ? 'PURCHASING' : r.closedAt ? 'CLOSED' : 'OPEN';
+  const resultFirst = (role === 'PARTICIPANT' || role === 'HOST') && (status === 'PURCHASE_CONFIRMED' || status === 'COMPLETED' || status === 'CANCELLED');
 
   return (
     <>
-      <MobileHeader back="/" title={statusLabel} />
+      {editor}
+      <MobileHeader back="/" title={deadlinePending ? '마감 상태 확인' : STATUS_LABEL[status]} />
       <div className={`${L.page} ${L.detail}`}>
         <div className={`${L.split} ${resultFirst ? L.asideLast : ''}`}>
           {/* ── 머리: 제목과 진행 단계 ── */}
           <div className={L.splitHead}>
             <header className={s.head}>
               <div className={s.flags}>
-                <StatusChip status={status} label={statusLabel} />
-                {soon ? <Badge tone="soon">마감 임박</Badge> : status === 'OPEN' && full ? <Badge tone="full">정원 도달</Badge> : null}
+                {deadlinePending ? <Badge tone="soon">확인 필요</Badge> : <StatusChip status={status} />}
+                {!deadlinePending && (soon ? <Badge tone="soon">마감 임박</Badge> : status === 'OPEN' && full ? <Badge tone="full">정원 도달</Badge> : null)}
                 {role === 'HOST' && <Badge tone="mine">내가 담당</Badge>}
-                {role === 'PARTICIPANT' && <Badge tone="mine">참여 중 {myCups}잔</Badge>}
+                {role === 'PARTICIPANT' && <Badge tone="mine">참여 중</Badge>}
               </div>
               <h1 className={s.title}>{r.title}</h1>
               <p className={s.byline}>
-                담당 <b>{r.host.nickname}</b>
+                담당 <b>{r.hostNickname}</b>
                 <span className={s.sep} aria-hidden />
-                {whenLabel(r.createdAt)} 작성
+                {whenSeoul(r.createdAt, now)} 작성
               </p>
             </header>
-            <div className={s.runCard}>
-              <StepProgress status={status} cancelledFrom={cancelledFrom} caption={runCaption(r, role)} />
-            </div>
+            {deadlinePending ? (
+              <Callout tone="warn" icon="clock" title="마감 상태를 확인해 주세요" action={
+                <Button variant="secondary" onClick={query.reload} disabled={query.loading} aria-busy={query.loading}>
+                  모집 상태 다시 조회
+                </Button>
+              }>
+                {query.error ? errorMessage(query.error) : '예정된 마감 시각이 지났어요.'}
+              </Callout>
+            ) : (
+              <div className={s.runCard}>
+                <StepProgress status={status} cancelledFrom={cancelledFrom} caption={runCaption(r, role, now)} />
+              </div>
+            )}
+            {!deadlinePending && (Boolean(query.error) || orderInconsistent) && (
+              <Callout tone="warn" icon="alert" title="최신 모집과 주문 상태를 확인해 주세요"
+                action={<Button variant="secondary" disabled={query.loading} onClick={refreshOrders}>모집 상태 다시 조회</Button>}>
+                {query.error ? errorMessage(query.error) : '조회한 모집과 내 주문 정보가 달라요.'}
+              </Callout>
+            )}
           </div>
 
           {/* ── 요약 패널 (PC 오른쪽 고정) ── */}
           <aside className={L.splitAside}>
-            <SummaryPanel r={r} left={left} />
-            <DetailActions r={r} role={role} full={full} hasOrder={Boolean(myOrder)} onOpen={setSheet} />
+            <SummaryPanel r={r} now={now} deadlinePending={deadlinePending} />
+            <DetailActions r={r} role={role} full={full} deadlinePending={deadlinePending} orderBlocked={orderBlocked} onOpen={openSheet}
+              pickupReady={!hostSheet.loading} />
           </aside>
 
           {/* ── 본문: 역할별 섹션 ── */}
           <div className={L.splitBody}>
-            <RoleSections r={r} role={role} orders={orders} myOrder={myOrder} />
+            <RoleSections r={r} role={role} now={now} deadlinePending={deadlinePending} orderBlocked={orderBlocked}
+              myOrder={myOrder} hostOrders={query.loading ? { ...hostOrders, loading: true } : hostOrders}
+              onOpen={openSheet} onUpdated={onUpdated} onStale={query.reload} />
           </div>
         </div>
       </div>
 
-      <OrderSheet
-        open={sheet === 'order'}
+      <ActionSheets
+        // 열 때마다 입력값(취소 사유, 복귀 시각)을 최신 상세로 다시 시작한다.
+        key={`${sheet ?? 'none'}-${r.expectedReturnAt}`}
+        kind={managementSheet}
         onClose={() => setSheet(null)}
-        onSubmit={demo.showToast}
-        maxQuantity={r.maxQuantity}
-        othersQuantity={r.orderedQuantity - (role === 'PARTICIPANT' || role === 'HOST' ? myCups : 0)}
-        initial={myOrder?.items}
-        cafe={r.cafe}
+        r={r}
+        now={now}
+        onUpdated={onUpdated}
+        onStale={query.reload}
+        onToast={(message) => showToast(message)}
+        hostSheet={hostSheet.data}
       />
-      <ConfirmSheets kind={sheet} onClose={() => setSheet(null)} r={r} onDone={() => demo.showToast(PROTO_TOAST)} />
+      {sheet === 'withdraw' && status === 'OPEN' && !deadlinePending && (
+        <Sheet open title="주문을 철회할까요?" onClose={() => { if (!withdrawing) setSheet(null); }}
+          footer={<>
+            {Boolean(withdrawError) && <Callout tone="danger" icon="alert">{errorMessage(withdrawError)}</Callout>}
+            <Button block size="lg" variant="danger" disabled={orderBlocked || withdrawing || !myOrder.data}
+              aria-busy={withdrawing} onClick={() => void confirmWithdraw()}>주문 철회</Button>
+          </>}>
+          <p className={s.sheetText}>내 주문의 모든 품목이 지워져요. 마감 전이면 다시 주문할 수 있어요.</p>
+        </Sheet>
+      )}
     </>
   );
 }
 
-function runCaption(r: Recruitment, role: Role): string {
+/** 서버 재시작·만료 시 같은 화면에서 재조정을 시도하는 최대 횟수 */
+const RECONCILE_LIMIT = 2;
+
+/**
+ * 공개 상세의 viewerRole과 인증 셸이 어긋나면(서버 재시작·세션 만료·다른 탭 전환) 세션을 다시 확인한다.
+ * 회원이 바뀌면 인증 셸이 갱신되고 상세도 새 회원으로 다시 읽힌다(F-2 인증 세대·계정 경계 유지).
+ * 바뀌지 않았으면 상세를 한 번 더 읽는다. 두 번째 확인 뒤에도 어긋나면 인증 확인 실패로 전환한다.
+ */
+function useAuthReconcile(
+  { data: r, loading, error, reload }: QueryState<RecruitmentDetail>,
+  auth: ConfirmedAuth,
+  tries: RefObject<number>,
+) {
+  const { revalidate, markUnverified } = useAuth();
+  const [pending, setPending] = useState(false);
+  const handled = useRef<RecruitmentDetail | null>(null);
+  const mismatch = Boolean(r && (r.viewerRole === 'GUEST') !== (auth.status === 'guest'));
+
+  useEffect(() => {
+    if (!r || !mismatch || loading || pending) return;
+    if (tries.current >= RECONCILE_LIMIT) {
+      if (handled.current !== r || error) markUnverified(auth);
+      return;
+    }
+    if (handled.current === r && !error) return;
+    handled.current = r;
+    tries.current += 1;
+    setPending(true);
+    // 응답이 와서 화면이 바뀌어도(정리 함수가 불려도) 확인 중 표시는 반드시 끈다.
+    void revalidate()
+      .then((changed) => {
+        if (!changed) reload();
+      })
+      .finally(() => setPending(false));
+  }, [auth, error, loading, markUnverified, mismatch, pending, r, reload, revalidate, tries]);
+
+  return mismatch;
+}
+
+function runCaption(r: RecruitmentDetail, role: Role, now: Date): string {
   switch (r.status) {
     case 'OPEN':
-      return `${hm(r.deadlineAt)}에 주문을 마감해요. ${remainLabel(r.deadlineAt)}`;
+      return `${whenSeoul(r.deadlineAt, now)}에 주문을 마감해요. ${remainText(r.deadlineAt, now)}`;
     case 'CLOSED':
       return role === 'HOST' ? '사전 주문이 확정됐어요. 카페에 도착하면 구매를 시작하세요.' : '주문이 마감됐어요. 담당자가 곧 구매를 시작해요.';
     case 'PURCHASING':
       return role === 'HOST' ? '구매 결과와 요청 금액을 정리한 뒤 확정하세요.' : '담당자가 카페에서 구매하고 있어요.';
     case 'PURCHASE_CONFIRMED':
-      return `구매 결과가 확정됐어요. ${hm(r.returnAt)}쯤 픽업 장소로 와 주세요.`;
+      return `구매 결과가 확정됐어요. ${whenSeoul(r.expectedReturnAt, now)}쯤 픽업 장소로 와 주세요.`;
     case 'COMPLETED':
-      return r.completionType === 'NO_DRINKS' ? '전달할 음료 없이 진행을 마쳤어요.' : '모든 음료를 전달하고 모집을 마쳤어요.';
+      return '담당자가 진행을 마쳤어요.';
     case 'CANCELLED':
       return '담당자가 모집을 취소했어요.';
   }
 }
 
 // ── 요약 패널 ──────────────────────────────────────
-function SummaryPanel({ r, left }: { r: Recruitment; left: number }) {
+function SummaryPanel({ r, now, deadlinePending }: { r: RecruitmentDetail; now: Date; deadlinePending: boolean }) {
   const open = r.status === 'OPEN';
   return (
     <div className={s.summary}>
       <div className={s.sumCap}>
         <CapacityMeter ordered={r.orderedQuantity} max={r.maxQuantity} size="lg" lead={open ? undefined : '주문 수량 확정'} />
-        {open && left <= 0 && <p className={s.sumCapText}>수량을 줄이는 수정은 할 수 있어요.</p>}
+        {open && !deadlinePending && r.remainingQuantity <= 0 && <p className={s.sumCapText}>수량을 줄이는 수정은 할 수 있어요.</p>}
       </div>
       <div className={s.sumTimes}>
-        <TimePair deadline={hm(r.deadlineAt)} back={hm(r.returnAt)} size="lg" muted={!open} />
-        {open && (
+        {/* 마감 후에는 실제 마감 시각(수동 마감은 closedAt, 시간 마감은 deadlineAt과 같음)을 보여 준다. */}
+        <TimePair
+          deadline={whenSeoul(open ? r.deadlineAt : (r.closedAt ?? r.deadlineAt), now)}
+          deadlineLabel={deadlinePending ? '예정 마감' : open ? '모집 마감' : '마감'}
+          back={whenSeoul(r.expectedReturnAt, now)}
+          size="lg"
+          muted={!open}
+        />
+        {open && !deadlinePending && (
           <p className={s.sumLeft}>
-            <Icon name="clock" size={15} /> 마감까지 {remainLabel(r.deadlineAt)}
+            <Icon name="clock" size={15} /> 마감까지 {remainText(r.deadlineAt, now)}
           </p>
         )}
       </div>
       <div className={s.sumInfo}>
         <InfoRow icon="cup" label="카페">
-          {r.cafe}
+          {r.cafe.name}
+          {!r.cafe.active && ' (판매 중단)'}
         </InfoRow>
         <InfoRow icon="pin" label="픽업 장소">
           {r.pickupPlace}
@@ -157,24 +408,21 @@ function SummaryPanel({ r, left }: { r: Recruitment; left: number }) {
 }
 
 // ── 핵심 행동 ─────────────────────────────────────
-function DetailActions({
-  r,
-  role,
-  full,
-  hasOrder,
-  onOpen,
-}: {
-  r: Recruitment;
+function DetailActions({ r, role, full, deadlinePending, orderBlocked, onOpen, pickupReady }: {
+  r: RecruitmentDetail;
   role: Role;
   full: boolean;
-  hasOrder: boolean;
+  deadlinePending: boolean;
+  orderBlocked: boolean;
   onOpen: (k: SheetKind) => void;
+  /** 픽업 완료 문구를 정할 구매 시트 조회가 끝났는지 */
+  pickupReady: boolean;
 }) {
   const st = r.status;
   if (role === 'GUEST') {
     return st === 'OPEN' ? (
       <ActionBar note="주문은 로그인한 회원만 할 수 있어요.">
-        <Button to="/login" size="lg" block>
+        <Button to={deadlinePending ? undefined : `/login?next=${encodeURIComponent(`/r/${r.recruitmentId}`)}`} size="lg" block disabled={deadlinePending}>
           로그인하고 주문하기
         </Button>
       </ActionBar>
@@ -195,9 +443,10 @@ function DetailActions({
           </Button>
         </ActionBar>
       );
+    const blocked = orderBlocked || full || !r.cafe.active;
     return (
-      <ActionBar note={full ? '정원이 다 차서 새로 참여할 수 없어요.' : undefined}>
-        <Button size="lg" block icon="plus" disabled={full} onClick={() => onOpen('order')}>
+      <ActionBar note={!r.cafe.active ? '판매가 중단된 카페라 새로 주문할 수 없어요.' : full ? '정원이 다 차서 새로 참여할 수 없어요.' : undefined}>
+        <Button size="lg" block icon="plus" disabled={blocked} onClick={() => onOpen('order')}>
           주문 담기
         </Button>
       </ActionBar>
@@ -207,10 +456,10 @@ function DetailActions({
     if (st === 'OPEN')
       return (
         <ActionBar>
-          <Button size="lg" variant="secondary" onClick={() => onOpen('withdraw')}>
+          <Button size="lg" variant="secondary" disabled={orderBlocked} onClick={() => onOpen('withdraw')}>
             철회
           </Button>
-          <Button size="lg" icon="edit" onClick={() => onOpen('order')}>
+          <Button size="lg" icon="edit" disabled={orderBlocked} onClick={() => onOpen('order')}>
             내 주문 수정
           </Button>
         </ActionBar>
@@ -233,7 +482,7 @@ function DetailActions({
           <Button size="lg" variant="secondary" onClick={() => onOpen('cancel')}>
             취소
           </Button>
-          <Button size="lg" onClick={() => onOpen('close')}>
+          <Button size="lg" disabled={deadlinePending} onClick={() => onOpen('close')}>
             지금 마감하기
           </Button>
         </ActionBar>
@@ -252,16 +501,27 @@ function DetailActions({
     case 'PURCHASING':
       return (
         <ActionBar>
-          <Button size="lg" block icon="receipt" to={`/r/${r.id}/purchase`}>
+          <Button size="lg" block icon="receipt" to={`/r/${r.recruitmentId}/purchase`}>
             구매 관리 열기
           </Button>
         </ActionBar>
       );
     case 'PURCHASE_CONFIRMED':
       return (
-        <ActionBar note={hasOrder ? '음료를 모두 전달했다면 픽업을 완료하세요.' : undefined}>
-          <Button size="lg" block icon="check" onClick={() => onOpen('pickup')}>
+        <ActionBar>
+          <Button size="lg" variant="secondary" icon="receipt" to={`/r/${r.recruitmentId}/purchase`}>
+            구매 결과
+          </Button>
+          <Button size="lg" icon="check" disabled={!pickupReady} onClick={() => onOpen('pickup')}>
             픽업 완료
+          </Button>
+        </ActionBar>
+      );
+    case 'COMPLETED':
+      return (
+        <ActionBar>
+          <Button size="lg" block variant="secondary" icon="receipt" to={`/r/${r.recruitmentId}/purchase`}>
+            구매 결과 보기
           </Button>
         </ActionBar>
       );
@@ -271,12 +531,26 @@ function DetailActions({
 }
 
 // ── 역할별 섹션 ───────────────────────────────────
-function RoleSections({ r, role, orders, myOrder }: { r: Recruitment; role: Role; orders: Order[]; myOrder?: Order }) {
+interface SectionProps {
+  r: RecruitmentDetail;
+  role: Role;
+  now: Date;
+  deadlinePending: boolean;
+  orderBlocked: boolean;
+  myOrder: QueryState<MyOrder | null>;
+  hostOrders: QueryState<HostOrders>;
+  onOpen: (k: SheetKind) => void;
+  onUpdated: (next: RecruitmentDetail, message: string) => void;
+  onStale: () => void;
+}
+
+function RoleSections({ r, role, now, deadlinePending, orderBlocked, myOrder, hostOrders, onOpen, onUpdated, onStale }: SectionProps) {
   const st = r.status;
 
   if (role === 'GUEST' || role === 'MEMBER') {
     return (
       <>
+        {role === 'MEMBER' && Boolean(myOrder.error) && <MyOrderSection query={myOrder} />}
         {st !== 'OPEN' && (
           <Callout tone="muted" icon="lock" title="주문을 더 받지 않는 모집이에요">
             참여자에게만 공지와 구매 결과가 보여요.
@@ -286,7 +560,7 @@ function RoleSections({ r, role, orders, myOrder }: { r: Recruitment; role: Role
           <ol className={s.howto}>
             <li>
               <b>마감 전에 주문 담기</b>
-              <span>메뉴와 옵션을 직접 적고 수량을 정해요. 마감 전까지 수정하거나 철회할 수 있어요.</span>
+              <span>메뉴와 옵션을 고르고 수량을 정해요. 마감 전까지 수정하거나 철회할 수 있어요.</span>
             </li>
             <li>
               <b>담당자가 대신 구매</b>
@@ -310,12 +584,11 @@ function RoleSections({ r, role, orders, myOrder }: { r: Recruitment; role: Role
   if (role === 'PARTICIPANT') {
     return (
       <>
-        {st === 'CANCELLED' && <CancelBlock r={r} />}
-        {st === 'COMPLETED' && <CompletedBlock r={r} audience="participant" />}
-        {(st === 'PURCHASE_CONFIRMED' || st === 'COMPLETED') && myOrder && <MyResult r={r} order={myOrder} />}
-        {(st === 'PURCHASE_CONFIRMED' || st === 'COMPLETED') && <PickupInfo r={r} />}
-        <NoticeBlock r={r} editable={false} />
-        {myOrder && <MyOrder order={myOrder} locked={st !== 'OPEN'} />}
+        {st === 'CANCELLED' && <CancelBlock r={r} now={now} />}
+        {st === 'COMPLETED' && <CompletedBlock r={r} now={now} />}
+        {(st === 'PURCHASE_CONFIRMED' || st === 'COMPLETED') && <PickupInfo r={r} now={now} />}
+        <NoticeView r={r} now={now} />
+        <MyOrderSection query={myOrder} />
         {(st === 'CLOSED' || st === 'PURCHASING') && (
           <Callout tone="muted" icon="clock" title="구매 결과는 확정 후에 보여요">
             담당자가 구매를 확정하면 실제로 산 수량, 사지 못한 이유, 요청 금액이 여기에 표시돼요.
@@ -328,23 +601,38 @@ function RoleSections({ r, role, orders, myOrder }: { r: Recruitment; role: Role
   // HOST
   return (
     <>
-      {st === 'CANCELLED' && <CancelBlock r={r} />}
-      {st === 'COMPLETED' && <CompletedBlock r={r} audience="host" orders={orders} />}
+      {st === 'CANCELLED' && <CancelBlock r={r} now={now} />}
+      {st === 'COMPLETED' && <CompletedBlock r={r} now={now} />}
       {st === 'PURCHASING' && (
         <Callout tone="warn" icon="receipt" title="구매를 진행하고 있어요">
-          구매 관리에서 실제로 산 수량을 기록하고 참여자별 요청 금액을 입력하세요. 영수증 분석은 선택이에요.
+          구매 관리에서 실제로 산 수량을 기록하고 참여자별 요청 금액을 입력하세요.
         </Callout>
       )}
-      {st === 'PURCHASE_CONFIRMED' && <HostConfirmed orders={orders} />}
-      <NoticeBlock r={r} editable={st !== 'COMPLETED' && st !== 'CANCELLED'} />
-      <OrderBoard orders={orders} />
-      {st === 'OPEN' && (
+      {isActive(st) ? <NoticeEditor key={r.notice?.updatedAt ?? 'none'} r={r} now={now} onUpdated={onUpdated} onStale={onStale} /> : <NoticeView r={r} now={now} />}
+      <MyOrderSection query={myOrder} actions={st === 'OPEN' && <div className={s.orderActions}>
+        {myOrder.data ? <>
+          <Button variant="secondary" icon="edit" disabled={orderBlocked} onClick={() => onOpen('order')}>내 주문 수정</Button>
+          <Button variant="ghost" disabled={orderBlocked} onClick={() => onOpen('withdraw')}>철회</Button>
+        </> : <Button variant="secondary" icon="plus" disabled={orderBlocked || !r.cafe.active || r.remainingQuantity <= 0} onClick={() => onOpen('order')}>내 주문 담기</Button>}
+      </div>} />
+      <HostOrderSection query={hostOrders} maxQuantity={r.maxQuantity} />
+      {isActive(st) && (
         <Section title="모집 관리" tone="host">
           <div className={s.manage}>
-            <Button variant="ghost" icon="edit" to={`/new?edit=${r.id}`}>
-              모집 정보 수정
+            {st === 'OPEN' && (
+              <>
+                <Button variant="ghost" icon="edit" to={deadlinePending ? undefined : `/new?edit=${r.recruitmentId}`} disabled={deadlinePending}>
+                  모집 정보 수정
+                </Button>
+                <p>다른 참여자가 있으면 픽업 장소는 바꿀 수 없고, 마감 시간은 늘리기만 할 수 있어요. 주문이 있으면 카페는 바꿀 수 없어요.</p>
+              </>
+            )}
+            <Button variant="ghost" icon="clock" disabled={deadlinePending} onClick={() => onOpen('return')}>
+              예상 복귀 시각 변경
             </Button>
-            <p>다른 참여자가 있으면 카페와 픽업 장소는 바꿀 수 없고, 마감 시간은 늘리기만 할 수 있어요.</p>
+            <p>
+              지금은 {whenSeoul(r.expectedReturnAt, now)} 도착 예정이에요. 늦어지는 이유는 공지로 알려 주세요.
+            </p>
           </div>
         </Section>
       )}
@@ -352,31 +640,11 @@ function RoleSections({ r, role, orders, myOrder }: { r: Recruitment; role: Role
   );
 }
 
-function NoticeBlock({ r, editable }: { r: Recruitment; editable: boolean }) {
-  const [draft, setDraft] = useState(r.notice?.body ?? '');
-  const demo = useDemo();
+/** 공지 보기(참여자, 종료된 모집의 담당자) */
+function NoticeView({ r, now }: { r: RecruitmentDetail; now: Date }) {
   return (
-    <Section
-      title="담당자 공지"
-      tone={editable ? 'host' : 'private'}
-      aside={r.notice ? <span className={s.stamp}>{whenLabel(r.notice.updatedAt)} 수정</span> : undefined}
-    >
-      {editable ? (
-        <div className={s.noticeEdit}>
-          <Field
-            label="참여자에게 보이는 공지"
-            multiline
-            rows={3}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="복귀 시간 변경이나 픽업 위치를 알려 주세요"
-            hint="참여자만 볼 수 있어요. 한 번에 하나의 공지만 유지돼요."
-          />
-          <Button size="sm" variant="secondary" onClick={() => demo.showToast('공지를 저장했어요 (프로토타입: 저장되지 않음)')}>
-            공지 저장
-          </Button>
-        </div>
-      ) : r.notice ? (
+    <Section title="담당자 공지" tone="private" aside={r.notice ? <span className={s.stamp}>{whenSeoul(r.notice.updatedAt, now)} 수정</span> : undefined}>
+      {r.notice ? (
         <p className={s.notice}>
           <Icon name="megaphone" size={18} />
           {r.notice.body}
@@ -388,248 +656,190 @@ function NoticeBlock({ r, editable }: { r: Recruitment; editable: boolean }) {
   );
 }
 
-function MyOrder({ order, locked }: { order: Order; locked: boolean }) {
-  return (
-    <Section
-      title="내 사전 주문"
-      tone="private"
-      aside={locked ? <Badge tone="neutral"><Icon name="lock" size={12} /> 마감으로 고정</Badge> : <Badge tone="mine">{cupsOf(order)}잔</Badge>}
-    >
-      <ul className={s.lines}>
-        {order.items.map((i) => (
-          <li key={i.id} className={s.line}>
-            <div>
-              <b>{i.menu}</b>
-              <span>{i.option || '옵션 없음'}</span>
-            </div>
-            <span className={s.qty}>{i.quantity}잔</span>
-          </li>
-        ))}
-      </ul>
-    </Section>
-  );
-}
+const NOTICE_MAX = 500;
 
-function MyResult({ r, order }: { r: Recruitment; order: Order }) {
-  const amount = order.requestedAmount ?? 0;
-  const anyBought = order.items.some((i) => (i.actualQuantity ?? 0) > 0);
+/** 담당자 공지 등록·수정(종료 전). 교체 방식이며 삭제는 없다 */
+function NoticeEditor({ r, now, onUpdated, onStale }: { r: RecruitmentDetail; now: Date; onUpdated: SectionProps['onUpdated']; onStale: () => void }) {
+  const [draft, setDraft] = useState(r.notice?.body ?? '');
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const inFlight = useRef(false);
+  const len = [...draft.trim()].length;
+
+  const save = async () => {
+    if (inFlight.current) return;
+    if (len === 0) return setError('공지 내용을 입력해 주세요');
+    if (len > NOTICE_MAX) return setError(`공지는 ${NOTICE_MAX}자까지 쓸 수 있어요`);
+    inFlight.current = true;
+    setSaving(true);
+    setError(null);
+    try {
+      onUpdated(await saveNotice(r.recruitmentId, draft), '공지를 저장했어요');
+    } catch (err) {
+      setError(errorMessage(err));
+      if (shouldReload(err)) onStale();
+    } finally {
+      inFlight.current = false;
+      setSaving(false);
+    }
+  };
+
   return (
-    <Section title="내 구매 결과" tone="private" aside={r.confirmedAt ? <span className={s.stamp}>{whenLabel(r.confirmedAt)} 확정</span> : undefined}>
-      <ul className={s.results}>
-        {order.items.map((i) => {
-          const res = resultOf(i);
-          return (
-            <li key={i.id} className={s.resultRow}>
-              <div className={s.resultMain}>
-                <div>
-                  <b>{i.menu}</b>
-                  <span>{i.option}</span>
-                </div>
-                <ResultMark result={res} />
-              </div>
-              <div className={s.compareQty}>
-                <span>주문 {i.quantity}잔</span>
-                <Icon name="chevron" size={14} />
-                <span className={s.actualQty}>실제 {i.actualQuantity ?? '–'}잔</span>
-              </div>
-              {i.shortReason && (
-                <p className={s.reason}>
-                  <span>사지 못한 이유</span>
-                  {i.shortReason}
-                </p>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      <div className={s.amount}>
-        <div>
-          <span className={s.amountLabel}>요청 금액</span>
-          <strong className={s.amountValue}>{won(amount)}</strong>
-        </div>
-        <p>
-          {anyBought
-            ? '실제로 산 음료의 할인 전 가격이에요. 송금은 미리 밖에서 담당자와 직접 해 주세요.'
-            : '산 음료가 없어 요청 금액이 0원으로 확정됐어요.'}
-        </p>
+    <Section title="담당자 공지" tone="host" aside={r.notice ? <span className={s.stamp}>{whenSeoul(r.notice.updatedAt, now)} 수정</span> : undefined}>
+      <div className={s.noticeEdit}>
+        <Field
+          label="참여자에게 보이는 공지"
+          multiline
+          rows={3}
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setError(null);
+          }}
+          placeholder="복귀 시간 변경이나 픽업 위치를 알려 주세요"
+          error={error ?? undefined}
+          hint={`참여자만 볼 수 있어요. 한 번에 하나의 공지만 유지돼요. ${len}/${NOTICE_MAX}`}
+        />
+        <Button size="sm" variant="secondary" onClick={() => void save()} disabled={saving} aria-busy={saving}>
+          {saving ? '저장하는 중…' : r.notice ? '공지 수정' : '공지 등록'}
+        </Button>
       </div>
-      <p className={s.usage}>
-        <Icon name="receipt" size={16} />
-        {USAGE_LABEL[r.analysisUsage ?? 'NO_RECEIPT']}
-      </p>
     </Section>
   );
 }
 
-function PickupInfo({ r }: { r: Recruitment }) {
-  const noDrinks = r.completionType === 'NO_DRINKS';
+/** 상태가 바뀌었거나 권한·계정이 달라졌을 수 있는 오류면 최신 상세를 다시 읽는다 */
+function shouldReload(err: unknown) {
+  if (isAccountChanged(err)) return true;
+  return err instanceof ApiError && (err.status === 409 || err.status === 403 || err.status === 404);
+}
+
+function PickupInfo({ r, now }: { r: RecruitmentDetail; now: Date }) {
   return (
     <Section title="픽업 정보" tone="private">
       <InfoRow icon="pin" label="장소">
         {r.pickupPlace}
       </InfoRow>
       <InfoRow icon="clock" label="복귀 예정">
-        {hm(r.returnAt)}
+        {whenSeoul(r.expectedReturnAt, now)}
       </InfoRow>
       <InfoRow icon="user" label="담당자">
-        {r.host.nickname}
+        {r.hostNickname}
       </InfoRow>
-      {!noDrinks && <p className={s.pickupHint}>픽업할 때 닉네임과 주문 내역으로 서로 확인해요.</p>}
+      <p className={s.pickupHint}>픽업할 때 닉네임과 주문 내역으로 서로 확인해요.</p>
     </Section>
   );
 }
 
-function CancelBlock({ r }: { r: Recruitment }) {
+function CancelBlock({ r, now }: { r: RecruitmentDetail; now: Date }) {
   return (
     <div className={s.terminal} data-tone="cancel">
       <div className={s.terminalHead}>
         <StatusChip status="CANCELLED" />
-        {r.cancelledAt && <span className={s.stamp}>{whenLabel(r.cancelledAt)}</span>}
+        {r.cancelledAt && <span className={s.stamp}>{whenSeoul(r.cancelledAt, now)}</span>}
       </div>
       <h2>모집이 취소됐어요</h2>
-      <blockquote className={s.quote}>
-        <span>담당자가 남긴 취소 사유</span>
-        {r.cancelReason}
-      </blockquote>
+      {r.cancelReason && (
+        <blockquote className={s.quote}>
+          <span>담당자가 남긴 취소 사유</span>
+          {r.cancelReason}
+        </blockquote>
+      )}
       <p className={s.muted}>요청 금액은 발생하지 않아요. 같은 카페 모집이 다시 올라오면 게시판에서 참여할 수 있어요.</p>
     </div>
   );
 }
 
-function CompletedBlock({ r, audience, orders }: { r: Recruitment; audience: 'host' | 'participant'; orders?: Order[] }) {
-  const noDrinks = r.completionType === 'NO_DRINKS';
-  const others = orders?.filter((o) => !o.isHost) ?? [];
+function CompletedBlock({ r, now }: { r: RecruitmentDetail; now: Date }) {
   return (
-    <div className={s.terminal} data-tone={noDrinks ? 'nodrinks' : 'done'}>
+    <div className={s.terminal} data-tone="done">
       <div className={s.terminalHead}>
-        <StatusChip status="COMPLETED" label={noDrinks ? '진행 종료' : '픽업 완료'} />
-        {r.completedAt && <span className={s.stamp}>{whenLabel(r.completedAt)}</span>}
+        <StatusChip status="COMPLETED" />
+        {r.completedAt && <span className={s.stamp}>{whenSeoul(r.completedAt, now)}</span>}
       </div>
-      {noDrinks ? (
-        <>
-          <h2>전달할 음료 없이 종료했어요</h2>
-          <p>
-            {audience === 'host'
-              ? `구매한 음료가 담당자 본인 것뿐이라 참여자 ${others.length}명에게 전달할 음료가 없었어요. 참여자의 구매 결과는 미구매, 요청 금액은 0원으로 확정됐어요.`
-              : '담당자가 참여자 주문을 구매하지 못해 전달할 음료가 없어요. 요청 금액은 0원이에요.'}
-          </p>
-          {audience === 'host' && (
-            <ul className={s.nodrinkList}>
-              {others.map((o) => (
-                <li key={o.member.id}>
-                  <span>{o.member.nickname}</span>
-                  <ResultMark result="NONE" compact />
-                  <span className={s.zero}>
-                    0원 <Badge tone="auto">자동</Badge>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </>
-      ) : (
-        <>
-          <h2>픽업이 끝났어요</h2>
-          <p>모든 음료를 전달하고 모집을 마쳤어요. 이 모집의 구매 결과와 요청 금액은 더 이상 바뀌지 않아요.</p>
-        </>
-      )}
+      <h2>진행을 마쳤어요</h2>
+      <p>이 모집의 구매 결과와 요청 금액은 더 이상 바뀌지 않아요.</p>
     </div>
   );
 }
 
-function HostConfirmed({ orders }: { orders: Order[] }) {
-  const others = orders.filter((o) => !o.isHost);
-  const total = others.reduce((sum, o) => sum + (o.requestedAmount ?? 0), 0);
-  return (
-    <Section title="확정된 구매 결과" tone="host" aside={<span className={s.stamp}>요청 합계 {won(total)}</span>}>
-      <ul className={s.confirmList}>
-        {orders.map((o) => (
-          <li key={o.member.id}>
-            <span className={s.who}>
-              {o.member.nickname}
-              {o.isHost && <Badge tone="mine">나</Badge>}
-            </span>
-            <span className={s.marks}>
-              {o.items.map((i) => (
-                <ResultMark key={i.id} result={resultOf(i)} compact />
-              ))}
-            </span>
-            <span className={s.amt}>{o.isHost ? '—' : won(o.requestedAmount ?? 0)}</span>
-          </li>
-        ))}
-      </ul>
-    </Section>
-  );
-}
+// ── 확인 시트 ─────────────────────────────────────
+const REASON_MAX = 200;
 
-function OrderBoard({ orders }: { orders: Order[] }) {
-  const [view, setView] = useState<'menu' | 'member'>('menu');
-  const menus = summarizeByMenu(orders);
-  const totalCups = orders.reduce((sum, o) => sum + cupsOf(o), 0);
-  return (
-    <Section
-      title="모인 주문"
-      tone="host"
-      aside={
-        <Segmented
-          size="sm"
-          label="주문 보기 방식"
-          value={view}
-          onChange={setView}
-          options={[
-            { value: 'menu', label: '메뉴별' },
-            { value: 'member', label: '참여자별' },
-          ]}
-        />
-      }
-      description={`참여자 ${orders.length}명, 모두 ${totalCups}잔. 표기가 다른 메뉴는 따로 합산돼요.`}
-    >
-      {view === 'menu' ? (
-        <ul className={s.lines}>
-          {menus.map((m) => (
-            <li key={m.key} className={s.line}>
-              <div>
-                <b>{m.menu}</b>
-                <span>
-                  {m.option || '옵션 없음'} <em>{m.members.join(', ')}</em>
-                </span>
-              </div>
-              <span className={s.qtyBig}>{m.quantity}</span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <ul className={s.members}>
-          {orders.map((o) => (
-            <li key={o.member.id}>
-              <p className={s.who}>
-                {o.member.nickname}
-                {o.isHost && <Badge tone="mine">나</Badge>}
-                <span className={s.whoCups}>{cupsOf(o)}잔</span>
-              </p>
-              <ul>
-                {o.items.map((i) => (
-                  <li key={i.id}>
-                    {i.menu} <span>{i.option}</span> <b>×{i.quantity}</b>
-                  </li>
-                ))}
-              </ul>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Section>
-  );
-}
-
-// ── 확인 시트들 (상태는 실제로 바뀌지 않음) ───────────────
-function ConfirmSheets({ kind, onClose, r, onDone }: { kind: SheetKind; onClose: () => void; r: Recruitment; onDone: () => void }) {
+function ActionSheets({
+  kind,
+  onClose,
+  r,
+  now,
+  onUpdated,
+  onStale,
+  onToast,
+  hostSheet,
+}: {
+  kind: ManagementSheet;
+  onClose: () => void;
+  r: RecruitmentDetail;
+  now: Date;
+  onUpdated: SectionProps['onUpdated'];
+  onStale: () => void;
+  onToast: (message: string) => void;
+  /** 담당자 구매 시트(확정 이후). 픽업 완료 문구에 쓴다 */
+  hostSheet: PurchaseSheet | undefined;
+}) {
+  const navigate = useNavigate();
   const [reason, setReason] = useState('');
-  const done = () => {
-    onDone();
+  const [backHm, setBackHm] = useState(hmSeoul(r.expectedReturnAt));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+
+  const close = () => {
+    if (busy) return;
+    setError(null);
     onClose();
   };
-  const content: Partial<Record<Exclude<SheetKind, null>, { title: string; body: ReactNode; cta: ReactNode }>> = {
+
+  /**
+   * 변경 요청 공통: 중복 제출을 막고, 실패는 시트 안에 보여 준다(성공으로 표시하지 않음).
+   * 응답이 모집 상세가 아닌 요청(픽업 완료)은 성공 뒤 상세를 다시 읽는다.
+   */
+  const run = async (action: () => Promise<RecruitmentDetail | void>, message: string, after?: () => void) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await action();
+      if (next) onUpdated(next, message);
+      else {
+        onStale();
+        onToast(message);
+      }
+      setReason('');
+      onClose();
+      after?.();
+    } catch (err) {
+      setError(errorMessage(err));
+      if (shouldReload(err)) onStale();
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  };
+
+  // 예상 복귀: 모집 중에는 마감 이후, 마감 후에는 현재 이후의 가장 가까운 HH:MM
+  const open = r.status === 'OPEN';
+  const returnAfter = open ? new Date(r.deadlineAt) : now;
+  const returnLimit = addHours(open ? r.deadlineAt : (r.closedAt ?? r.deadlineAt), 24);
+  const backAt = isHm(backHm) ? nextOccurrence(backHm, returnAfter) : null;
+  const backErr = !backAt
+    ? '시각을 입력해 주세요'
+    : backAt.getTime() > returnLimit.getTime()
+      ? `${whenSeoul(returnLimit, now)}까지만 정할 수 있어요`
+      : undefined;
+  const reasonLen = [...reason.trim()].length;
+
+  const content: Record<Exclude<ManagementSheet, null>, { title: string; body: ReactNode; cta: ReactNode }> = {
     close: {
       title: '지금 마감할까요?',
       body: (
@@ -638,35 +848,8 @@ function ConfirmSheets({ kind, onClose, r, onDone }: { kind: SheetKind; onClose:
         </p>
       ),
       cta: (
-        <Button block size="lg" onClick={done}>
-          마감하기
-        </Button>
-      ),
-    },
-    start: {
-      title: '구매를 시작할까요?',
-      body: <p className={s.sheetText}>카페에 도착했다면 구매를 시작하세요. 시작 후에는 구매 관리 화면에서 실제로 산 수량을 기록해요.</p>,
-      cta: (
-        <Button block size="lg" onClick={done}>
-          구매 시작
-        </Button>
-      ),
-    },
-    withdraw: {
-      title: '주문을 철회할까요?',
-      body: <p className={s.sheetText}>내 주문 품목이 모두 지워지고 참여가 철회돼요. 마감 전이고 정원이 남아 있으면 다시 참여할 수 있어요.</p>,
-      cta: (
-        <Button block size="lg" variant="danger" onClick={done}>
-          주문 철회
-        </Button>
-      ),
-    },
-    pickup: {
-      title: '픽업을 완료할까요?',
-      body: <p className={s.sheetText}>모든 참여자에게 음료를 전달했다면 완료하세요. 완료 후에는 공지와 구매 결과를 바꿀 수 없어요.</p>,
-      cta: (
-        <Button block size="lg" onClick={done}>
-          픽업 완료
+        <Button block size="lg" disabled={busy} aria-busy={busy} onClick={() => void run(() => closeRecruitment(r.recruitmentId), '모집을 마감했어요')}>
+          {busy ? '마감하는 중…' : '마감하기'}
         </Button>
       ),
     },
@@ -682,20 +865,104 @@ function ConfirmSheets({ kind, onClose, r, onDone }: { kind: SheetKind; onClose:
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             placeholder="예: 카페가 임시 휴무예요"
-            hint="필수 입력이에요. 참여자에게 그대로 보여요."
+            hint={`필수 입력이에요. 참여자에게 그대로 보여요. ${reasonLen}/${REASON_MAX}`}
+            error={reasonLen > REASON_MAX ? `취소 사유는 ${REASON_MAX}자까지 쓸 수 있어요` : undefined}
           />
         </div>
       ),
       cta: (
-        <Button block size="lg" variant="danger" disabled={!reason.trim()} onClick={done}>
-          모집 취소
+        <Button
+          block
+          size="lg"
+          variant="danger"
+          disabled={reasonLen === 0 || reasonLen > REASON_MAX || busy}
+          aria-busy={busy}
+          onClick={() => void run(() => cancelRecruitment(r.recruitmentId, reason), '모집을 취소했어요')}
+        >
+          {busy ? '취소하는 중…' : '모집 취소'}
+        </Button>
+      ),
+    },
+    return: {
+      title: '예상 복귀 시각을 바꿀까요?',
+      body: (
+        <div className={s.sheetStack}>
+          <p className={s.sheetText}>
+            {open
+              ? '마감 시각 이후, 마감부터 24시간 안으로 정할 수 있어요.'
+              : '지금 이후, 마감부터 24시간 안으로 정할 수 있어요. 늦어지는 이유는 공지로 알려 주세요.'}
+          </p>
+          <Field
+            label="예상 복귀"
+            type="time"
+            value={backHm}
+            onChange={(e) => setBackHm(e.target.value)}
+            error={backErr}
+            hint={backAt && !backErr ? `${whenSeoul(backAt, now)} 도착 예정` : undefined}
+          />
+        </div>
+      ),
+      cta: (
+        <Button
+          block
+          size="lg"
+          disabled={Boolean(backErr) || busy}
+          aria-busy={busy}
+          onClick={() => backAt && void run(() => changeExpectedReturn(r.recruitmentId, toSeoulIso(backAt)), '예상 복귀 시각을 바꿨어요')}
+        >
+          {busy ? '저장하는 중…' : '복귀 시각 저장'}
+        </Button>
+      ),
+    },
+    start: {
+      title: '구매를 시작할까요?',
+      body: (
+        <p className={s.sheetText}>
+          카페에 도착했다면 구매를 시작하세요. 시작한 뒤에는 구매 관리에서 실제로 산 수량과 요청 금액을 기록해요.
+        </p>
+      ),
+      cta: (
+        <Button block size="lg" disabled={busy} aria-busy={busy}
+          onClick={() => void run(() => startPurchase(r.recruitmentId), '구매를 시작했어요', () => navigate(`/r/${r.recruitmentId}/purchase`))}>
+          {busy ? '시작하는 중…' : '구매 시작'}
+        </Button>
+      ),
+    },
+    pickup: {
+      title: hostSheet?.nothingToDeliver ? '진행을 마칠까요?' : '픽업을 완료할까요?',
+      body: (
+        <p className={s.sheetText}>
+          {hostSheet?.nothingToDeliver
+            ? '다른 참여자에게 전달할 음료가 없어요. 진행을 마치면 모집이 완료돼요.'
+            : '모든 참여자에게 음료를 전달했다면 완료하세요. 완료한 뒤에는 되돌릴 수 없어요.'}
+        </p>
+      ),
+      cta: (
+        <Button block size="lg" disabled={busy} aria-busy={busy}
+          onClick={() => void run(async () => { await completePickup(r.recruitmentId); },
+            hostSheet?.nothingToDeliver ? '진행을 마쳤어요' : '픽업을 완료했어요')}>
+          {busy ? '처리하는 중…' : hostSheet?.nothingToDeliver ? '진행 종료' : '픽업 완료'}
         </Button>
       ),
     },
   };
-  const c = kind && kind !== 'order' ? content[kind] : undefined;
+  const c = kind ? content[kind] : undefined;
   return (
-    <Sheet open={Boolean(c)} onClose={onClose} title={c?.title ?? ''} footer={c?.cta}>
+    <Sheet
+      open={Boolean(c)}
+      onClose={close}
+      title={c?.title ?? ''}
+      footer={
+        <>
+          {error && (
+            <Callout tone="danger" icon="alert">
+              {error}
+            </Callout>
+          )}
+          {c?.cta}
+        </>
+      }
+    >
       {c?.body}
     </Sheet>
   );

@@ -23,6 +23,8 @@ final class RealCafeMenuData {
 
 	static final Path INITIAL_LOAD = DIR.resolve("changes").resolve("0001-initial-load.sql");
 
+	static final Path CUSTOM_OPTIONS = DIR.resolve("changes").resolve("0002-custom-options.sql");
+
 	static final Path SAMPLE = Path.of("sql", "sample-cafe-menu.sql");
 
 	static final Path CHECK = Path.of("sql", "check-cafe-menu.sql");

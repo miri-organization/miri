@@ -263,6 +263,7 @@ class RealCafeMenuDataTests {
 	}
 
 	// 매핑 파일(원본 ID ↔ DB ID)이 실제로 적재된 행과 원본 가격을 가리키는지 확인한다.
+	// 판매 조합(온도 × 사이즈)은 0001만 적재한 상태에서, 그룹·옵션 매핑은 모든 변경분(0002 추가 옵션 포함)을 적용한 뒤 확인한다.
 	@Test
 	void mappingFilesPointToLoadedRowsAndSourcePrices() throws Exception {
 		assertSucceeded(RealCafeMenuData.run(mysql, INITIAL_LOAD));
@@ -276,10 +277,6 @@ class RealCafeMenuDataTests {
 				"cafe_id", "name");
 		assertMappingRows("menu.csv", "menu_id", "SELECT category_id, name, base_price FROM menu WHERE id = ?",
 				"category_id", "name", "base_price");
-		assertMappingRows("menu_option_group.csv", "group_id", "SELECT menu_id, name FROM menu_option_group WHERE id = ?",
-				"menu_id", "name");
-		assertMappingRows("menu_option.csv", "option_id", "SELECT group_id, name, extra_price FROM menu_option WHERE id = ?",
-				"group_id", "name", "extra_price");
 		assertThat(mapping("menu.csv")).filteredOn(row -> !row.get("split_temperature").isEmpty())
 				.extracting(row -> row.get("source_menu_id")).hasSize(24)
 				.containsOnly(RealCafeMenuExpectation.SPLIT_MENUS.toArray(String[]::new));
@@ -293,6 +290,13 @@ class RealCafeMenuDataTests {
 		assertThat(combinations).filteredOn(row -> row.get("needs_reverification").equals("Y"))
 				.extracting(row -> row.get("source_price_id"))
 				.containsExactlyInAnyOrderElementsOf(expected.reverifyPriceIds);
+
+		assertSucceeded(RealCafeMenuData.run(mysql, RealCafeMenuData.CUSTOM_OPTIONS));
+		assertMappingRows("menu_option_group.csv", "group_id",
+				"SELECT menu_id, name, min_select, max_select, display_order FROM menu_option_group WHERE id = ?",
+				"menu_id", "name", "min_select", "max_select", "display_order");
+		assertMappingRows("menu_option.csv", "option_id", "SELECT group_id, name, extra_price FROM menu_option WHERE id = ?",
+				"group_id", "name", "extra_price");
 	}
 
 	// 매핑의 가격 값만 1원 바꿔도 위 검증이 잡아야 한다(Codex 실험 재현).

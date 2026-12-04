@@ -1,10 +1,10 @@
 package com.miri.backend.activity;
 
+import static com.miri.backend.ExpectedActorRequests.asActor;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.nullValue;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -28,19 +28,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.ResultMatcher;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import com.miri.backend.TestcontainersConfiguration;
-import com.miri.backend.global.security.MemberPrincipal;
 import com.miri.backend.participation.OrderTestData;
 import com.miri.backend.participation.dto.OrderRequest;
 import com.miri.backend.participation.service.ParticipationService;
@@ -264,7 +260,7 @@ class MyActivityApiTests {
 	// K1: 기본값은 참여한 모집의 진행 중이다.
 	@Test
 	void defaultsToJoinedOngoing() throws Exception {
-		mockMvc.perform(get("/api/members/me/recruitments").with(as(leeId))).andExpectAll(
+		mockMvc.perform(get("/api/members/me/recruitments").with(asActor(leeId))).andExpectAll(
 				jsonPath("$.relation").value("joined"),
 				jsonPath("$.bucket").value("ongoing"),
 				jsonPath("$.items.length()").value(3));
@@ -318,7 +314,7 @@ class MyActivityApiTests {
 	@ParameterizedTest
 	@CsvSource({ "relation, mine", "relation, HOSTED", "bucket, all", "page, -1", "size, 0", "size, 51", "page, x" })
 	void rejectsInvalidParameters(String name, String value) throws Exception {
-		mockMvc.perform(get("/api/members/me/recruitments").with(as(leeId)).param(name, value))
+		mockMvc.perform(get("/api/members/me/recruitments").with(asActor(leeId)).param(name, value))
 				.andExpectAll(error(400, "INVALID_INPUT"));
 	}
 
@@ -326,7 +322,7 @@ class MyActivityApiTests {
 	@ParameterizedTest
 	@MethodSource("blankParameters")
 	void rejectsBlankParameters(String name, String value) throws Exception {
-		mockMvc.perform(get("/api/members/me/recruitments").with(as(leeId)).param(name, value))
+		mockMvc.perform(get("/api/members/me/recruitments").with(asActor(leeId)).param(name, value))
 				.andExpectAll(error(400, "INVALID_INPUT"));
 	}
 
@@ -338,13 +334,13 @@ class MyActivityApiTests {
 	// 일부만 생략하면 생략한 파라미터에만 기본값을 쓴다.
 	@Test
 	void defaultsOnlyOmittedParameters() throws Exception {
-		mockMvc.perform(get("/api/members/me/recruitments").with(as(leeId)).param("size", "2")).andExpectAll(
+		mockMvc.perform(get("/api/members/me/recruitments").with(asActor(leeId)).param("size", "2")).andExpectAll(
 				jsonPath("$.relation").value("joined"),
 				jsonPath("$.bucket").value("ongoing"),
 				jsonPath("$.page").value(0),
 				jsonPath("$.size").value(2),
 				jsonPath("$.items.length()").value(2));
-		mockMvc.perform(get("/api/members/me/recruitments").with(as(kimId)).param("relation", "hosted"))
+		mockMvc.perform(get("/api/members/me/recruitments").with(asActor(kimId)).param("relation", "hosted"))
 				.andExpectAll(jsonPath("$.relation").value("hosted"), jsonPath("$.bucket").value("ongoing"),
 						jsonPath("$.size").value(20));
 	}
@@ -387,14 +383,8 @@ class MyActivityApiTests {
 	}
 
 	private static MockHttpServletRequestBuilder request(long memberId, String relation, String bucket) {
-		return get("/api/members/me/recruitments").with(as(memberId)).param("relation", relation).param("bucket", bucket);
+		return get("/api/members/me/recruitments").with(asActor(memberId)).param("relation", relation).param("bucket", bucket);
 	}
-
-	private static RequestPostProcessor as(long memberId) {
-		return authentication(UsernamePasswordAuthenticationToken.authenticated(new MemberPrincipal(memberId), null,
-				AuthorityUtils.createAuthorityList("ROLE_USER")));
-	}
-
 	private static ResultMatcher[] error(int status, String code) {
 		return new ResultMatcher[] {
 				status().is(status),

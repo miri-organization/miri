@@ -77,6 +77,35 @@ def split_menu_name(name, temperature):
     return f"{name} ({temperature})"
 
 
+# 추가 옵션(온도·사이즈 밖). 변경분 파일별 승인 범위(2026-12-04 사용자 승인). 바꾸면 README 2·10장도 고친다.
+#   - 원본 OptionGroup·Option 시트에 있는 그룹만 등록한다. 승인은 원본을 좁히기만 한다(메뉴 일부, 옵션 일부).
+#     그룹의 최소·최대 선택, 옵션의 이름·추가 가격·순서는 원본 값을 쓴다(옵션을 줄이면 최대 선택도 그 수로 줄인다).
+#   - 선택 그룹(최소 0)만 받는다. 고르지 않아도 되므로 기존 주문 품목과 기본 선택 조합이 그대로 유효하다.
+#   - 나눈 메뉴(SPLIT_MENUS)는 HOT·ICE 메뉴 모두에 붙인다(원본 그룹이 온도를 나누기 전 메뉴에 있다).
+#   - 이미 적용한 변경분의 범위는 고치지 않는다. 새 승인은 새 변경분 파일로 추가한다.
+# 항목: (그룹 이름, 원본 메뉴 ID 목록, 등록할 옵션 이름(None이면 원본 그룹의 옵션 전부))
+EXTRA_OPTION_CHANGES = OrderedDict([
+    ("0002-custom-options.sql", [
+        # 대표 커피 메뉴의 샷·시럽. 빽다방(2026-11-29)·메가(2026-11-27)는 팀원 매장 확인 금액,
+        # 스타벅스는 2024-08-02 가격 조정 공지(엑스트라 800원) 기준이다. 회원 무료 혜택은 반영하지 않는다(할인 미지원).
+        ("샷 추가", ["PK002", "PK004", "PK024", "PK027", "PK028",
+                    "MG002", "MG007", "MG008", "MG010", "MG011", "MG012",
+                    "SB015", "SB016", "SB017", "SB019", "SB020", "SB021"], None),
+        ("시럽 추가", ["PK002", "PK004", "PK024", "PK027", "PK028",
+                     "MG002", "MG007", "MG008", "MG010", "MG011", "MG012",
+                     "SB015", "SB016", "SB017", "SB019", "SB020", "SB021"], None),
+        # 우유 변경: 위 메뉴 중 원본 시트에 그룹이 있는 라떼만(빽다방·메가의 카페라떼, 바닐라라떼)
+        ("우유 변경", ["PK004", "PK024", "MG007", "MG010"], None),
+        # 스타벅스 원두: 가천대학교점 메뉴 목록(2026-11-27)에 메뉴별로 표시된 옵션. 나눈 메뉴, SB012, SB029는 제외
+        ("원두", ["SB001", "SB009", "SB010", "SB011", "SB013", "SB024", "SB025",
+                 "SB026", "SB027", "SB028", "SB041", "SB047"], None),
+        # SB023 커피 스타벅스 더블 샷은 메뉴 목록에 1/2디카페인만 있다
+        ("원두", ["SB023"], ["1/2디카페인"]),
+    ]),
+])
+EXTRA_PRICE_STATUS = "금액 확인"
+
+
 GROUP_TEMPERATURE = "온도"
 GROUP_SIZE = "사이즈"
 TEMPERATURES = ["HOT", "ICE"]
@@ -218,7 +247,75 @@ def build_catalog(menus, prices):
         key = (menu["cafe_id"], menu["category"])
         for split_temperature, name, part in variants:
             categories.setdefault(key, []).append(build_menu(menu, split_temperature, name, part))
+    attach_extra_groups(categories, menus)
     return categories
+
+
+def load_extra_source():
+    """원본 OptionGroup·Option 시트. (원본 메뉴 ID, 그룹 이름) → 그룹. 온도·사이즈는 MenuPrice에 있어 여기 없다."""
+    groups = OrderedDict()
+    by_id = {}
+    for row in read_csv("OptionGroup.csv"):
+        key = (row["menu_id"], row["group_name"])
+        if key in groups or row["option_group_id"] in by_id:
+            fail(f"원본 옵션 그룹 중복: {row}")
+        if not (row["min_select"].isdigit() and row["max_select"].isdigit()):
+            fail(f"원본 옵션 그룹의 선택 개수가 정수가 아니다: {row}")
+        group = {"min_select": int(row["min_select"]), "max_select": int(row["max_select"]), "options": []}
+        groups[key] = group
+        by_id[row["option_group_id"]] = group
+    for row in read_csv("Option.csv"):
+        group = by_id.get(row["option_group_id"]) or fail(f"없는 원본 그룹의 옵션: {row}")
+        if not (row["additional_price_krw"].isdigit() and row["display_order"].isdigit()):
+            fail(f"원본 옵션의 추가 가격·순서가 0 이상의 정수가 아니다: {row}")
+        group["options"].append({"name": row["option_name"], "extra_price": int(row["additional_price_krw"]),
+                                 "order": int(row["display_order"]), "status": row["status"]})
+    for group in groups.values():
+        group["options"].sort(key=lambda o: o["order"])
+    return groups
+
+
+def attach_extra_groups(categories, menus):
+    """승인한 추가 옵션 그룹을 메뉴의 extra_groups에 붙인다. 0001의 groups와 섞지 않는다(0001은 다시 만들어도 같아야 한다)."""
+    source = load_extra_source()
+    built = defaultdict(list)
+    for final_menus in categories.values():
+        for menu in final_menus:
+            menu["extra_groups"] = []
+            built[menu["source_menu_id"]].append(menu)
+    seen = set()
+    for change, entries in EXTRA_OPTION_CHANGES.items():
+        CHANGE_FILE.fullmatch(change) and change != INITIAL_LOAD_NAME or fail(f"추가 옵션 변경분 이름이 잘못되었다: {change}")
+        for group_name, menu_ids, option_names in entries:
+            if group_name in (GROUP_TEMPERATURE, GROUP_SIZE):
+                fail(f"온도·사이즈는 추가 옵션으로 등록하지 않는다: {group_name}")
+            for menu_id in menu_ids:
+                if menu_id not in menus or menu_id in EXCLUDED_MENUS:
+                    fail(f"추가 옵션을 붙일 메뉴가 원본에 없거나 제외 메뉴다: {menu_id}")
+                if (menu_id, group_name) in seen:
+                    fail(f"같은 메뉴에 같은 추가 옵션 그룹을 두 번 승인했다: {menu_id} {group_name}")
+                seen.add((menu_id, group_name))
+                group = source.get((menu_id, group_name)) or fail(
+                    f"원본 시트에 없는 추가 옵션 그룹이다(승인은 원본을 좁히기만 한다): {menu_id} {group_name}")
+                names = [o["name"] for o in group["options"]]
+                chosen = names if option_names is None else option_names
+                unknown = [n for n in chosen if n not in names]
+                if unknown or not chosen or len(set(chosen)) != len(chosen):
+                    fail(f"원본 그룹에 없는 옵션이거나 비어 있다: {menu_id} {group_name} {unknown or chosen}")
+                options = [o for o in group["options"] if o["name"] in chosen]
+                unconfirmed = [o["name"] for o in options if o["status"] != EXTRA_PRICE_STATUS]
+                if unconfirmed:
+                    fail(f"금액이 확인되지 않은 옵션이다: {menu_id} {group_name} {unconfirmed}")
+                if group["min_select"] != 0:
+                    fail(f"추가 옵션은 선택 그룹(최소 0)만 받는다: {menu_id} {group_name}")
+                max_select = min(group["max_select"], len(options))
+                if max_select < 1:
+                    fail(f"추가 옵션 그룹의 최대 선택이 1보다 작다: {menu_id} {group_name}")
+                for menu in built[menu_id]:
+                    menu["extra_groups"].append({
+                        "name": group_name, "change": change, "min_select": 0, "max_select": max_select,
+                        "options": [{"name": o["name"], "source": o["name"], "extra_price": o["extra_price"],
+                                     "is_default": False} for o in options]})
 
 
 def build_menu(menu, split_temperature, name, rows):
@@ -428,7 +525,8 @@ def assign_ids(categories, mappings):
                 rows["group"].append({"group_id": group_id, "menu_id": menu_id,
                                       "source_menu_id": menu["source_menu_id"],
                                       "split_temperature": menu["split_temperature"], "name": group["name"],
-                                      "min_select": 1, "max_select": 1, "display_order": group_order})
+                                      "min_select": 1, "max_select": 1, "display_order": group_order,
+                                      "change": None})
                 for option_order, option in enumerate(group["options"], start=1):
                     option_id = registry.get("option", key + (group["name"], option["name"]), cafe_id)
                     option["id"] = option_id
@@ -437,7 +535,33 @@ def assign_ids(categories, mappings):
                                            "split_temperature": menu["split_temperature"],
                                            "group_name": group["name"], "name": option["name"],
                                            "extra_price": option["extra_price"],
-                                           "is_default": option["is_default"], "display_order": option_order})
+                                           "is_default": option["is_default"], "display_order": option_order,
+                                           "change": None})
+    # 추가 옵션은 기본 행(0001)의 ID를 모두 준 뒤 변경분 순서대로 준다. 처음부터 만들어도(--init) 갱신과 같은 ID가 된다.
+    for change in EXTRA_OPTION_CHANGES:
+        for (source_cafe_id, _), menus in categories.items():
+            cafe_id = CAFES[source_cafe_id]["id"]
+            for menu in menus:
+                key = (menu["source_menu_id"], menu["split_temperature"])
+                for index, group in enumerate(menu["extra_groups"]):
+                    if group["change"] != change:
+                        continue
+                    group_order = len(menu["groups"]) + index + 1
+                    group_id = registry.get("group", key + (group["name"],), cafe_id)
+                    rows["group"].append({"group_id": group_id, "menu_id": menu["id"],
+                                          "source_menu_id": menu["source_menu_id"],
+                                          "split_temperature": menu["split_temperature"], "name": group["name"],
+                                          "min_select": group["min_select"], "max_select": group["max_select"],
+                                          "display_order": group_order, "change": change})
+                    for option_order, option in enumerate(group["options"], start=1):
+                        option_id = registry.get("option", key + (group["name"], option["name"]), cafe_id)
+                        rows["option"].append({"option_id": option_id, "group_id": group_id,
+                                               "source_menu_id": menu["source_menu_id"],
+                                               "split_temperature": menu["split_temperature"],
+                                               "group_name": group["name"], "name": option["name"],
+                                               "extra_price": option["extra_price"],
+                                               "is_default": option["is_default"], "display_order": option_order,
+                                               "change": change})
     registry.check_retired()
     return rows
 
@@ -568,6 +692,78 @@ def insert(table, columns, rows, comparisons):
             f"WHERE NOT EXISTS (\n  SELECT 1 FROM {table} t\n  WHERE {same});\n")
 
 
+# 같은 행인지 판단할 때 문자열은 바이트로 비교한다. 열의 Collation(utf8mb4_0900_ai_ci)으로 비교하면
+# 'ICE'와 'ice'처럼 표시값이 다른 행을 같은 행으로 보고 건너뛴다. NULL끼리는 <=>로 같은 값으로 본다.
+# 이름의 UNIQUE 충돌은 바꾸지 않은 DB 제약(열의 Collation)이 판단한다.
+STRING_COLUMNS = {"name", "address"}
+
+
+def same_row(columns):
+    return [f"CAST(t.{c} AS BINARY) <=> CAST(v.{c} AS BINARY)" if c in STRING_COLUMNS else f"t.{c} = v.{c}"
+            for c in columns]
+
+
+GROUP_COLUMNS = ["id", "menu_id", "name", "min_select", "max_select", "display_order"]
+OPTION_COLUMNS = ["id", "group_id", "name", "extra_price", "is_default", "display_order", "is_active"]
+
+
+def db_groups(rows):
+    return [{"id": r["group_id"], "menu_id": r["menu_id"], "name": r["name"], "min_select": r["min_select"],
+             "max_select": r["max_select"], "display_order": r["display_order"]} for r in rows]
+
+
+def db_options(rows):
+    return [{"id": r["option_id"], "group_id": r["group_id"], "name": r["name"], "extra_price": r["extra_price"],
+             "is_default": r["is_default"], "display_order": r["display_order"], "is_active": True} for r in rows]
+
+
+def base_rows(rows):
+    """0001에 들어가는 행(추가 옵션 제외)"""
+    return {kind: [r for r in items if r.get("change") is None] for kind, items in rows.items()}
+
+
+def extra_change_sql(change, rows):
+    """추가 옵션 변경분 SQL. EXTRA_OPTION_CHANGES의 한 파일에 속한 그룹·옵션만 넣는다."""
+    groups = [r for r in rows["group"] if r.get("change") == change]
+    options = [r for r in rows["option"] if r.get("change") == change]
+    names = ", ".join(OrderedDict.fromkeys(g["name"] for g in groups))
+    per_cafe = OrderedDict()
+    for g in groups:
+        cafe = CAFES[next(k for k, v in CAFES.items() if v["id"] == g["group_id"] // 10000)]["name"]
+        per_cafe.setdefault(cafe, [0, 0])[0] += 1
+    for o in options:
+        cafe = CAFES[next(k for k, v in CAFES.items() if v["id"] == o["option_id"] // 100000)]["name"]
+        per_cafe.setdefault(cafe, [0, 0])[1] += 1
+    counts = "\n".join(f"--   {cafe}: 그룹 {g}, 옵션 {o}" for cafe, (g, o) in per_cafe.items())
+    header = f"""-- 카페·메뉴 추가 옵션 등록 ({names})
+--
+-- 이 파일은 tools/generate.py가 승인 범위(EXTRA_OPTION_CHANGES)와 원본 시트로 만든다. 직접 고치지 않는다.
+-- 이 파일의 무결성은 changes/checksums.csv의 SHA-256으로 확인한다(python tools/generate.py --check).
+-- 방법과 근거: backend/sql/cafe-menu-data/README.md
+--
+-- 등록 수량: 옵션 그룹 {len(groups)}, 옵션 {len(options)} (모두 선택 그룹, 기본값 없음)
+{counts}
+--
+-- 0001-initial-load.sql을 적용한 DB에 적용한다. 기존 행(메뉴, 온도·사이즈 옵션, 주문 이력)은 바꾸지 않고
+-- 새 그룹·옵션만 추가한다. 0001이 없으면 메뉴 FK 오류로 중단되고 아무것도 반영되지 않는다.
+--
+-- 동작 (0001과 같다)
+--   - 전체를 하나의 트랜잭션으로 적재한다. 마지막 COMMIT 전에 오류가 나면 아무것도 반영되지 않는다.
+--   - 모든 컬럼이 같은 행이 이미 있으면 건너뛴다. 다시 실행해도 아무것도 바뀌지 않는다.
+--   - 같은 ID(PK)나 같은 이름(UNIQUE)을 가진 다른 행이 있으면 Duplicate entry 오류로 중단한다.
+--
+-- 반드시 오류에서 멈추는 방식으로 실행한다(mysql 클라이언트는 --force 없이, IDE는 "오류 시 중단").
+
+START TRANSACTION;
+
+"""
+    body = "\n".join([
+        insert("menu_option_group", GROUP_COLUMNS, db_groups(groups), same_row(GROUP_COLUMNS)),
+        insert("menu_option", OPTION_COLUMNS, db_options(options), same_row(OPTION_COLUMNS)),
+    ])
+    return header + body + "\nCOMMIT;\n"
+
+
 def initial_load_sql(rows, combination_count, source_sha256):
     def as_db(kind, renames):
         return [dict({new: row[old] for old, new in renames.items()}) for row in rows[kind]]
@@ -592,15 +788,7 @@ def initial_load_sql(rows, combination_count, source_sha256):
     for row in option:
         row["is_active"] = True
 
-    # 같은 행인지 판단할 때 문자열은 바이트로 비교한다. 열의 Collation(utf8mb4_0900_ai_ci)으로 비교하면
-    # 'ICE'와 'ice'처럼 표시값이 다른 행을 같은 행으로 보고 건너뛴다. NULL끼리는 <=>로 같은 값으로 본다.
-    # 이름의 UNIQUE 충돌은 바꾸지 않은 DB 제약(열의 Collation)이 판단한다.
-    strings = {"name", "address"}
-
-    def eq(columns):
-        return [f"CAST(t.{c} AS BINARY) <=> CAST(v.{c} AS BINARY)" if c in strings else f"t.{c} = v.{c}"
-                for c in columns]
-
+    eq = same_row
     header = f"""-- 카페·메뉴 실데이터 최초 등록 (지점 3곳)
 --
 -- 이 파일은 tools/generate.py가 만든다. 직접 고치지 않는다.
@@ -766,13 +954,17 @@ def outputs(mappings, cross_check):
     for kind, (file_name, columns) in MAPPING_FILES.items():
         files[os.path.join(MAPPING, file_name)] = csv_text(columns, rows[kind])
     files[os.path.join(MAPPING, SALE_COMBINATIONS[0])] = csv_text(SALE_COMBINATIONS[1], combinations)
-    initial_load = initial_load_sql(rows, len(combinations), source_sha256())
+    base = base_rows(rows)
+    initial_load = initial_load_sql(base, len(combinations), source_sha256())
+    extra_changes = OrderedDict((change, extra_change_sql(change, rows)) for change in EXTRA_OPTION_CHANGES)
     summary = {
         "cafe": len(rows["cafe"]), "category": len(rows["category"]), "menu": len(rows["menu"]),
-        "group": len(rows["group"]), "option": len(rows["option"]), "sale_combination": len(combinations),
+        "group": len(base["group"]), "option": len(base["option"]),
+        "extra_group": len(rows["group"]) - len(base["group"]), "extra_option": len(rows["option"]) - len(base["option"]),
+        "sale_combination": len(combinations),
         "needs_reverification": sum(1 for c in combinations if c["needs_reverification"] == "Y"),
     }
-    return files, initial_load, summary, rows
+    return files, initial_load, extra_changes, summary, rows
 
 
 def id_records(rows):
@@ -794,12 +986,15 @@ def run_init():
     if existing:
         fail(f"--init은 기존 산출물이 하나도 없을 때만 실행한다. 이미 있다: {existing}. "
              "기존 데이터를 갱신할 때는 옵션 없이 실행한다")
-    files, initial_load, summary, rows = outputs(None, cross_check=True)
+    files, initial_load, extra_changes, summary, rows = outputs(None, cross_check=True)
     print_summary(summary)
     files[INITIAL_LOAD] = initial_load
     entries = OrderedDict([(INITIAL_LOAD_NAME, {
         "sha256": hashlib.sha256(initial_load.encode("utf-8")).hexdigest(), "source_sha256": source_sha256()})])
     entries.update(id_records(rows))
+    for change, text in extra_changes.items():
+        files[os.path.join(CHANGES, change)] = text
+        entries[change] = {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(), "source_sha256": ""}
     files[CHECKSUMS] = checksums_text(entries)
     write_files(files)
 
@@ -810,7 +1005,7 @@ def run_update(check):
     same_source = entries[INITIAL_LOAD_NAME]["source_sha256"] == source_sha256()
     mappings = load_mappings()
     verify_mapping_records(entries, mappings)
-    files, initial_load, summary, rows = outputs(mappings, cross_check=same_source)
+    files, initial_load, extra_changes, summary, rows = outputs(mappings, cross_check=same_source)
     print_summary(summary)
     # 기존 'DB ID ↔ 원본 키'가 새 매핑에 모두 그대로 있어야 한다(새 항목 추가만 허용).
     for kind in MAPPING_FILES:
@@ -830,6 +1025,17 @@ def run_update(check):
     else:
         print("원본이 0001-initial-load.sql을 만든 원본과 다르다(정상적인 원본 버전 변경). "
               "0001은 그대로 두고 mapping만 다룬다")
+    for change, text in extra_changes.items():
+        path = os.path.join(CHANGES, change)
+        existing = read_text(path)
+        if existing is None:
+            if check:
+                fail(f"승인한 추가 옵션 변경분이 없다: changes/{change}. 갱신(옵션 없이 실행)으로 만든 뒤 검토하고 --register로 기록한다")
+            files[path] = text
+            print(f"추가 옵션 변경분을 만들었다: changes/{change}. 검토한 뒤 --register로 기록한다")
+        elif same_source and existing != text:
+            fail(f"다시 만든 changes/{change}가 저장소의 파일과 다르다. 적용한 변경분은 고치지 않는다. "
+                 "범위나 값을 바꾸려면 새 변경분으로 추가한다")
     if check:
         different = [os.path.relpath(p, ROOT) for p, text in files.items() if read_text(p) != text]
         if different:

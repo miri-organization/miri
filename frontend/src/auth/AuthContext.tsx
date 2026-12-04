@@ -1,0 +1,356 @@
+/**
+ * 로그인 상태. 회원 정보와 인증 확인 상태만 가진다(화면 데이터는 각 화면이 조회).
+ *
+ * - 앱 시작: `GET /api/members/me`로 restoring → authenticated / guest. 네트워크 실패는 error(재시도 가능)
+ * - 로그인: 폼 로그인 성공 → 세션 ID와 CSRF 토큰이 바뀌므로 토큰을 버리고 회원 정보를 다시 읽는다.
+ *   로그인 응답의 회원과 다시 읽은 회원이 다르면 성공으로 처리하지 않는다.
+ * - 로그아웃: 로그아웃을 시작한 회원의 세션일 때만 보낸다(공통 API 계층이 토큰 소유자로 확인). 204 후 회원과 토큰을 비운다.
+ * - 회원이 바뀔 때마다 인증 세대(generation)를 올린다. 이전 세대에서 시작한 요청의 응답(401, 세션 확인)은
+ *   현재 상태를 바꾸지 않는다. 탭으로 돌아오면 세션을 다시 확인해 만료·계정 전환을 반영한다.
+ */
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { fetchMe, login as apiLogin, logout as apiLogout, type Member } from '../api/auth';
+import { ApiError, clearCsrfToken, ensureCsrfToken, isAbortError, isAccountChanged, setAuthHooks, type ConfirmedActor } from '../api/client';
+import { useToast } from '../components/toast';
+
+export type AuthState =
+  | { status: 'restoring' }
+  | { status: 'authenticated'; member: Member }
+  | { status: 'guest' }
+  /** 현재 세션의 로그인 여부를 확인하지 못함 */
+  | { status: 'error' };
+
+/** 회원·인증 세대와 가장 최근 탭 복귀 확인에 묶인 조회 범위. */
+export type ConfirmedSession = ConfirmedActor;
+
+interface AuthContextValue {
+  state: AuthState;
+  member: Member | null;
+  generation: number;
+  session: ConfirmedSession | null;
+  login: (email: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
+  /** 로그인 상태를 다시 확인한다(확인 중 화면 표시) */
+  retry: () => void;
+  /** 공개 상세와 세션 확인 결과가 계속 어긋나면 현재 인증을 보류한다. */
+  markUnverified: (observed: AuthState) => void;
+  /**
+   * 화면을 유지한 채 서버 세션을 다시 확인한다. 회원이 바뀌었으면(만료·다른 탭 전환) 상태를 갱신하고 true.
+   * 서버 재시작·만료 뒤 공개 화면의 응답(viewerRole)과 셸이 어긋날 때, 보호 화면에 들어올 때 쓴다.
+   */
+  revalidate: () => Promise<boolean>;
+  /** 권한이 달라졌을 수 있을 때 회원별 화면을 가리고 세션을 다시 확인한다. */
+  verifySession: () => void;
+  /** 마지막 세션 확인이 `maxAgeMs`보다 오래됐는지 */
+  isStale: (maxAgeMs: number) => boolean;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+function memberIdOf(state: AuthState): number | null | undefined {
+  if (state.status === 'authenticated') return state.member.memberId;
+  if (state.status === 'guest') return null;
+  return undefined; // 아직 모름
+}
+
+function sameMember(a: Member, b: Member) {
+  return a.memberId === b.memberId && a.email === b.email && a.nickname === b.nickname && a.emailVerified === b.emailVerified;
+}
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const { showToast } = useToast();
+  const [state, setState] = useState<AuthState>({ status: 'restoring' });
+  const stateRef = useRef<AuthState>(state);
+  /** 인증 세대. 화면의 회원(비로그인·확인 전 포함)이 바뀔 때마다 증가한다. */
+  const generation = useRef(0);
+  /** 세션 확인 순번. 마지막에 시작한 확인만 반영한다. */
+  const seq = useRef(0);
+  const activeCheck = useRef<{ controller: AbortController; foreground: boolean } | null>(null);
+  const lastChecked = useRef(0);
+  // 객체를 교체해 같은 회원으로 확인된 뒤에도 재확인 전에 시작한 조회를 구별한다.
+  const [verification, setVerification] = useState({ pending: false });
+  const verificationRef = useRef(verification);
+  const actorRecoveries = useRef(new Set<string>());
+
+  const confirmedActor = useCallback((memberId: number | null | undefined, authGeneration: number, check: typeof verification): ConfirmedActor | null => {
+    if (check.pending || memberId === undefined) return null;
+    return {
+      memberId,
+      generation: authGeneration,
+      isCurrent: () => generation.current === authGeneration && memberIdOf(stateRef.current) === memberId
+        && verificationRef.current === check,
+    };
+  }, []);
+
+  const setSessionPending = useCallback((pending: boolean) => {
+    const current = verificationRef.current;
+    if (current.pending === pending) return;
+    const next = { pending };
+    verificationRef.current = next;
+    setVerification(next);
+  }, []);
+
+  const apply = useCallback((next: AuthState) => {
+    if (memberIdOf(next) !== memberIdOf(stateRef.current)) {
+      generation.current += 1;
+      // 저장된 토큰은 이전 회원의 세션 것이므로 버린다.
+      clearCsrfToken();
+    }
+    stateRef.current = next;
+    setState(next);
+    if (next.status !== 'restoring') setSessionPending(false);
+  }, [setSessionPending]);
+
+  /** 진행 중인 세션 확인을 무효화하고 새 순번을 받는다 */
+  const begin = useCallback(() => {
+    activeCheck.current?.controller.abort();
+    activeCheck.current = null;
+    seq.current += 1;
+    return seq.current;
+  }, []);
+
+  /** 서버가 알려 준 세션 회원을 반영한다. 알고 있던 회원과 다르면 알린다. */
+  const applyServerMember = useCallback(
+    (me: Member | null) => {
+      lastChecked.current = Date.now();
+      const prev = stateRef.current;
+      const prevId = memberIdOf(prev);
+      const nextId = me ? me.memberId : null;
+      if (prevId !== undefined && prevId !== nextId) {
+        showToast(nextId === null ? '로그인이 만료됐어요. 다시 로그인해 주세요.' : '로그인한 계정이 바뀌어 화면을 새로 고쳤어요.');
+      }
+      if (me === null) {
+        if (prev.status !== 'guest') apply({ status: 'guest' });
+      } else if (!(prev.status === 'authenticated' && sameMember(prev.member, me))) {
+        apply({ status: 'authenticated', member: me });
+      }
+    },
+    [apply, showToast],
+  );
+
+  /** 세션을 확인한다. 회원이 바뀌었으면 true(실패·중단·지난 응답은 false) */
+  const check = useCallback(
+    async (mode: 'initial' | 'background' | 'foreground'): Promise<boolean> => {
+      if (mode === 'background' && verificationRef.current.pending) return false;
+      const id = begin();
+      const controller = new AbortController();
+      activeCheck.current = { controller, foreground: mode === 'foreground' };
+      if (mode === 'initial') apply({ status: 'restoring' });
+      if (mode === 'foreground') setSessionPending(true);
+      const gen = generation.current;
+      // 확인 중에 다른 확인이 시작됐거나 회원이 바뀌었으면 이 응답은 이미 지난 정보다.
+      const current = () => id === seq.current && gen === generation.current;
+      try {
+        const me = await fetchMe(controller.signal);
+        if (!current()) return false;
+        applyServerMember(me);
+        return generation.current !== gen;
+      } catch (error) {
+        if (isAbortError(error) || !current()) return false;
+        // 백그라운드 확인 실패는 현재 상태를 유지한다(다음 요청에서 다시 판단).
+        if (mode !== 'background') apply({ status: 'error' });
+        return false;
+      } finally {
+        if (activeCheck.current?.controller === controller) activeCheck.current = null;
+        if (mode !== 'background' && id === seq.current) setSessionPending(false);
+      }
+    },
+    [apply, applyServerMember, begin, setSessionPending],
+  );
+
+  const login = useCallback(
+    async (email: string, password: string) => {
+      const result = await apiLogin(email, password);
+      // 로그인 성공 시 서버가 세션 ID와 CSRF 토큰을 바꾼다. 이전 토큰을 버리고 새 세션 기준으로 다시 읽는다.
+      begin();
+      clearCsrfToken();
+      let me: Member | null;
+      try {
+        me = await fetchMe();
+      } catch (error) {
+        begin();
+        apply({ status: 'error' });
+        throw error;
+      }
+      // 사용자가 직접 한 로그인이 가장 최근 의도다. 그사이 시작된 확인 응답이 덮지 못하게 한다.
+      begin();
+      if (!me || me.memberId !== result.memberId) {
+        // 로그인 직후 다른 탭에서 세션이 바뀐 경우. 서버의 실제 상태를 보여 주되 로그인 성공으로 처리하지 않는다.
+        applyServerMember(me);
+        throw new ApiError(
+          0,
+          'ACCOUNT_CHANGED',
+          me ? '로그인한 계정과 현재 세션의 계정이 달라요. 로그인 상태를 확인해 주세요.' : '로그인 상태를 확인하지 못했어요. 다시 로그인해 주세요.',
+        );
+      }
+      lastChecked.current = Date.now();
+      actorRecoveries.current.clear();
+      apply({ status: 'authenticated', member: me });
+      // 다음 변경 요청을 위해 새 세션의 토큰을 미리 받는다. 실패하면 그 요청에서 다시 받는다.
+      ensureCsrfToken().catch(() => undefined);
+    },
+    [apply, applyServerMember, begin],
+  );
+
+  const logout = useCallback(async () => {
+    const expected = memberIdOf(stateRef.current) ?? null;
+    try {
+      await apiLogout();
+    } catch (error) {
+      // 공통 계층의 인증 실패 규칙(client.ts)에 따라 처리한다.
+      // - UNAUTHENTICATED: 세션이 이미 끝났다 → 로그아웃된 상태로 정리
+      // - ACCOUNT_CHANGED: 다른 계정의 세션이므로 로그아웃하지 않았다(로그인 상태는 이미 갱신됨)
+      // - INVALID_CSRF_TOKEN 등: 일반 실패 → 그대로 알린다
+      const ended =
+        error instanceof ApiError &&
+        (error.code === 'UNAUTHENTICATED' || (isAccountChanged(error) && memberIdOf(stateRef.current) === null));
+      if (!ended) {
+        if (isAccountChanged(error) && memberIdOf(stateRef.current) !== expected) {
+          throw new ApiError(0, 'ACCOUNT_CHANGED', '다른 계정으로 로그인되어 있어 로그아웃하지 않았어요. 화면을 새로 고쳤어요.', null, error);
+        }
+        throw error;
+      }
+    }
+    begin();
+    lastChecked.current = Date.now();
+    actorRecoveries.current.clear();
+    apply({ status: 'guest' });
+  }, [apply, begin]);
+
+  const retry = useCallback(() => {
+    actorRecoveries.current.clear();
+    void check('initial');
+  }, [check]);
+
+  const markUnverified = useCallback((observed: AuthState) => {
+    if (stateRef.current !== observed) return;
+    begin();
+    apply({ status: 'error' });
+  }, [apply, begin]);
+
+  const revalidate = useCallback(async () => {
+    const status = stateRef.current.status;
+    if (status === 'restoring' || status === 'error') return false;
+    return check('background');
+  }, [check]);
+
+  const verifySession = useCallback(() => {
+    const status = stateRef.current.status;
+    if ((status === 'guest' || status === 'authenticated') && !activeCheck.current?.foreground) void check('foreground');
+  }, [check]);
+
+  const isStale = useCallback((maxAgeMs: number) => Date.now() - lastChecked.current > maxAgeMs, []);
+
+  // 공통 API 계층에 현재 로그인 상태와 세션 확인 결과를 연결한다.
+  useEffect(() => {
+    setAuthHooks({
+      snapshot: () => ({ memberId: memberIdOf(stateRef.current) ?? null, generation: generation.current }),
+      confirmedActor: () => confirmedActor(memberIdOf(stateRef.current), generation.current, verificationRef.current),
+      onActorRejected: (actor, request, reason) => {
+        if (!actor.isCurrent()) return;
+        if (reason === 'unverified' || actorRecoveries.current.has(request)) {
+          begin();
+          apply({ status: 'error' });
+          return;
+        }
+        // 같은 API에서 일치가 확인될 때까지 자동 복구는 1회만 한다.
+        actorRecoveries.current.add(request);
+        void check('initial');
+      },
+      onActorVerified: (actor, request) => {
+        if (actor.isCurrent()) actorRecoveries.current.delete(request);
+      },
+      onSessionObserved: (member, gen) => {
+        // 이전 세대에서 시작한 요청의 응답(늦은 401 등)은 현재 회원을 바꾸지 않는다.
+        // 확인 실패 상태는 명시적인 재확인 또는 로그인으로 복구한다.
+        if (gen !== generation.current || verificationRef.current.pending || stateRef.current.status === 'error') return;
+        applyServerMember(member);
+      },
+      revalidate: () => {
+        void revalidate();
+      },
+    });
+    return () => setAuthHooks(null);
+  }, [apply, applyServerMember, begin, check, confirmedActor, revalidate]);
+
+  // 새로고침·첫 진입 시 세션 복원
+  useEffect(() => {
+    void check('initial');
+    return () => activeCheck.current?.controller.abort();
+  }, [check]);
+
+  // 다른 탭에서 로그아웃·계정 전환했거나 세션이 만료됐는지 탭 복귀 때 확인한다.
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        verifySession();
+      } else if (memberIdOf(stateRef.current) !== undefined) {
+        begin();
+        setSessionPending(true);
+      }
+    };
+    const onFocus = (event: FocusEvent) => {
+      if (event.target === window && event.isTrusted && document.visibilityState === 'visible') verifySession();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    // 다른 브라우저 창에서 돌아온 경우에도 화면의 focus 재조회보다 먼저 세션을 확인한다.
+    window.addEventListener('focus', onFocus, true);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus, true);
+    };
+  }, [begin, setSessionPending, verifySession]);
+
+  const memberId = memberIdOf(state);
+  const authGeneration = generation.current;
+  const session = useMemo(() => confirmedActor(memberId, authGeneration, verification),
+    [authGeneration, confirmedActor, memberId, verification]);
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      state,
+      member: state.status === 'authenticated' ? state.member : null,
+      generation: authGeneration,
+      session,
+      login,
+      logout,
+      retry,
+      markUnverified,
+      revalidate,
+      verifySession,
+      isStale,
+    }),
+    [state, authGeneration, session, login, logout, retry, markUnverified, revalidate, verifySession, isStale],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth() {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used within AuthProvider');
+  return ctx;
+}
+
+/**
+ * 로그인 후 돌아갈 경로. 같은 출처의 앱 경로만 허용하고 인증 화면은 제외한다.
+ * 정규화한 최종 값도 다시 검사한다(`/a/..//host`처럼 정규화 뒤 `//host`가 되는 입력).
+ * 신뢰할 수 없으면 null이며, 호출한 쪽은 게시판으로 보낸다.
+ */
+export function safeNextPath(value: string | null | undefined): string | null {
+  if (!value || !value.startsWith('/') || value.startsWith('//') || value.startsWith('/\\')) return null;
+  try {
+    const origin = window.location.origin;
+    const url = new URL(value, origin);
+    if (url.origin !== origin) return null;
+    // 경로 앞의 연속된 슬래시는 하나로 합친다. `//host`는 다른 출처로 해석되므로 그대로 두지 않는다.
+    const pathname = url.pathname.replace(/^\/{2,}/, '/');
+    if (pathname === '/login' || pathname === '/signup') return null;
+    const result = `${pathname}${url.search}${url.hash}`;
+    // 최종 값이 같은 출처의 루트 절대경로로 해석되는지 확인한다.
+    if (!result.startsWith('/') || result.startsWith('//') || new URL(result, origin).origin !== origin) return null;
+    return result;
+  } catch {
+    return null;
+  }
+}

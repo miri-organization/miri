@@ -1,10 +1,11 @@
 package com.miri.backend.participation;
 
+import static com.miri.backend.ExpectedActorRequests.asActor;
+import static com.miri.backend.ExpectedActorRequests.authenticatedMember;
 import static com.miri.backend.participation.OrderTestData.item;
 import static com.miri.backend.participation.OrderTestData.order;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -29,20 +30,16 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.ResultMatcher;
-import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import com.jayway.jsonpath.JsonPath;
 import com.miri.backend.TestcontainersConfiguration;
 import com.miri.backend.cafe.CafeMenuFixture;
-import com.miri.backend.global.security.MemberPrincipal;
 import com.miri.backend.recruitment.RecruitmentFixture;
 import com.miri.backend.recruitment.SharedClock;
 import com.miri.backend.recruitment.SqlCapture;
@@ -343,7 +340,7 @@ class ParticipationApiTests {
 	@Test
 	void rejectsChangesAfterCancel() throws Exception {
 		putOrder(leeId, order(item(101, 1))).andExpect(status().isOk());
-		mockMvc.perform(post("/api/recruitments/" + recruitmentId + "/cancel").with(as(kimId)).with(csrf())
+		mockMvc.perform(post("/api/recruitments/" + recruitmentId + "/cancel").with(asActor(kimId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"사유\"}")).andExpect(status().isOk());
 
 		putOrder(leeId, order(item(101, 2))).andExpectAll(error(409, "RECRUITMENT_NOT_OPEN"));
@@ -395,10 +392,10 @@ class ParticipationApiTests {
 	void requiresLoginAndExistingRecruitment() throws Exception {
 		mockMvc.perform(put(path(recruitmentId)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
 				.content(order(item(101, 1)))).andExpectAll(error(401, "UNAUTHENTICATED"));
-		mockMvc.perform(put(path(recruitmentId)).with(as(leeId)).contentType(MediaType.APPLICATION_JSON)
+		mockMvc.perform(put(path(recruitmentId)).with(authenticatedMember(leeId)).contentType(MediaType.APPLICATION_JSON)
 				.content(order(item(101, 1)))).andExpectAll(error(403, "INVALID_CSRF_TOKEN"));
 		mockMvc.perform(delete(path(recruitmentId)).with(csrf())).andExpectAll(error(401, "UNAUTHENTICATED"));
-		mockMvc.perform(put(path(999999)).with(as(leeId)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+		mockMvc.perform(put(path(999999)).with(asActor(leeId)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
 				.content(order(item(101, 1)))).andExpectAll(error(404, "RECRUITMENT_NOT_FOUND"));
 
 		assertNoParticipation();
@@ -408,7 +405,7 @@ class ParticipationApiTests {
 	void showsParticipantRoleAndCancelReason() throws Exception {
 		putOrder(kimId, order(item(101, 1))).andExpect(status().isOk());
 		putOrder(leeId, order(item(101, 1))).andExpect(status().isOk());
-		mockMvc.perform(post("/api/recruitments/" + recruitmentId + "/cancel").with(as(kimId)).with(csrf())
+		mockMvc.perform(post("/api/recruitments/" + recruitmentId + "/cancel").with(asActor(kimId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"카페 휴무\"}")).andExpect(status().isOk());
 
 		detail(kimId).andExpectAll(jsonPath("$.viewerRole").value("HOST"), jsonPath("$.cancelReason").value("카페 휴무"));
@@ -437,23 +434,23 @@ class ParticipationApiTests {
 	}
 
 	private ResultActions putOrder(long memberId, String body) throws Exception {
-		return mockMvc.perform(put(path(recruitmentId)).with(as(memberId)).with(csrf())
+		return mockMvc.perform(put(path(recruitmentId)).with(asActor(memberId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(body));
 	}
 
 	private ResultActions withdraw(long memberId) throws Exception {
-		return mockMvc.perform(delete(path(recruitmentId)).with(as(memberId)).with(csrf()));
+		return mockMvc.perform(delete(path(recruitmentId)).with(asActor(memberId)).with(csrf()));
 	}
 
 	private ResultActions detail(long memberId) throws Exception {
-		return mockMvc.perform(get("/api/recruitments/" + recruitmentId).with(as(memberId)));
+		return mockMvc.perform(get("/api/recruitments/" + recruitmentId).with(asActor(memberId)));
 	}
 
 	private ResultActions updateRecruitment(String place, OffsetDateTime deadline, long cafeId, int max)
 			throws Exception {
 		String body = "{\"title\":\"제목\",\"cafeId\":%d,\"pickupPlace\":\"%s\",\"deadlineAt\":\"%s\",\"expectedReturnAt\":\"%s\",\"maxQuantity\":%d}"
 				.formatted(cafeId, place, deadline, deadline.plusMinutes(30), max);
-		return mockMvc.perform(put("/api/recruitments/" + recruitmentId).with(as(kimId)).with(csrf())
+		return mockMvc.perform(put("/api/recruitments/" + recruitmentId).with(asActor(kimId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(body));
 	}
 
@@ -469,12 +466,6 @@ class ParticipationApiTests {
 	private static RecruitmentRequest request(String place, OffsetDateTime deadline, long cafeId, int max) {
 		return new RecruitmentRequest("제목", cafeId, place, deadline, deadline.plusMinutes(30), max);
 	}
-
-	private static RequestPostProcessor as(long memberId) {
-		return authentication(UsernamePasswordAuthenticationToken.authenticated(new MemberPrincipal(memberId), null,
-				AuthorityUtils.createAuthorityList("ROLE_USER")));
-	}
-
 	private Map<String, Object> itemRow() {
 		return jdbcTemplate.queryForMap("SELECT id, quantity, unit_price, updated_at FROM order_item");
 	}

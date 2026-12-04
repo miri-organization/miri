@@ -1,0 +1,132 @@
+/** 구매·픽업 API. 계약은 docs/policies/purchase-policy.md 3~9장 */
+import type { PurchaseResult, RecruitmentStatus } from '../domain/types';
+import { apiRequest } from './client';
+import type { RecruitmentDetail } from './recruitments';
+
+/** 서버의 품목 구매 결과. `actualQuantity: null`은 미확인, 0은 미구매 */
+export type ApiPurchaseResult = 'UNCONFIRMED' | 'PURCHASED' | 'PARTIAL' | 'NOT_PURCHASED';
+
+/** 남은 구매 확정 조건. 순서가 서버의 확정 검사 순서다 */
+export type ConfirmBlocker =
+  | 'ACTUAL_QUANTITY_UNCONFIRMED'
+  | 'SHORTAGE_REASON_MISSING'
+  | 'NOTHING_PURCHASED'
+  | 'REQUESTED_AMOUNT_MISSING'
+  | 'AMOUNT_RECHECK_REQUIRED';
+
+export interface PurchaseSheetItem {
+  orderItemId: number;
+  menuId: number;
+  menuName: string;
+  options: { optionId: number; groupName: string; optionName: string; extraPrice: number }[];
+  unitPrice: number;
+  quantity: number;
+  actualQuantity: number | null;
+  shortageReason: string | null;
+  result: ApiPurchaseResult;
+}
+
+export interface PurchaseSheetParticipant {
+  participationId: number;
+  nickname: string;
+  host: boolean;
+  items: PurchaseSheetItem[];
+  /** 담당자는 항상 null. 자동 0원은 0 */
+  requestedAmount: number | null;
+  autoZeroAmount: boolean;
+  amountRecheckRequired: boolean;
+  /** 기록된 실제 수량 × 한 잔 가격의 합(참고값, 저장하지 않음) */
+  referenceAmount: number;
+}
+
+/** 담당자 구매 시트 */
+export interface PurchaseSheet {
+  recruitmentId: number;
+  status: RecruitmentStatus;
+  participants: PurchaseSheetParticipant[];
+  totalQuantity: number;
+  totalActualQuantity: number;
+  /** PURCHASING일 때만 값이 있다 */
+  blockers: ConfirmBlocker[];
+  /** 확정 이후 담당자 외 실제 수량 합이 0이면 true */
+  nothingToDeliver: boolean;
+}
+
+export interface PurchaseItemInput {
+  orderItemId: number;
+  actualQuantity: number;
+  shortageReason: string | null;
+}
+
+export interface PurchaseAmountInput {
+  participationId: number;
+  requestedAmount: number;
+}
+
+/** 참여자 본인의 구매 결과(내 주문 응답의 `purchase`). 확정 이후에만 값이 있다 */
+export interface MyPurchase {
+  items: { orderItemId: number; actualQuantity: number | null; shortageReason: string | null; result: ApiPurchaseResult }[];
+  totalActualQuantity: number;
+  /** 담당자 본인은 null */
+  requestedAmount: number | null;
+}
+
+/** 요청 금액 상한(원) */
+export const MAX_REQUESTED_AMOUNT = 1_000_000;
+/** 미구매 사유 최대 길이(공백 제거 후) */
+export const SHORTAGE_REASON_MAX = 100;
+
+const base = (id: number) => `/recruitments/${id}`;
+
+export function startPurchase(id: number) {
+  return apiRequest<RecruitmentDetail>(`${base(id)}/purchase/start`, { method: 'POST' });
+}
+
+export function fetchPurchaseSheet(id: number, signal?: AbortSignal) {
+  return apiRequest<PurchaseSheet>(`${base(id)}/purchase`, { signal });
+}
+
+export function recordPurchaseItems(id: number, items: PurchaseItemInput[]) {
+  return apiRequest<PurchaseSheet>(`${base(id)}/purchase/items`, { method: 'PATCH', json: { items } });
+}
+
+export function applyAllPurchased(id: number, overwrite: boolean) {
+  return apiRequest<PurchaseSheet>(`${base(id)}/purchase/apply-all`, { method: 'POST', json: { overwrite } });
+}
+
+export function savePurchaseAmounts(id: number, amounts: PurchaseAmountInput[]) {
+  return apiRequest<PurchaseSheet>(`${base(id)}/purchase/amounts`, { method: 'PATCH', json: { amounts } });
+}
+
+export function confirmPurchase(id: number) {
+  return apiRequest<PurchaseSheet>(`${base(id)}/purchase/confirm`, { method: 'POST' });
+}
+
+/** 픽업 완료와 전달할 음료 없는 진행 종료는 같은 API다 */
+export function completePickup(id: number) {
+  return apiRequest<PurchaseSheet>(`${base(id)}/complete`, { method: 'POST' });
+}
+
+/** 서버 결과를 기존 화면 표시용 결과(컵 모양·라벨)로 바꾼다 */
+export function resultMark(result: ApiPurchaseResult): PurchaseResult {
+  switch (result) {
+    case 'PURCHASED':
+      return 'FULL';
+    case 'NOT_PURCHASED':
+      return 'NONE';
+    default:
+      return result;
+  }
+}
+
+/** 미구매 사유 검사(서버 규칙과 같음: 줄바꿈·제어 문자 불가, 공백 제거 후 1~100자). 빈 값은 사유 없음 */
+export function shortageReasonError(value: string): string | undefined {
+  if (LINE_BREAK.test(value)) return '줄바꿈 없이 입력해 주세요';
+  if (CONTROL.test(value)) return '사용할 수 없는 문자가 있어요';
+  if ([...value.trim()].length > SHORTAGE_REASON_MAX) return `${SHORTAGE_REASON_MAX}자까지 쓸 수 있어요`;
+  return undefined;
+}
+
+/** LF·CR과 유니코드 줄 구분자(U+2028, U+2029) */
+const LINE_BREAK = new RegExp('[\r\n\u2028\u2029]');
+const CONTROL = new RegExp('[\u0000-\u001f\u007f]');

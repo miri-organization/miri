@@ -28,9 +28,17 @@
   color: var(--text-secondary);
   white-space: nowrap;
 }
-.leftSoon {
-  color: var(--attention-fg);
+/* 남은 시간 강조(PR #8): 20분 이하 붉은 글씨, 10분 이하 추가 강조 */
+.leftWarn {
+  color: #dc2626;
+  font-size: var(--fs-15);
   font-weight: var(--fw-semibold);
+}
+.leftUrgent {
+  color: #b91c1c;
+  font-size: var(--fs-16);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--ls-tight);
 }
 .title {
   font-size: var(--fs-18);

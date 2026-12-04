@@ -1,10 +1,12 @@
 package com.miri.backend.recruitment;
 
+import static com.miri.backend.ExpectedActorRequests.asActor;
+import static com.miri.backend.ExpectedActorRequests.authenticatedMember;
+import static com.miri.backend.ExpectedActorRequests.expectActor;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.nullValue;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -30,19 +32,15 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultMatcher;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import com.jayway.jsonpath.JsonPath;
 import com.miri.backend.TestcontainersConfiguration;
-import com.miri.backend.global.security.MemberPrincipal;
 
 import jakarta.persistence.EntityManagerFactory;
 
@@ -108,7 +106,7 @@ class RecruitmentApiTests {
 
 	@Test
 	void createsRecruitmentAsHost() throws Exception {
-		mockMvc.perform(post(BASE).with(as(kimId)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+		mockMvc.perform(post(BASE).with(asActor(kimId)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
 				.content(body("  세미나 끝나고 커피  ", 1, " AI공학관 2층 ", DEADLINE, RETURN, 6)))
 				.andExpectAll(
 						status().isCreated(),
@@ -143,7 +141,7 @@ class RecruitmentApiTests {
 	void requiresLoginAndCsrfToCreate() throws Exception {
 		mockMvc.perform(post(BASE).with(csrf()).contentType(MediaType.APPLICATION_JSON)
 				.content(body("제목", 1, "장소", DEADLINE, RETURN, 6))).andExpectAll(error(401, "UNAUTHENTICATED"));
-		mockMvc.perform(post(BASE).with(as(kimId)).contentType(MediaType.APPLICATION_JSON)
+		mockMvc.perform(post(BASE).with(authenticatedMember(kimId)).contentType(MediaType.APPLICATION_JSON)
 				.content(body("제목", 1, "장소", DEADLINE, RETURN, 6))).andExpectAll(error(403, "INVALID_CSRF_TOKEN"));
 
 		assertThat(count()).isZero();
@@ -164,7 +162,7 @@ class RecruitmentApiTests {
 			"{\"title\":\"제목\",\"cafeId\":2,\"pickupPlace\":\"장소\",\"deadlineAt\":\"2026-12-01T14:30:00+09:00\",\"expectedReturnAt\":\"2026-12-01T15:00:00+09:00\",\"maxQuantity\":6} | INVALID_CAFE",
 			"{\"title\":\"제목\",\"cafeId\":999,\"pickupPlace\":\"장소\",\"deadlineAt\":\"2026-12-01T14:30:00+09:00\",\"expectedReturnAt\":\"2026-12-01T15:00:00+09:00\",\"maxQuantity\":6} | INVALID_CAFE" })
 	void rejectsInvalidCreateInput(String body, String code) throws Exception {
-		mockMvc.perform(post(BASE).with(as(kimId)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
+		mockMvc.perform(post(BASE).with(asActor(kimId)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
 				.andExpectAll(error(400, code));
 
 		assertThat(count()).isZero();
@@ -178,7 +176,7 @@ class RecruitmentApiTests {
 			"deadlineAt | 1796103000", "deadlineAt | 1796103000.5", "deadlineAt | \"2026-12-01T14:30:00\"",
 			"deadlineAt | \"2026-12-01\"", "expectedReturnAt | 1796104800", "expectedReturnAt | \"2026-12-01T15:00:00\"" })
 	void rejectsMalformedJsonValuesOnCreate(String field, String rawValue) throws Exception {
-		mockMvc.perform(post(BASE).with(as(kimId)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+		mockMvc.perform(post(BASE).with(asActor(kimId)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
 				.content(rawBody(field, rawValue))).andExpectAll(error(400, "INVALID_INPUT"));
 
 		assertThat(count()).isZero();
@@ -192,7 +190,7 @@ class RecruitmentApiTests {
 	void rejectsMalformedJsonValuesOnUpdateWithoutChanges(String field, String rawValue) throws Exception {
 		long id = create(kimId, 1);
 
-		mockMvc.perform(update(id, rawBody(field, rawValue)).with(as(kimId))).andExpectAll(error(400, "INVALID_INPUT"));
+		mockMvc.perform(update(id, rawBody(field, rawValue)).with(asActor(kimId))).andExpectAll(error(400, "INVALID_INPUT"));
 
 		assertThat(jdbcTemplate.queryForMap("SELECT title, cafe_id, max_quantity, CAST(deadline_at AS CHAR) AS deadline "
 				+ "FROM recruitment WHERE id = ?", id)).containsEntry("title", "제목").containsEntry("cafe_id", 1L)
@@ -205,7 +203,7 @@ class RecruitmentApiTests {
 			"2026-12-01T14:30:00+09:00 | 2026-12-01T15:00:00+09:00",
 			"2026-12-01T05:30:00.000Z | 2026-12-01T06:00:00+00:00" })
 	void acceptsJsonIntegersAndOffsetDateTimes(String deadline, String expectedReturn) throws Exception {
-		mockMvc.perform(post(BASE).with(as(kimId)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+		mockMvc.perform(post(BASE).with(asActor(kimId)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
 				.content(body("제목", 1, "장소", deadline, expectedReturn, 30))).andExpectAll(
 						status().isCreated(),
 						jsonPath("$.maxQuantity").value(30),
@@ -226,11 +224,12 @@ class RecruitmentApiTests {
 	void showsDetailWithViewerRole() throws Exception {
 		long id = create(kimId, 1);
 
-		mockMvc.perform(get(BASE + "/" + id)).andExpectAll(status().isOk(), jsonPath("$.viewerRole").value("GUEST"));
-		mockMvc.perform(get(BASE + "/" + id).with(as(leeId))).andExpect(jsonPath("$.viewerRole").value("MEMBER"));
-		mockMvc.perform(get(BASE + "/" + id).with(as(kimId))).andExpect(jsonPath("$.viewerRole").value("HOST"));
-		mockMvc.perform(get(BASE + "/999999")).andExpectAll(error(404, "RECRUITMENT_NOT_FOUND"));
-		mockMvc.perform(get(BASE + "/abc")).andExpectAll(error(400, "INVALID_INPUT"));
+		mockMvc.perform(get(BASE + "/" + id).with(expectActor("guest")))
+				.andExpectAll(status().isOk(), jsonPath("$.viewerRole").value("GUEST"));
+		mockMvc.perform(get(BASE + "/" + id).with(asActor(leeId))).andExpect(jsonPath("$.viewerRole").value("MEMBER"));
+		mockMvc.perform(get(BASE + "/" + id).with(asActor(kimId))).andExpect(jsonPath("$.viewerRole").value("HOST"));
+		mockMvc.perform(get(BASE + "/999999").with(expectActor("guest"))).andExpectAll(error(404, "RECRUITMENT_NOT_FOUND"));
+		mockMvc.perform(get(BASE + "/abc").with(expectActor("guest"))).andExpectAll(error(400, "INVALID_INPUT"));
 	}
 
 	// 조회는 상태를 저장하지 않는다.
@@ -239,7 +238,7 @@ class RecruitmentApiTests {
 		long id = create(kimId, 1);
 		CLOCK.set(Instant.parse("2026-12-01T05:30:00Z"));
 
-		mockMvc.perform(get(BASE + "/" + id)).andExpectAll(
+		mockMvc.perform(get(BASE + "/" + id).with(expectActor("guest"))).andExpectAll(
 				jsonPath("$.status").value("CLOSED"),
 				jsonPath("$.closedAt").value("2026-12-01T05:30:00Z"));
 
@@ -274,11 +273,11 @@ class RecruitmentApiTests {
 				jsonPath("$.items[0].status").value("CLOSED"));
 
 		// 판매 중단 카페의 기존 모집도 상세 조회와 취소는 막지 않는다(CAT-06).
-		mockMvc.perform(get(BASE + "/" + inactiveCafe)).andExpectAll(
+		mockMvc.perform(get(BASE + "/" + inactiveCafe).with(expectActor("guest"))).andExpectAll(
 				status().isOk(),
 				jsonPath("$.status").value("OPEN"),
 				jsonPath("$.cafe.active").value(false));
-		mockMvc.perform(post(BASE + "/" + inactiveCafe + "/cancel").with(as(leeId)).with(csrf())
+		mockMvc.perform(post(BASE + "/" + inactiveCafe + "/cancel").with(asActor(leeId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"카페 휴무\"}"))
 				.andExpect(jsonPath("$.status").value("CANCELLED"));
 		assertThat(sooner).isPositive();
@@ -309,7 +308,7 @@ class RecruitmentApiTests {
 		long id = create(kimId, 1);
 
 		mockMvc.perform(update(id, body("새 제목", 3, "새 장소", "2026-12-01T15:00:00+09:00",
-				"2026-12-01T16:00:00+09:00", 30)).with(as(kimId))).andExpectAll(
+				"2026-12-01T16:00:00+09:00", 30)).with(asActor(kimId))).andExpectAll(
 						status().isOk(),
 						jsonPath("$.title").value("새 제목"),
 						jsonPath("$.cafe.cafeId").value(3),
@@ -324,9 +323,9 @@ class RecruitmentApiTests {
 		long id = create(kimId, 1);
 		fixture.setCafeActive(1, false);
 
-		mockMvc.perform(update(id, body("새 제목", 1, "장소", DEADLINE, RETURN, 6)).with(as(kimId)))
+		mockMvc.perform(update(id, body("새 제목", 1, "장소", DEADLINE, RETURN, 6)).with(asActor(kimId)))
 				.andExpect(status().isOk());
-		mockMvc.perform(update(id, body("새 제목", 2, "장소", DEADLINE, RETURN, 6)).with(as(kimId)))
+		mockMvc.perform(update(id, body("새 제목", 2, "장소", DEADLINE, RETURN, 6)).with(asActor(kimId)))
 				.andExpectAll(error(400, "INVALID_CAFE"));
 	}
 
@@ -335,16 +334,16 @@ class RecruitmentApiTests {
 		long id = create(kimId, 1);
 		String body = body("남의 글", 1, "장소", DEADLINE, RETURN, 6);
 
-		mockMvc.perform(update(id, body).with(as(leeId))).andExpectAll(error(403, "ACCESS_DENIED"));
+		mockMvc.perform(update(id, body).with(asActor(leeId))).andExpectAll(error(403, "ACCESS_DENIED"));
 		mockMvc.perform(update(id, body)).andExpectAll(error(401, "UNAUTHENTICATED"));
-		mockMvc.perform(update(999999, body).with(as(kimId))).andExpectAll(error(404, "RECRUITMENT_NOT_FOUND"));
-		mockMvc.perform(post(BASE + "/" + id + "/close").with(as(leeId)).with(csrf()))
+		mockMvc.perform(update(999999, body).with(asActor(kimId))).andExpectAll(error(404, "RECRUITMENT_NOT_FOUND"));
+		mockMvc.perform(post(BASE + "/" + id + "/close").with(asActor(leeId)).with(csrf()))
 				.andExpectAll(error(403, "ACCESS_DENIED"));
-		mockMvc.perform(post(BASE + "/" + id + "/cancel").with(as(leeId)).with(csrf())
+		mockMvc.perform(post(BASE + "/" + id + "/cancel").with(asActor(leeId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"사유\"}"))
 				.andExpectAll(error(403, "ACCESS_DENIED"));
 
-		mockMvc.perform(get(BASE + "/" + id)).andExpectAll(jsonPath("$.title").value("제목"),
+		mockMvc.perform(get(BASE + "/" + id).with(expectActor("guest"))).andExpectAll(jsonPath("$.title").value("제목"),
 				jsonPath("$.status").value("OPEN"));
 	}
 
@@ -355,7 +354,7 @@ class RecruitmentApiTests {
 		CLOCK.set(Instant.parse("2026-12-01T05:30:00Z"));
 
 		mockMvc.perform(update(id, body("연장", 1, "장소", "2026-12-01T15:30:00+09:00", "2026-12-01T16:00:00+09:00", 6))
-				.with(as(kimId))).andExpectAll(error(409, "RECRUITMENT_NOT_OPEN"));
+				.with(asActor(kimId))).andExpectAll(error(409, "RECRUITMENT_NOT_OPEN"));
 
 		assertThat(storedStatus(id)).isEqualTo("OPEN");
 		assertThat(jdbcTemplate.queryForObject("SELECT title FROM recruitment WHERE id = ?", String.class, id))
@@ -369,10 +368,10 @@ class RecruitmentApiTests {
 
 		// 잠금 뒤 현재 시각(05:20Z) 기준: 현재 시각 + 24시간을 1초 넘는다.
 		mockMvc.perform(update(id, body("제목", 1, "장소", "2026-12-02T14:20:01+09:00", "2026-12-02T15:00:00+09:00", 6))
-				.with(as(kimId))).andExpectAll(error(400, "INVALID_DEADLINE"));
+				.with(asActor(kimId))).andExpectAll(error(400, "INVALID_DEADLINE"));
 		mockMvc.perform(update(id, body("제목", 1, "장소", "2026-12-02T14:20:00+09:00", "2026-12-02T15:00:00+09:00", 6))
-				.with(as(kimId))).andExpect(status().isOk());
-		mockMvc.perform(update(id, body("제목", 1, "장소", "2026-12-01T14:20:00+09:00", RETURN, 6)).with(as(kimId)))
+				.with(asActor(kimId))).andExpect(status().isOk());
+		mockMvc.perform(update(id, body("제목", 1, "장소", "2026-12-01T14:20:00+09:00", RETURN, 6)).with(asActor(kimId)))
 				.andExpectAll(error(400, "INVALID_DEADLINE"));
 	}
 
@@ -381,12 +380,12 @@ class RecruitmentApiTests {
 		long id = create(kimId, 1);
 		CLOCK.set(Instant.parse("2026-12-01T05:10:00.123456Z"));
 
-		mockMvc.perform(post(BASE + "/" + id + "/close").with(as(kimId)).with(csrf())).andExpectAll(
+		mockMvc.perform(post(BASE + "/" + id + "/close").with(asActor(kimId)).with(csrf())).andExpectAll(
 				status().isOk(),
 				jsonPath("$.status").value("CLOSED"),
 				jsonPath("$.closedAt").value("2026-12-01T05:10:00.123456Z"),
 				jsonPath("$.deadlineAt").value("2026-12-01T05:30:00Z"));
-		mockMvc.perform(post(BASE + "/" + id + "/close").with(as(kimId)).with(csrf()))
+		mockMvc.perform(post(BASE + "/" + id + "/close").with(asActor(kimId)).with(csrf()))
 				.andExpectAll(error(409, "RECRUITMENT_NOT_OPEN"));
 	}
 
@@ -396,7 +395,7 @@ class RecruitmentApiTests {
 		long id = create(kimId, 1);
 		CLOCK.set(Instant.parse("2026-12-01T05:30:00Z"));
 
-		mockMvc.perform(post(BASE + "/" + id + "/close").with(as(kimId)).with(csrf()))
+		mockMvc.perform(post(BASE + "/" + id + "/close").with(asActor(kimId)).with(csrf()))
 				.andExpectAll(error(409, "RECRUITMENT_NOT_OPEN"));
 
 		assertThat(storedStatus(id)).isEqualTo("OPEN");
@@ -406,7 +405,7 @@ class RecruitmentApiTests {
 	void cancelsAndShowsReasonOnlyToHost() throws Exception {
 		long id = create(kimId, 1);
 
-		mockMvc.perform(post(BASE + "/" + id + "/cancel").with(as(kimId)).with(csrf())
+		mockMvc.perform(post(BASE + "/" + id + "/cancel").with(asActor(kimId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\" 카페 휴무\\r\\n죄송합니다 \"}"))
 				.andExpectAll(
 						status().isOk(),
@@ -415,11 +414,11 @@ class RecruitmentApiTests {
 						jsonPath("$.cancelledAt").value("2026-12-01T05:00:00Z"),
 						jsonPath("$.closedAt").value(nullValue()));
 
-		mockMvc.perform(get(BASE + "/" + id)).andExpect(jsonPath("$.cancelReason").value(nullValue()));
-		mockMvc.perform(get(BASE + "/" + id).with(as(leeId))).andExpect(jsonPath("$.cancelReason").value(nullValue()));
-		mockMvc.perform(get(BASE + "/" + id).with(as(kimId)))
+		mockMvc.perform(get(BASE + "/" + id).with(expectActor("guest"))).andExpect(jsonPath("$.cancelReason").value(nullValue()));
+		mockMvc.perform(get(BASE + "/" + id).with(asActor(leeId))).andExpect(jsonPath("$.cancelReason").value(nullValue()));
+		mockMvc.perform(get(BASE + "/" + id).with(asActor(kimId)))
 				.andExpect(jsonPath("$.cancelReason").value("카페 휴무\n죄송합니다"));
-		mockMvc.perform(post(BASE + "/" + id + "/cancel").with(as(kimId)).with(csrf())
+		mockMvc.perform(post(BASE + "/" + id + "/cancel").with(asActor(kimId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"다시\"}"))
 				.andExpectAll(error(409, "RECRUITMENT_CANNOT_BE_CANCELLED"));
 	}
@@ -429,7 +428,7 @@ class RecruitmentApiTests {
 		long id = create(kimId, 1);
 		CLOCK.set(Instant.parse("2026-12-01T05:40:00Z"));
 
-		mockMvc.perform(post(BASE + "/" + id + "/cancel").with(as(kimId)).with(csrf())
+		mockMvc.perform(post(BASE + "/" + id + "/cancel").with(asActor(kimId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"사유\"}")).andExpectAll(
 						jsonPath("$.status").value("CANCELLED"),
 						jsonPath("$.closedAt").value("2026-12-01T05:30:00Z"),
@@ -442,7 +441,7 @@ class RecruitmentApiTests {
 	void rejectsInvalidCancelReason(String body, String code) throws Exception {
 		long id = create(kimId, 1);
 
-		mockMvc.perform(post(BASE + "/" + id + "/cancel").with(as(kimId)).with(csrf())
+		mockMvc.perform(post(BASE + "/" + id + "/cancel").with(asActor(kimId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(body)).andExpectAll(error(400, code));
 
 		assertThat(storedStatus(id)).isEqualTo("OPEN");
@@ -455,7 +454,7 @@ class RecruitmentApiTests {
 
 		assertThat(statementsFor(get(BASE))).isEqualTo(1);
 		assertThat(statementsFor(get(BASE).param("scope", "ongoing"))).isEqualTo(1);
-		assertThat(statementsFor(get(BASE + "/" + id))).isEqualTo(1);
+		assertThat(statementsFor(get(BASE + "/" + id).with(expectActor("guest")))).isEqualTo(1);
 	}
 
 	// MySQL의 FOR UPDATE는 조인한 회원·카페 행까지 잠그므로 잠금 조회는 모집 테이블만 읽어야 한다.
@@ -464,7 +463,7 @@ class RecruitmentApiTests {
 		long id = create(kimId, 1);
 		SqlCapture.clear();
 
-		mockMvc.perform(post(BASE + "/" + id + "/close").with(as(kimId)).with(csrf())).andExpect(status().isOk());
+		mockMvc.perform(post(BASE + "/" + id + "/close").with(asActor(kimId)).with(csrf())).andExpect(status().isOk());
 
 		assertThat(SqlCapture.statements()).filteredOn(sql -> sql.contains("for update")).singleElement()
 				.asString().startsWith("select").doesNotContain("join").contains("from recruitment");
@@ -476,23 +475,23 @@ class RecruitmentApiTests {
 	}
 
 	private long create(long hostId, long cafeId, String deadline) throws Exception {
-		String response = mockMvc.perform(post(BASE).with(as(hostId)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+		String response = mockMvc.perform(post(BASE).with(asActor(hostId)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
 				.content(body("제목", cafeId, "장소", deadline, RETURN, 6))).andExpect(status().isCreated())
 				.andReturn().getResponse().getContentAsString();
 		return ((Number) JsonPath.read(response, "$.recruitmentId")).longValue();
 	}
 
 	private void close(long id) throws Exception {
-		mockMvc.perform(post(BASE + "/" + id + "/close").with(as(kimId)).with(csrf())).andExpect(status().isOk());
+		mockMvc.perform(post(BASE + "/" + id + "/close").with(asActor(kimId)).with(csrf())).andExpect(status().isOk());
 	}
 
 	private void cancel(long id) throws Exception {
-		mockMvc.perform(post(BASE + "/" + id + "/cancel").with(as(kimId)).with(csrf())
+		mockMvc.perform(post(BASE + "/" + id + "/cancel").with(asActor(kimId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"사유\"}")).andExpect(status().isOk());
 	}
 
 	private void assertCreateFails(String body, String code) throws Exception {
-		mockMvc.perform(post(BASE).with(as(kimId)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
+		mockMvc.perform(post(BASE).with(asActor(kimId)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
 				.andExpectAll(error(400, code));
 	}
 
@@ -505,12 +504,6 @@ class RecruitmentApiTests {
 		mockMvc.perform(request).andExpect(status().isOk());
 		return statistics.getPrepareStatementCount();
 	}
-
-	private static RequestPostProcessor as(long memberId) {
-		return authentication(UsernamePasswordAuthenticationToken.authenticated(new MemberPrincipal(memberId), null,
-				AuthorityUtils.createAuthorityList("ROLE_USER")));
-	}
-
 	private static String body(String title, long cafeId, String place, String deadline, String expectedReturn,
 			int maxQuantity) {
 		return "{\"title\":\"%s\",\"cafeId\":%d,\"pickupPlace\":\"%s\",\"deadlineAt\":\"%s\",\"expectedReturnAt\":\"%s\",\"maxQuantity\":%d}"

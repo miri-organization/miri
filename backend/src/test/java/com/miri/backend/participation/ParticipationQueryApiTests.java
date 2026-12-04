@@ -1,12 +1,13 @@
 package com.miri.backend.participation;
 
+import static com.miri.backend.ExpectedActorRequests.asActor;
+import static com.miri.backend.ExpectedActorRequests.authenticatedMember;
 import static com.miri.backend.participation.OrderTestData.item;
 import static com.miri.backend.participation.OrderTestData.order;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -14,6 +15,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -33,8 +35,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -44,7 +44,6 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import com.miri.backend.TestcontainersConfiguration;
-import com.miri.backend.global.security.MemberPrincipal;
 import com.miri.backend.recruitment.RecruitmentFixture;
 import com.miri.backend.recruitment.SharedClock;
 import com.miri.backend.recruitment.dto.RecruitmentRequest;
@@ -113,6 +112,50 @@ class ParticipationQueryApiTests {
 	@AfterEach
 	void cleanUp() {
 		fixture.deleteAll();
+	}
+
+	@Test
+	void comparesExpectedActorBeforeReturningOrChangingAnOrder() throws Exception {
+		String path = myOrderPath(recruitmentId);
+		putOrder(leeId, order(item(101, 2)));
+		mockMvc.perform(get(path).with(authenticatedMember(leeId)).header("X-Miri-Expected-Actor", kimId))
+				.andExpectAll(error(409, "ACCOUNT_CHANGED"))
+				.andExpect(jsonPath("$.items").doesNotExist());
+		mockMvc.perform(put(path).with(authenticatedMember(leeId)).with(csrf()).header("X-Miri-Expected-Actor", kimId)
+				.contentType(MediaType.APPLICATION_JSON).content(order(item(101, 3))))
+				.andExpectAll(error(409, "ACCOUNT_CHANGED"));
+		mockMvc.perform(delete(path).with(authenticatedMember(leeId)).with(csrf()).header("X-Miri-Expected-Actor", kimId))
+				.andExpectAll(error(409, "ACCOUNT_CHANGED"));
+		getMyOrder(leeId).andExpectAll(status().isOk(), jsonPath("$.totalQuantity").value(2),
+				header().string("X-Miri-Actor", Long.toString(leeId)), header().string("Cache-Control", "no-store"));
+		mockMvc.perform(delete(path).with(as(leeId)).with(csrf()))
+				.andExpectAll(status().isNoContent(), header().string("X-Miri-Actor", Long.toString(leeId)),
+							content().string(""));
+	}
+
+	@Test
+	void rejectsMissingMalformedAndDuplicateActorsAndAllowsGuestDetail() throws Exception {
+		String path = "/api/recruitments/" + recruitmentId;
+		mockMvc.perform(get(path)).andExpectAll(error(400, "INVALID_EXPECTED_ACTOR"));
+		mockMvc.perform(get(myOrderPath(recruitmentId)).with(authenticatedMember(leeId)))
+				.andExpectAll(error(400, "INVALID_EXPECTED_ACTOR"));
+		for (String invalid : List.of("", "0", "01", "+1", "GUEST", "9223372036854775808", "guest,guest")) {
+			mockMvc.perform(get(path).header("X-Miri-Expected-Actor", invalid))
+					.andExpectAll(error(400, "INVALID_EXPECTED_ACTOR"));
+		}
+		mockMvc.perform(get(path).header("X-Miri-Expected-Actor", "guest", "guest"))
+				.andExpectAll(error(400, "INVALID_EXPECTED_ACTOR"));
+		mockMvc.perform(get(path).header("X-Miri-Expected-Actor", "guest"))
+				.andExpectAll(status().isOk(), jsonPath("$.viewerRole").value("GUEST"),
+								header().string("X-Miri-Actor", "guest"));
+		mockMvc.perform(get(path).with(authenticatedMember(leeId)).header("X-Miri-Expected-Actor", "guest"))
+				.andExpectAll(error(409, "ACCOUNT_CHANGED"));
+		mockMvc.perform(get(myOrderPath(recruitmentId)).header("X-Miri-Expected-Actor", leeId))
+				.andExpectAll(error(401, "UNAUTHENTICATED"));
+		mockMvc.perform(get(hostOrdersPath(recruitmentId)).with(as(leeId)))
+				.andExpectAll(error(403, "ACCESS_DENIED"));
+		mockMvc.perform(delete(myOrderPath(recruitmentId)).with(authenticatedMember(leeId)).header("X-Miri-Expected-Actor", kimId))
+				.andExpectAll(error(403, "INVALID_CSRF_TOKEN"));
 	}
 
 	// 응답은 현재 카탈로그가 아니라 주문 시점 스냅샷이다.
@@ -338,8 +381,7 @@ class ParticipationQueryApiTests {
 	}
 
 	private static RequestPostProcessor as(long memberId) {
-		return authentication(UsernamePasswordAuthenticationToken.authenticated(new MemberPrincipal(memberId), null,
-				AuthorityUtils.createAuthorityList("ROLE_USER")));
+		return asActor(memberId);
 	}
 
 	private static ResultMatcher[] error(int status, String code) {
