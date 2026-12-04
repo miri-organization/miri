@@ -513,15 +513,36 @@
   gap: var(--sp-4);
 }
 
-/* 구매 확정 이후 본인 구매 결과 */
-.purchaseResult {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-  padding-bottom: var(--sp-4);
-  margin-bottom: var(--sp-4);
-  border-bottom: 1.5px dashed var(--border-default);
+/* 구매 확정 이후 본인 실제 구매 결과: 실제 수량과 요청 금액을 강조한다 */
+.actualQty {
+  color: var(--text-primary);
+  font-weight: var(--fw-bold);
 }
-.purchaseResult h3 {
+.purchaseTotals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-4);
+  margin-top: var(--sp-3);
+  padding: var(--sp-4);
+  border-radius: var(--r-card);
+  background: var(--bg-muted);
+}
+.purchaseAmountLabel {
   font-size: var(--fs-15);
+  font-weight: var(--fw-semibold);
+}
+.purchaseAmount {
+  margin-left: var(--sp-1);
+  font-family: var(--font-number);
+  font-size: var(--fs-24);
+  font-weight: var(--fw-bold);
+}
+.purchaseCups {
+  font-size: var(--fs-14);
+  color: var(--text-secondary);
+}
+.purchaseCups strong {
+  color: var(--text-primary);
 }
