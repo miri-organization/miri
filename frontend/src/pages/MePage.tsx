@@ -2,6 +2,7 @@
  * 내 정보: 인증의 회원 정보(`GET /members/me`), 닉네임 변경, 내 활동 요약, 프로젝트 자료, 로그아웃.
  *
  * - 회원 전용 경로(RequireAuth) 안에서만 표시된다. 회원이 바뀌면(인증 세대) 입력 중인 닉네임을 버린다.
+ * - 세션 재확인 중이거나 확인에 실패하면(확인된 session 없음) 이메일·닉네임·요약을 숨기고 확인 중 화면을 보여 준다.
  * - 닉네임 저장에 성공하면 세션을 다시 확인해 앱 전체의 회원 정보를 갱신한다. 그 전에도 저장된 닉네임을 바로 보여 준다.
  * - 작성·참여 요약 숫자는 내 활동 API의 관계별 `counts` 세 값을 더한 값이다(F-1 설계 6장). 세션 확인 중에는 숨긴다.
  */
@@ -12,6 +13,7 @@ import { changeNickname } from '../api/auth';
 import { ApiError, errorMessage } from '../api/client';
 import { useApiQuery } from '../api/useApiQuery';
 import { useAuth } from '../auth/AuthContext';
+import { AuthPending } from '../auth/routes';
 import { MobileHeader } from '../components/AppShell';
 import { Icon } from '../components/Icon';
 import { useToast } from '../components/toast';
@@ -41,7 +43,9 @@ function MeView() {
   const [nickError, setNickError] = useState<string>();
   const [saving, setSaving] = useState(false);
 
-  if (!member) return null;
+  // 세션 재확인 중(탭 복귀·계정 전환 확인)이거나 확인에 실패하면 이전 회원의 프로필·요약을 보여 주지 않는다.
+  // 확인이 끝나 session이 다시 생기면 그 회원의 정보로 표시한다(내 활동과 같은 규칙).
+  if (!session || !member || session.memberId !== member.memberId) return <AuthPending title="내 정보" />;
   const nickname = saved && saved.memberId === member.memberId && saved.from === member.nickname ? saved.to : member.nickname;
 
   const onLogout = async () => {
