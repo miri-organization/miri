@@ -59,7 +59,9 @@ import tools.jackson.databind.json.JsonMapper;
 @Import(TestcontainersConfiguration.class)
 class OpenApiDocsTests {
 
-	private static final Set<String> TAGS = Set.of("인증", "회원", "카페·메뉴", "모집", "참여·주문", "구매", "내 활동");
+	private static final String RECEIPT_PATH = "/api/recruitments/{recruitmentId}/receipt";
+
+	private static final Set<String> TAGS = Set.of("인증", "회원", "카페·메뉴", "모집", "참여·주문", "구매", "영수증", "내 활동");
 
 	/** 컨트롤러가 없고 Spring Security 필터가 처리하는 API. */
 	private static final Set<String> FILTER_OPERATIONS = Set.of("POST /api/auth/login", "POST /api/auth/logout");
@@ -77,6 +79,7 @@ class OpenApiDocsTests {
 			"POST /api/recruitments/{recruitmentId}/purchase/apply-all",
 			"PATCH /api/recruitments/{recruitmentId}/purchase/amounts",
 			"POST /api/recruitments/{recruitmentId}/purchase/confirm", "POST /api/recruitments/{recruitmentId}/complete",
+			"PUT " + RECEIPT_PATH, "GET " + RECEIPT_PATH, "GET " + RECEIPT_PATH + "/image",
 			"GET /api/members/me/recruitments", "PATCH /api/members/me/nickname");
 
 	@Autowired
@@ -147,7 +150,7 @@ class OpenApiDocsTests {
 	void groupsEveryOperationByDomainWithSummary() {
 		List<String> tagOrder = new ArrayList<>();
 		spec.get("tags").forEach(tag -> tagOrder.add(tag.get("name").asString()));
-		assertThat(tagOrder).containsExactly("인증", "회원", "카페·메뉴", "모집", "참여·주문", "구매", "내 활동");
+		assertThat(tagOrder).containsExactly("인증", "회원", "카페·메뉴", "모집", "참여·주문", "구매", "영수증", "내 활동");
 
 		operations().forEach((name, operation) -> {
 			assertThat(operation.get("tags")).as(name).hasSize(1);
@@ -156,17 +159,44 @@ class OpenApiDocsTests {
 		});
 	}
 
-	// 모든 API에 성공 응답이 하나 있고, 204가 아니면 응답 스키마가 있다.
+	// 영수증 등록·교체는 201·200을 문서화한다. 본문이 있는 성공 응답은 각 MIME의 스키마를 갖는다.
 	@Test
 	void describesSuccessResponseWithSchema() {
 		operations().forEach((name, operation) -> {
 			List<String> success = operation.get("responses").propertyNames().stream()
 					.filter(code -> code.startsWith("2")).toList();
-			assertThat(success).as(name).hasSize(1);
-			JsonNode response = operation.get("responses").get(success.getFirst());
-			if (!success.getFirst().equals("204")) {
-				assertThat(response.at("/content/application~1json/schema").isMissingNode()).as(name).isFalse();
+			if (name.equals("PUT " + RECEIPT_PATH)) {
+				assertThat(success).as(name).containsExactlyInAnyOrder("200", "201");
+			} else {
+				assertThat(success).as(name).hasSize(1);
 			}
+			for (String code : success) {
+				JsonNode content = operation.get("responses").get(code).path("content");
+				if (name.equals("GET " + RECEIPT_PATH + "/image")) {
+					assertThat(content.propertyNames()).containsExactlyInAnyOrder("image/jpeg", "image/png");
+					content.forEach(type -> assertThat(type.at("/schema/format").asString()).isEqualTo("binary"));
+				} else if (!code.equals("204")) {
+					assertThat(content.at("/application~1json/schema").isMissingNode()).as(name).isFalse();
+				}
+			}
+		});
+	}
+
+	@Test
+	void describesReceiptMultipartAndIdempotencyKey() {
+		JsonNode upload = operations().get("PUT " + RECEIPT_PATH);
+		JsonNode schema = upload.at("/requestBody/content/multipart~1form-data/schema");
+		if (schema.has("$ref")) {
+			schema = spec.at(schema.get("$ref").asString().substring(1));
+		}
+		assertThat(schema.path("required")).extracting(JsonNode::asString)
+				.containsExactlyInAnyOrder("image", "expectedRevision");
+		assertThat(schema.at("/properties/image/format").asString()).isEqualTo("binary");
+		assertThat(schema.at("/properties/expectedRevision/type").asString()).isEqualTo("string");
+		assertThat(upload.path("parameters")).anySatisfy(parameter -> {
+			assertThat(parameter.path("name").asString()).isEqualTo("Idempotency-Key");
+			assertThat(parameter.path("in").asString()).isEqualTo("header");
+			assertThat(parameter.path("required").asBoolean()).isTrue();
 		});
 	}
 
@@ -222,16 +252,16 @@ class OpenApiDocsTests {
 		assertThat(documentedOperations.keySet()).containsAll(ACTOR_BOUND_OPERATIONS);
 		documentedOperations.forEach((name, operation) -> {
 			boolean actorBound = ACTOR_BOUND_OPERATIONS.contains(name);
-			List<JsonNode> headers = new ArrayList<>();
+			List<JsonNode> actorHeaders = new ArrayList<>();
 			operation.path("parameters").forEach(parameter -> {
-				if ("header".equals(parameter.path("in").asString())) {
-					headers.add(parameter);
+				if (ActorBinding.EXPECTED_ACTOR.equals(parameter.path("name").asString())) {
+					actorHeaders.add(parameter);
 				}
 			});
-			assertThat(headers).as(name).hasSize(actorBound ? 1 : 0);
+			assertThat(actorHeaders).as(name).hasSize(actorBound ? 1 : 0);
 			if (actorBound) {
-				JsonNode header = headers.getFirst();
-				assertThat(header.path("name").asString()).as(name).isEqualTo(ActorBinding.EXPECTED_ACTOR);
+				JsonNode header = actorHeaders.getFirst();
+				assertThat(header.path("in").asString()).as(name).isEqualTo("header");
 				assertThat(header.path("required").asBoolean()).as(name).isTrue();
 				assertThat(header.at("/schema/type").asString()).as(name).isEqualTo("string");
 				assertThat(operation.at("/responses/400/description").asString()).as(name)
@@ -286,8 +316,12 @@ class OpenApiDocsTests {
 		assertThat(spec.at("/components/schemas").propertyNames()).noneMatch(name -> name.contains("Principal")
 				|| name.endsWith("CsrfToken") || name.contains("Servlet") || name.contains("Authentication"));
 		operations().forEach((name, operation) -> operation.path("parameters").forEach(parameter -> {
-			if (!ActorBinding.EXPECTED_ACTOR.equals(parameter.path("name").asString())) {
-				assertThat(parameter.get("in").asString()).as(name).isIn("path", "query");
+			String parameterName = parameter.path("name").asString();
+			if (ActorBinding.EXPECTED_ACTOR.equals(parameterName)
+					|| (name.equals("PUT " + RECEIPT_PATH) && "Idempotency-Key".equals(parameterName))) {
+				assertThat(parameter.path("in").asString()).as(name).isEqualTo("header");
+			} else {
+				assertThat(parameter.path("in").asString()).as(name).isIn("path", "query");
 			}
 		}));
 		assertThat(spec.at("/paths/~1api~1auth~1csrf/get/parameters").isMissingNode()).isTrue();

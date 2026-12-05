@@ -503,6 +503,7 @@ v0.2 §23의 개발 순서는 [DB 논리 설계](../design/database/logical-mode
 | `POST /api/recruitments/{recruitmentId}/purchase/start`, `GET /api/recruitments/{recruitmentId}/purchase` | 구매 시작·조회 |
 | `PATCH /api/recruitments/{recruitmentId}/purchase/items`, `POST /api/recruitments/{recruitmentId}/purchase/apply-all`, `PATCH /api/recruitments/{recruitmentId}/purchase/amounts`, `POST /api/recruitments/{recruitmentId}/purchase/confirm` | 구매 수량·금액 기록과 확정 |
 | `POST /api/recruitments/{recruitmentId}/complete` | 픽업 완료 |
+| `PUT`, `GET /api/recruitments/{recruitmentId}/receipt`, `GET /api/recruitments/{recruitmentId}/receipt/image` | 영수증 등록·교체·메타데이터 조회·이미지 조회 |
 | `GET /api/members/me/recruitments`, `PATCH /api/members/me/nickname` | 내 활동 조회·닉네임 변경 |
 
 `GET /api/recruitments`, 카페·메뉴 조회(`GET /api/cafes`, `GET /api/cafes/{cafeId}/menus`, `GET /api/menus/{menuId}`), `GET /api/auth/csrf`, `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/members/me`는 이 헤더 없이 호출한다.

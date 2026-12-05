@@ -2,14 +2,15 @@
 
 | 항목 | 내용 |
 |---|---|
-| 상태 | **기준안 확정** (GPT 검토 및 사용자 승인, 2026.11.25). 2026.11.27 카페·메뉴, 모집 상세 설계([모집 DB 설계](recruitment-schema.md)) 반영. 영수증·AI 4개 테이블은 잠정이며 2차 마일스톤 |
+| 상태 | **기준안 확정** (GPT 검토 및 사용자 승인, 2026.11.25). 카페·메뉴, 모집, 영수증 이미지 상세 설계 반영. 분석 테이블은 2차 마일스톤 후속 Task |
 | 관련 문서 | [ERD](erd.md), [회원 DB 설계](member-schema.md), [카페·메뉴 DB 설계](cafe-menu-schema.md), [회원 정책](../../policies/member-policy.md), [카페·메뉴 정책](../../policies/cafe-menu-policy.md), [요구사항 정의서](../../spec/REQUIREMENTS.md), [상태별 역할 및 행위 허용표](../../spec/PERMISSION_MATRIX.md) |
 
 | 구분 | 범위 |
 |---|---|
 | 확정 | 기준 테이블의 논리 구조, 2~6장의 원칙. 카페·메뉴 5개 테이블(2026.11.27) |
 | 확정, 상세는 해당 Task | `recruitment.cafe_id`, `order_item`의 메뉴 참조·스냅샷, `order_item_option` (2026.11.27) |
-| 잠정 | `receipt`, `receipt_analysis`, `analysis_line`, `comparison_item`의 구조 (7장). 2차 마일스톤 |
+| 확정, 상세는 해당 Task | `receipt`, `receipt_image`의 구조 ([V8 상세 설계](receipt-image-schema.md)) |
+| 2차 마일스톤 후속 구현 | `receipt_analysis`, `analysis_line`, `comparison_item` (7장) |
 | 미결정 | Q1~Q15와 상세 설계로 넘긴 항목 (9장) |
 
 물리 설계(타입, 길이, 인덱스, 정확한 제약조건)는 도메인별 구현 직전에 확정한다. **[실측]** 은 1회용 MySQL 8.4에서 확인한 내용이다.
@@ -30,10 +31,11 @@
 | `participation` | 회원의 참여와 요청 금액 | P0 | 확정 |
 | `order_item` | 주문 품목, 메뉴 참조와 주문 시점 스냅샷, 실제 구매 결과 | P0 | 확정 |
 | `order_item_option` | 품목의 선택 옵션과 주문 시점 스냅샷 | P0 | 확정 (2026.11.27) |
-| `receipt` | 현재 영수증 파일 정보 | 2차 | 잠정 |
-| `receipt_analysis` | AI 분석 시도 | 2차 | 잠정 |
-| `analysis_line` | 추출 품목의 AI 원본과 수정값 | 2차 | 잠정 |
-| `comparison_item` | 주문과 영수증의 비교, 검토 설명 | 2차 | 잠정 |
+| `receipt` | 모집별 영수증 슬롯과 마지막 리비전 번호 | 2차 | 확정 (V8) |
+| `receipt_image` | 영수증 이미지 리비전, 저장 및 삭제 상태 | 2차 | 확정 (V8) |
+| `receipt_analysis` | AI 분석 시도 | 2차 | 계약 승인, 후속 구현 |
+| `analysis_line` | 추출 품목의 AI 원본과 수정값 | 2차 | 계약 승인, 후속 구현 |
+| `comparison_item` | 주문과 영수증의 비교, 검토 설명 | 2차 | 계약 승인, 후속 구현 |
 
 카페·메뉴 5개 테이블의 상세는 [카페·메뉴 DB 설계](cafe-menu-schema.md)다. 애플리케이션은 조회만 하고 데이터는 운영자가 SQL로 등록한다.
 
@@ -65,10 +67,11 @@
 | menu – order_item | 1 : 0..N |
 | order_item – order_item_option | 1 : 0..N |
 | menu_option – order_item_option | 1 : 0..N |
-| recruitment – receipt | 1 : 0..1 (잠정) |
-| receipt – receipt_analysis | 1 : 0..N (잠정) |
+| recruitment – receipt | 1 : 0..1 |
+| receipt – receipt_image | 1 : 0..N, 현재 리비전은 최대 하나 |
+| receipt_image – receipt_analysis | 1 : 0..N (후속 구현) |
 | receipt_analysis – analysis_line, comparison_item | 1 : 0..N (잠정) |
-| comparison_item – analysis_line | 0..1 : 0..N, 현재 매칭과 AI 최초 매칭 각각 (잠정) |
+| comparison_item – analysis_line | 0..1 : 0..N, 같은 분석과 같은 최초·최신 슬롯에서 연결 (후속 구현) |
 
 담당자의 본인 주문도 `participation`에 저장하고, 담당자 여부는 `recruitment.host_id`와 비교해 판단한다.
 
@@ -82,7 +85,7 @@
 | 사용자 역할 | `host_id`와 참여 행의 존재 여부 |
 | 종료 유형 | 담당자 외 실제 수량 합이 0인지 |
 | 분석 표시 상태 | 영수증과 최신 분석 행 (잠정) |
-| AI 호출 횟수 | `receipt_analysis` 행 수 (잠정) |
+| AI 호출 한도 | `receipt_analysis`의 외부 전송·전송 불명·활성 예약을 집계 (후속 구현) |
 | 자동 0원 여부 | 비담당 참여자의 모든 품목 실제 수량이 0인지. 확정 시에만 0을 저장한다([구매 정책](../../policies/purchase-policy.md) G3) |
 
 ### 의도적으로 중복하는 값
@@ -105,8 +108,8 @@
 | I5 | 실제 수량은 0 이상 주문 수량 이하 | CHECK |
 | I6 | 마감 후 주문 원본 불변 | 행 잠금과 논리 상태 검사 |
 | I7 | 담당자의 요청 금액은 항상 NULL | 서비스 |
-| I8 | 모집글당 현재 영수증 하나 | UNIQUE (잠정) |
-| I9 | 이전 영수증과 분석이 최신 결과를 덮지 않음 | `revision` 검사 (잠정) |
+| I8 | 모집글당 현재 영수증 하나 | `receipt.recruitment_id`와 `receipt_image.current_receipt_id`의 UNIQUE (V8) |
+| I9 | 이전 영수증과 분석이 최신 결과를 덮지 않음 | 모집 잠금과 `revision` 검사 (V8), 분석 시도·소유 토큰 재검사는 후속 구현 |
 | I10 | 확정된 구매 데이터 불변, 명시된 후속 작업만 허용 | 행 잠금과 상태 검사 (6장) |
 | I11 | 비교 항목과 추출 품목은 같은 분석에 속함 | 보장 방식은 AI 상세 설계에서 결정 (잠정) |
 | I12 | 주문 품목의 메뉴는 모집글의 카페 지점에 속함 | 서비스와 테스트. DB로 보장하려면 중복 컬럼과 복합 FK가 필요해 쓰지 않는다 |
@@ -176,14 +179,11 @@ CHECK는 범위만 보장하고 합계와의 일치(I3)는 보장하지 못한�
 
 보관 기간이 지나 삭제하는 것은 결과 변경으로 보지 않는다. 삭제 후에도 주문, 구매 결과, 금액, 분석 활용 여부는 남긴다.
 
-## 7. 잠정 모델: 영수증과 AI 분석
+## 7. 영수증 이미지와 AI 분석
 
-PoC 이후 상세 설계하며 테이블 구성까지 바뀔 수 있다.
-
-- `receipt`는 모집글당 한 행이며 교체하면 `revision`을 올린다.
-- `receipt_analysis`는 요청 당시의 `revision`을 기록한다.
-- `analysis_line`은 AI 최초 값과 담당자 수정값을 구분한다(OCR-13).
-- `comparison_item`은 주문 메뉴 묶음과 영수증에만 있는 품목을 나타내고 검토 설명을 보관한다.
+- `receipt`는 모집글당 한 행이며 교체하면 `last_revision`을 올린다. `receipt_image`는 리비전별 파일 상태를 보관하고 생성 컬럼의 UNIQUE로 현재 이미지를 한 장으로 제한한다. [V8 상세 설계](receipt-image-schema.md)
+- 후속 `receipt_analysis`는 요청 당시의 `receipt_image` 리비전을 참조한다.
+- 후속 `analysis_line`과 `comparison_item`은 최초 추출·매칭·비교인 `INITIAL`과 담당자 수정·검토를 반영한 `CURRENT`를 구분한다. `comparison_item`은 주문 메뉴 묶음 또는 영수증의 추가 품목과 검토 설명을 저장한다.
 
 ## 8. 설계 결정과 트레이드오프
 
@@ -198,7 +198,7 @@ PoC 이후 상세 설계하며 테이블 구성까지 바뀔 수 있다.
 | 철회 | 행 삭제(권장) | 상태값으로 보존 | 재참여가 단순. 철회 기록이 남지 않음 | 미결정 Q1 |
 | 카페·메뉴 | 공통 테이블 5개, 지점 단위, 메뉴별 옵션 그룹 | 카페별 테이블, 브랜드 분리, 공통 옵션 그룹 | 지점 수가 적고 메뉴마다 가격 차이가 다르다 | 확정 (2026.11.27) |
 | 주문 메뉴·옵션 | FK와 스냅샷을 함께 저장 | FK만, 문자열만 | FK는 합산·매칭, 스냅샷은 가격 보존 | 확정 (2026.11.27) |
-| 영수증 교체 | 한 행과 `revision` | 교체 이력 행 | 하나를 UNIQUE로 보장 | 잠정 |
+| 영수증 교체 | 모집별 슬롯과 이미지 리비전 행 | 현재 리비전을 부모 FK로 참조 | 생성 컬럼 UNIQUE로 순환 FK 없이 현재 한 장을 보장 | 확정 (V8) |
 | 검토 설명 | 비교 항목 컬럼 | 설명 테이블 | 그룹 편집이 필요하면 분리 | 잠정 |
 
 ## 9. 미결정 사항
@@ -231,8 +231,8 @@ PoC 이후 상세 설계하며 테이블 구성까지 바뀔 수 있다.
 | Q9 | 호출 한도의 단위(D-09) | 모집글당으로 가정 |
 | Q10 | 재분석 실패 시 이전 성공 결과의 유효성 | 같은 영수증이면 유지 |
 | Q11 | 분석 중 영수증 교체 | 허용하고 늦은 응답은 폐기 |
-| Q12 | 이미지 저장 위치와 보관 기간(D-05, D-08) | 미정 |
-| Q13 | 보관 기간 후 추출·비교 결과의 삭제 범위 | 미정 |
+| Q12 | 이미지 저장 위치와 보관 기간(D-05, D-08) | 영속 볼륨의 비공개 로컬 디렉터리. 개발 기본값은 [V8 상세 설계](receipt-image-schema.md) |
+| Q13 | 보관 기간 후 추출·비교 결과의 삭제 범위 | 상세 추출·비교·검토를 만료 시 삭제하고 구매 확정의 활용 여부를 남기는 후속 계약 |
 | Q14 | 메뉴 정규화(D-07), 공통 설명 편집(D-12), 동기·비동기(D-14) | 주문 메뉴 정규화는 메뉴 ID로 해결. 나머지는 2차 마일스톤 PoC 이후 |
 | – | 재시도 집계, 실패·타임아웃 처리, 동일 분석 소속 제약 | AI 상세 설계에서 구체화 |
 

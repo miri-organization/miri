@@ -44,7 +44,7 @@ import com.miri.backend.cafe.RealCafeMenuCatalog.Sale;
 import com.miri.backend.cafe.RealCafeMenuExpectation.Combination;
 
 /**
- * 카페·메뉴 실데이터 등록 SQL(backend/sql/cafe-menu-data/changes/0001-initial-load.sql)을 Flyway V1~V7을 적용한
+ * 카페·메뉴 실데이터 등록 SQL(backend/sql/cafe-menu-data/changes/0001-initial-load.sql)을 Flyway V1~V8을 적용한
  * MySQL 8.4 컨테이너에 개발자와 같은 방식(컨테이너 안의 mysql 클라이언트)으로 적재해 확인한다.
  *
  * <p>기대값은 {@link RealCafeMenuExpectation}이 원본 시트와 승인 범위에서 따로 만든다. 클라이언트가 별도 연결에서
@@ -100,7 +100,7 @@ class RealCafeMenuDataTests {
 	void loadsApprovedDataAfterFlywayMigrations() throws Exception {
 		assertThat(jdbcTemplate.queryForList(
 				"SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank", String.class))
-				.containsExactly("1", "2", "3", "4", "5", "6", "7");
+				.containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
 
 		assertSucceeded(RealCafeMenuData.run(mysql, INITIAL_LOAD));
 

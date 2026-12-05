@@ -52,6 +52,9 @@ CLAUDE.local.md
 ### 로컬 문서 산출물 (개인정보 포함 가능) ###
 /output/
 
+### 비공개 영수증 이미지 ###
+**/data/receipts/
+
 ### OS ###
 .DS_Store
 Thumbs.db

@@ -6,9 +6,13 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.context.request.ServletWebRequest;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 import lombok.extern.slf4j.Slf4j;
@@ -30,6 +34,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 	}
 
 	@ExceptionHandler
+	public ResponseEntity<ErrorResponse> handleMalformedMultipart(MultipartException exception) {
+		return toResponse(ErrorCode.INVALID_INPUT);
+	}
+
+	@ExceptionHandler
 	public ResponseEntity<ErrorResponse> handleUnexpectedException(Exception exception) {
 		log.error("처리하지 못한 예외가 발생했다.", exception);
 		return toResponse(ErrorCode.INTERNAL_ERROR);
@@ -39,6 +48,16 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 	@Override
 	protected @Nullable ResponseEntity<Object> handleExceptionInternal(Exception exception, @Nullable Object body,
 			HttpHeaders headers, HttpStatusCode statusCode, WebRequest request) {
+		if (exception instanceof MaxUploadSizeExceededException) {
+			return ResponseEntity.status(statusCode).headers(headers)
+					.body(toErrorResponse(ErrorCode.RECEIPT_IMAGE_TOO_LARGE));
+		}
+		if (exception instanceof HttpMediaTypeNotSupportedException && request instanceof ServletWebRequest servlet
+				&& "PUT".equals(servlet.getRequest().getMethod())
+				&& servlet.getRequest().getRequestURI().matches(".*/api/recruitments/[^/]+/receipt")) {
+			return ResponseEntity.status(statusCode).headers(headers)
+					.body(toErrorResponse(ErrorCode.UNSUPPORTED_RECEIPT_IMAGE_TYPE));
+		}
 		return ResponseEntity.status(statusCode).headers(headers).body(toErrorResponse(statusCode));
 	}
 

@@ -15,8 +15,36 @@ spring:
   flyway:
     enabled: true
 
+  servlet:
+    multipart:
+      max-file-size: ${MIRI_RECEIPT_MAX_FILE_SIZE:5242880B}
+      max-request-size: ${MIRI_RECEIPT_MAX_REQUEST_SIZE:6291456B}
+      resolve-lazily: true
+
+miri:
+  receipt:
+    storage-root: ${MIRI_RECEIPT_STORAGE_ROOT:./data/receipts}
+    max-file-size: ${MIRI_RECEIPT_MAX_FILE_SIZE:5242880B}
+    min-width: ${MIRI_RECEIPT_MIN_WIDTH:128}
+    min-height: ${MIRI_RECEIPT_MIN_HEIGHT:64}
+    max-side: ${MIRI_RECEIPT_MAX_SIDE:6000}
+    max-pixels: ${MIRI_RECEIPT_MAX_PIXELS:12000000}
+    image-processing-concurrency: ${MIRI_RECEIPT_IMAGE_PROCESSING_CONCURRENCY:1}
+    image-retention: ${MIRI_RECEIPT_IMAGE_RETENTION:30d}
+    detail-retention: ${MIRI_RECEIPT_DETAIL_RETENTION:30d}
+    terminal-retention: ${MIRI_RECEIPT_TERMINAL_RETENTION:7d}
+    replacement-grace: ${MIRI_RECEIPT_REPLACEMENT_GRACE:5m}
+    orphan-grace: ${MIRI_RECEIPT_ORPHAN_GRACE:24h}
+    delete-retry-delay: ${MIRI_RECEIPT_DELETE_RETRY_DELAY:5m}
+    cleanup-delay: ${MIRI_RECEIPT_CLEANUP_DELAY:PT1M}
+    cleanup-batch-size: ${MIRI_RECEIPT_CLEANUP_BATCH_SIZE:50}
+    max-external-attempts: ${MIRI_RECEIPT_MAX_EXTERNAL_ATTEMPTS:2}
+
 server:
   port: 8080
+  tomcat:
+    # 전체 요청 제한을 조금 넘는 업로드에도 연결을 끊기 전에 413을 전달한다.
+    max-swallow-size: ${MIRI_RECEIPT_MAX_SWALLOW_SIZE:7340032B}
   servlet:
     session:
       timeout: 30m
