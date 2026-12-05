@@ -1,7 +1,8 @@
 /**
  * 미리(MIRI) 도메인 타입
  * 명세: docs/spec/REQUIREMENTS.md, PERMISSION_MATRIX.md (v0.4)
- * 1차 디자인 프로토타입용. 이후 Mock 저장소 단계에서 그대로 재사용한다.
+ * 상태·역할·결과처럼 실제 화면이 쓰는 공통 타입과, 샘플 데이터(mock/sampleData)·프로토타입(구매 관리·영수증) 전용
+ * 타입(Recruitment, Order 등)이 함께 있다. 서버 응답 타입은 src/api/*에 둔다.
  */
 
 /** 모집 상태 6종 */

@@ -12,12 +12,14 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.csrf.CsrfToken;
 
+import com.miri.backend.global.security.ActorBinding;
 import com.miri.backend.member.dto.NicknameChangeRequest;
 import com.miri.backend.member.dto.SignupRequest;
 import com.miri.backend.participation.dto.OrderRequest;
@@ -42,6 +44,7 @@ import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.media.ObjectSchema;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.media.StringSchema;
+import io.swagger.v3.oas.models.parameters.Parameter;
 import io.swagger.v3.oas.models.parameters.RequestBody;
 import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.oas.models.responses.ApiResponses;
@@ -72,6 +75,8 @@ public class OpenApiConfig {
 
 	private static final String AUTH_TAG = "인증";
 
+	private static final String ACTOR_PATTERN = "^(guest|[1-9][0-9]{0,18})$";
+
 	/** 로그인 없이 호출할 수 있는 API. SecurityConfig의 공개 규칙과 같아야 한다(OpenApiDocsTests가 실제 응답으로 확인). */
 	static final Set<String> PUBLIC_OPERATIONS = Set.of("GET /api/auth/csrf", "POST /api/auth/signup",
 			"POST /api/auth/login", "POST /api/auth/logout", "GET /api/cafes", "GET /api/cafes/{cafeId}/menus",
@@ -100,15 +105,29 @@ public class OpenApiConfig {
 			6. 인증이 필요한 API(자물쇠 표시)를 호출한다.
 			7. `POST /api/auth/logout`으로 로그아웃한다. 세션이 없어지므로 이후 변경 요청에는 새 토큰이 필요하다.
 
+			## 요청 계정 확인
+			필수 헤더 `X-Miri-Expected-Actor`가 표시된 API에서는 **Try it out**의 해당 입력란에 값을 한 번 넣는다.
+			로그인했다면 `GET /api/members/me`의 `memberId`를 10진수 문자열로 넣는다. 비로그인 모집 상세 조회에는 `guest`를 넣는다.
+			회원 ID는 1부터 9223372036854775807까지이며 앞의 0, 부호, 공백을 허용하지 않는다.
+			이 헤더는 모집 작성·상세·변경, 참여·주문, 구매·픽업, 영수증 등록·교체·조회, 내 활동 조회와 닉네임 변경에 필요하다.
+			모집 목록, 카페·메뉴 조회, 가입·로그인·로그아웃·CSRF 토큰 발급과 내 정보 조회에서는 생략한다.
+
+			세션 인증·기본 접근 제어·CSRF 검사를 통과하면 서버가 기대한 계정과 실제 인증 주체를 비교한다.
+			계정이 다르면 컨트롤러 실행 전에 409 `ACCOUNT_CHANGED`를 반환한다. 일치하면 담당자 등 도메인 권한을 검증한다.
+			성공 응답(204 포함)의 `X-Miri-Actor`는 서버가 확인한 회원 ID 또는 `guest`다.
+			`Cache-Control: no-store`로 해당 응답의 캐시 저장을 금지한다.
+
 			## 오류 응답
 			오류는 `{"code", "message"}`다. 클라이언트는 `code`로 구분한다. 각 API에는 그 API의 주요 오류만 적었다.
 
 			| 상태 | code | 상황 |
 			|---|---|---|
 			| 400 | `INVALID_INPUT` | 잘못된 JSON, 필수값 누락, 타입이 다른 값(예: 숫자 자리의 문자열), 숫자가 아닌 경로 ID |
+			| 400 | `INVALID_EXPECTED_ACTOR` | 기대 계정 헤더 누락, 중복 또는 값 형식 오류 |
 			| 401 | `UNAUTHENTICATED` | 로그인하지 않았거나 세션이 만료됨 |
 			| 403 | `INVALID_CSRF_TOKEN` | CSRF 토큰 누락, 불일치, 세션 만료. 토큰을 다시 발급받는다 |
 			| 403 | `ACCESS_DENIED` | 권한 없음(예: 담당자가 아님) |
+			| 409 | `ACCOUNT_CHANGED` | 기대 계정과 실제 인증 주체가 다름 |
 			| 503 | `SERVICE_UNAVAILABLE` | 모집글 잠금 대기 초과, 교착. 잠시 후 다시 시도한다 |
 			| 500 | `INTERNAL_ERROR` | 예상하지 못한 오류 |
 
@@ -192,10 +211,31 @@ public class OpenApiConfig {
 		if (csrf && path.startsWith("/api/recruitments")) {
 			addError(responses, "503", "`SERVICE_UNAVAILABLE` 모집글 잠금 대기 초과, 교착");
 		}
+		if (ActorBinding.applies(method.name(), path)) {
+			documentActorBinding(operation, responses);
+		}
 		// springdoc은 본문을 지정하지 않은 @ApiResponse에도 메서드 반환 타입을 넣으므로 오류 응답은 항상 덮어쓴다.
 		responses.forEach((code, response) -> {
 			if (code.charAt(0) >= '4') {
 				response.setContent(json(new Schema<>().$ref("#/components/schemas/" + ERROR_RESPONSE)));
+			}
+		});
+	}
+
+	private static void documentActorBinding(Operation operation, ApiResponses responses) {
+		operation.addParametersItem(new Parameter().name(ActorBinding.EXPECTED_ACTOR).in("header").required(true)
+				.description("기대한 요청 계정. 헤더 값 한 개에 `guest` 또는 1~9223372036854775807의 10진수 회원 ID를 넣는다. "
+						+ "회원 ID 앞의 0, 부호, 공백은 허용하지 않는다.")
+				.schema(new StringSchema().pattern(ACTOR_PATTERN)));
+		addError(responses, "400", "`INVALID_EXPECTED_ACTOR` 기대 계정 헤더 누락, 중복 또는 값 형식 오류");
+		addError(responses, "409", "`ACCOUNT_CHANGED` 기대 계정과 실제 인증 주체가 다름. 컨트롤러 실행 전 거부");
+		responses.forEach((code, response) -> {
+			if (code.startsWith("2")) {
+				response.addHeaderObject(ActorBinding.ACTUAL_ACTOR, new Header().required(true)
+						.description("서버가 인증에서 확인한 회원 ID 또는 비로그인 `guest`.")
+						.schema(new StringSchema().pattern(ACTOR_PATTERN)));
+				response.addHeaderObject(HttpHeaders.CACHE_CONTROL, new Header().required(true)
+						.description("응답을 캐시하지 않는다.").schema(new StringSchema().example("no-store")));
 			}
 		});
 	}

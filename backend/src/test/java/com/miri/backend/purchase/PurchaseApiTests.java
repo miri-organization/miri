@@ -1,5 +1,8 @@
 package com.miri.backend.purchase;
 
+import static com.miri.backend.ExpectedActorRequests.asActor;
+import static com.miri.backend.ExpectedActorRequests.authenticatedMember;
+import static com.miri.backend.ExpectedActorRequests.expectActor;
 import static com.miri.backend.participation.OrderTestData.item;
 import static com.miri.backend.participation.OrderTestData.order;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -8,7 +11,6 @@ import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.nullValue;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -38,18 +40,14 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.ResultMatcher;
-import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import com.miri.backend.TestcontainersConfiguration;
-import com.miri.backend.global.security.MemberPrincipal;
 import com.miri.backend.participation.OrderTestData;
 import com.miri.backend.recruitment.RecruitmentFixture;
 import com.miri.backend.recruitment.SharedClock;
@@ -157,7 +155,7 @@ class PurchaseApiTests {
 				jsonPath("$.viewerRole").value("HOST"));
 
 		assertThat(recruitmentRow()).containsEntry("status", "PURCHASING");
-		mockMvc.perform(get("/api/recruitments/" + recruitmentId)).andExpectAll(
+		mockMvc.perform(get("/api/recruitments/" + recruitmentId).with(expectActor("guest"))).andExpectAll(
 				jsonPath("$.status").value("PURCHASING"),
 				jsonPath("$.purchaseStartedAt").value("2026-12-01T05:05:00Z"));
 	}
@@ -223,7 +221,7 @@ class PurchaseApiTests {
 		start(choiId).andExpectAll(error(403, "ACCESS_DENIED"));
 		start(recruitmentId + 1000, kimId).andExpectAll(error(404, "RECRUITMENT_NOT_FOUND"));
 		mockMvc.perform(post(base(recruitmentId) + "/start").with(csrf())).andExpectAll(error(401, "UNAUTHENTICATED"));
-		mockMvc.perform(post(base(recruitmentId) + "/start").with(as(kimId)))
+		mockMvc.perform(post(base(recruitmentId) + "/start").with(authenticatedMember(kimId)))
 				.andExpectAll(error(403, "INVALID_CSRF_TOKEN"));
 
 		start(kimId).andExpect(status().isOk());
@@ -696,7 +694,7 @@ class PurchaseApiTests {
 		sheet(leeId).andExpectAll(error(403, "ACCESS_DENIED"));
 		sheet(choiId).andExpectAll(error(403, "ACCESS_DENIED"));
 		mockMvc.perform(get(base(recruitmentId))).andExpectAll(error(401, "UNAUTHENTICATED"));
-		mockMvc.perform(get(base(recruitmentId + 1000)).with(as(kimId)))
+		mockMvc.perform(get(base(recruitmentId + 1000)).with(asActor(kimId)))
 				.andExpectAll(error(404, "RECRUITMENT_NOT_FOUND"));
 		sheet(kimId).andExpect(status().isOk());
 
@@ -738,30 +736,30 @@ class PurchaseApiTests {
 	}
 
 	private ResultActions start(long id, long memberId) throws Exception {
-		return mockMvc.perform(post(base(id) + "/start").with(as(memberId)).with(csrf()));
+		return mockMvc.perform(post(base(id) + "/start").with(asActor(memberId)).with(csrf()));
 	}
 
 	private ResultActions patchItems(long memberId, String body) throws Exception {
-		return mockMvc.perform(patch(base(recruitmentId) + "/items").with(as(memberId)).with(csrf())
+		return mockMvc.perform(patch(base(recruitmentId) + "/items").with(asActor(memberId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(body));
 	}
 
 	private ResultActions applyAll(long memberId, String body) throws Exception {
-		return mockMvc.perform(post(base(recruitmentId) + "/apply-all").with(as(memberId)).with(csrf())
+		return mockMvc.perform(post(base(recruitmentId) + "/apply-all").with(asActor(memberId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(body));
 	}
 
 	private ResultActions sheet(long memberId) throws Exception {
-		return mockMvc.perform(get(base(recruitmentId)).with(as(memberId)));
+		return mockMvc.perform(get(base(recruitmentId)).with(asActor(memberId)));
 	}
 
 	private ResultActions cancel(long memberId, String body) throws Exception {
-		return mockMvc.perform(post("/api/recruitments/" + recruitmentId + "/cancel").with(as(memberId)).with(csrf())
+		return mockMvc.perform(post("/api/recruitments/" + recruitmentId + "/cancel").with(asActor(memberId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(body));
 	}
 
 	private void putOrder(long id, long memberId, String body) throws Exception {
-		mockMvc.perform(put("/api/recruitments/" + id + "/participations/me").with(as(memberId)).with(csrf())
+		mockMvc.perform(put("/api/recruitments/" + id + "/participations/me").with(asActor(memberId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk())
 				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON));
 	}
@@ -822,12 +820,6 @@ class PurchaseApiTests {
 	private static RecruitmentRequest recruitment(int max) {
 		return new RecruitmentRequest("제목", OrderTestData.CAFE, "장소", DEADLINE, DEADLINE.plusMinutes(30), max);
 	}
-
-	private static RequestPostProcessor as(long memberId) {
-		return authentication(UsernamePasswordAuthenticationToken.authenticated(new MemberPrincipal(memberId), null,
-				AuthorityUtils.createAuthorityList("ROLE_USER")));
-	}
-
 	private static ResultMatcher[] error(int status, String code) {
 		return new ResultMatcher[] {
 				status().is(status),

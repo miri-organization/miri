@@ -1,12 +1,13 @@
 package com.miri.backend.purchase;
 
+import static com.miri.backend.ExpectedActorRequests.asActor;
+import static com.miri.backend.ExpectedActorRequests.expectActor;
 import static com.miri.backend.participation.OrderTestData.item;
 import static com.miri.backend.participation.OrderTestData.order;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.nullValue;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -34,20 +35,16 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.ResultMatcher;
-import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import com.jayway.jsonpath.JsonPath;
 import com.miri.backend.TestcontainersConfiguration;
 import com.miri.backend.cafe.CafeMenuFixture;
-import com.miri.backend.global.security.MemberPrincipal;
 import com.miri.backend.participation.OrderTestData;
 import com.miri.backend.recruitment.RecruitmentFixture;
 import com.miri.backend.recruitment.SharedClock;
@@ -280,7 +277,7 @@ class PurchaseConfirmationApiTests {
 		long closed = recruitmentService.create(kimId, recruitment(5)).recruitmentId();
 		putOrder(closed, leeId, order(item(101, 1))).andExpect(status().isOk());
 		recruitmentService.close(kimId, closed);
-		mockMvc.perform(patch("/api/recruitments/" + closed + "/purchase/amounts").with(as(kimId)).with(csrf())
+		mockMvc.perform(patch("/api/recruitments/" + closed + "/purchase/amounts").with(asActor(kimId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(body(amount(leeParticipation, 100))))
 				.andExpectAll(error(409, "PURCHASE_NOT_IN_PROGRESS"));
 	}
@@ -387,7 +384,7 @@ class PurchaseConfirmationApiTests {
 		action(kimId, "/complete").andExpectAll(error(409, "PURCHASE_NOT_CONFIRMED"));
 		action(leeId, "/purchase/confirm").andExpectAll(error(403, "ACCESS_DENIED"));
 		mockMvc.perform(post(base() + "/purchase/confirm").with(csrf())).andExpectAll(error(401, "UNAUTHENTICATED"));
-		mockMvc.perform(post("/api/recruitments/" + (recruitmentId + 1000) + "/purchase/confirm").with(as(kimId))
+		mockMvc.perform(post("/api/recruitments/" + (recruitmentId + 1000) + "/purchase/confirm").with(asActor(kimId))
 				.with(csrf())).andExpectAll(error(404, "RECRUITMENT_NOT_FOUND"));
 
 		confirmNormally();
@@ -399,9 +396,9 @@ class PurchaseConfirmationApiTests {
 
 		long closed = recruitmentService.create(kimId, recruitment(5)).recruitmentId();
 		recruitmentService.close(kimId, closed);
-		mockMvc.perform(post("/api/recruitments/" + closed + "/purchase/confirm").with(as(kimId)).with(csrf()))
+		mockMvc.perform(post("/api/recruitments/" + closed + "/purchase/confirm").with(asActor(kimId)).with(csrf()))
 				.andExpectAll(error(409, "PURCHASE_NOT_IN_PROGRESS"));
-		mockMvc.perform(post("/api/recruitments/" + closed + "/complete").with(as(kimId)).with(csrf()))
+		mockMvc.perform(post("/api/recruitments/" + closed + "/complete").with(asActor(kimId)).with(csrf()))
 				.andExpectAll(error(409, "PURCHASE_NOT_CONFIRMED"));
 	}
 
@@ -417,15 +414,15 @@ class PurchaseConfirmationApiTests {
 		List<Map<String, Object>> participations = jdbcTemplate.queryForList("SELECT * FROM participation ORDER BY id");
 
 		items(kimId, line(leeCoffee, 1, "품절")).andExpectAll(error(409, "PURCHASE_NOT_IN_PROGRESS"));
-		mockMvc.perform(post(base() + "/purchase/apply-all").with(as(kimId)).with(csrf())
+		mockMvc.perform(post(base() + "/purchase/apply-all").with(asActor(kimId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content("{\"overwrite\":true}"))
 				.andExpectAll(error(409, "PURCHASE_NOT_IN_PROGRESS"));
 		amounts(kimId, amount(leeParticipation, 1)).andExpectAll(error(409, "PURCHASE_NOT_IN_PROGRESS"));
-		mockMvc.perform(post(base() + "/cancel").with(as(kimId)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+		mockMvc.perform(post(base() + "/cancel").with(asActor(kimId)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
 				.content("{\"reason\":\"사유\",\"confirmNoPurchase\":true}"))
 				.andExpectAll(error(409, "RECRUITMENT_CANNOT_BE_CANCELLED"));
 		putOrder(recruitmentId, leeId, order(item(101, 1))).andExpectAll(error(409, "RECRUITMENT_NOT_OPEN"));
-		mockMvc.perform(delete(base() + "/participations/me").with(as(leeId)).with(csrf()))
+		mockMvc.perform(delete(base() + "/participations/me").with(asActor(leeId)).with(csrf()))
 				.andExpectAll(error(409, "RECRUITMENT_NOT_OPEN"));
 
 		assertThat(jdbcTemplate.queryForList("SELECT * FROM order_item ORDER BY id")).isEqualTo(items);
@@ -440,10 +437,10 @@ class PurchaseConfirmationApiTests {
 		putOrder(big, leeId, order(item(104, 2))).andExpect(status().isOk());
 		putOrder(big, parkId, order(item(104, 2))).andExpect(status().isOk());
 		recruitmentService.close(kimId, big);
-		mockMvc.perform(post("/api/recruitments/" + big + "/purchase/start").with(as(kimId)).with(csrf()))
+		mockMvc.perform(post("/api/recruitments/" + big + "/purchase/start").with(asActor(kimId)).with(csrf()))
 				.andExpect(status().isOk());
 
-		mockMvc.perform(post("/api/recruitments/" + big + "/purchase/apply-all").with(as(kimId)).with(csrf())
+		mockMvc.perform(post("/api/recruitments/" + big + "/purchase/apply-all").with(asActor(kimId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content("{\"overwrite\":false}")).andExpectAll(
 						status().isOk(),
 						jsonPath("$.participants[0].referenceAmount").value(2L * Integer.MAX_VALUE),
@@ -502,7 +499,7 @@ class PurchaseConfirmationApiTests {
 	@Test
 	void hidesPurchaseResultOfCancelledRecruitment() throws Exception {
 		items(kimId, line(leeCoffee, 0, "품절")).andExpect(status().isOk());
-		mockMvc.perform(post(base() + "/cancel").with(as(kimId)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+		mockMvc.perform(post(base() + "/cancel").with(asActor(kimId)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
 				.content("{\"reason\":\"휴무\",\"confirmNoPurchase\":true}")).andExpect(status().isOk());
 
 		myOrder(leeId).andExpectAll(status().isOk(), jsonPath("$", hasKey("purchase")),
@@ -529,13 +526,13 @@ class PurchaseConfirmationApiTests {
 	}
 
 	private void applyAll() throws Exception {
-		mockMvc.perform(post(base() + "/purchase/apply-all").with(as(kimId)).with(csrf())
+		mockMvc.perform(post(base() + "/purchase/apply-all").with(asActor(kimId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content("{\"overwrite\":true}")).andExpect(status().isOk());
 	}
 
 	private ResultActions action(long memberId, String path) throws Exception {
 		return mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(base() + path)
-				.with(as(memberId)).with(csrf()));
+				.with(asActor(memberId)).with(csrf()));
 	}
 
 	private ResultActions items(long memberId, String... lines) throws Exception {
@@ -547,24 +544,24 @@ class PurchaseConfirmationApiTests {
 	}
 
 	private ResultActions patchJson(long memberId, String path, String body) throws Exception {
-		return mockMvc.perform(patch(base() + path).with(as(memberId)).with(csrf())
+		return mockMvc.perform(patch(base() + path).with(asActor(memberId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(body));
 	}
 
 	private ResultActions sheet(long memberId) throws Exception {
-		return mockMvc.perform(get(base() + "/purchase").with(as(memberId)));
+		return mockMvc.perform(get(base() + "/purchase").with(asActor(memberId)));
 	}
 
 	private ResultActions myOrder(long memberId) throws Exception {
-		return mockMvc.perform(get(base() + "/participations/me").with(as(memberId)));
+		return mockMvc.perform(get(base() + "/participations/me").with(asActor(memberId)));
 	}
 
 	private ResultActions detail() throws Exception {
-		return mockMvc.perform(get(base()));
+		return mockMvc.perform(get(base()).with(expectActor("guest")));
 	}
 
 	private ResultActions putOrder(long id, long memberId, String body) throws Exception {
-		return mockMvc.perform(put("/api/recruitments/" + id + "/participations/me").with(as(memberId)).with(csrf())
+		return mockMvc.perform(put("/api/recruitments/" + id + "/participations/me").with(asActor(memberId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(body));
 	}
 
@@ -614,12 +611,6 @@ class PurchaseConfirmationApiTests {
 	private static RecruitmentRequest recruitment(int max) {
 		return new RecruitmentRequest("제목", OrderTestData.CAFE, "장소", DEADLINE, DEADLINE.plusMinutes(30), max);
 	}
-
-	private static RequestPostProcessor as(long memberId) {
-		return authentication(UsernamePasswordAuthenticationToken.authenticated(new MemberPrincipal(memberId), null,
-				AuthorityUtils.createAuthorityList("ROLE_USER")));
-	}
-
 	private static ResultMatcher[] error(int status, String code) {
 		return new ResultMatcher[] {
 				status().is(status),

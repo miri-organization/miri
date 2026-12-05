@@ -61,6 +61,9 @@
   font-size: var(--fs-15);
   color: var(--text-secondary);
 }
+.notice {
+  margin-bottom: var(--sp-3);
+}
 /* 화면 너비에 맞춰 열 수가 자연스럽게 늘어난다 (모바일 1열 → 넓은 PC 4열) */
 .grid {
   display: grid;
@@ -80,4 +83,10 @@
 }
 .ongoing {
   margin-top: var(--sp-10);
+}
+
+.more {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--sp-5);
 }

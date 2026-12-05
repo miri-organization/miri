@@ -10,6 +10,7 @@ import lombok.RequiredArgsConstructor;
 public enum ErrorCode {
 
 	INVALID_INPUT(HttpStatus.BAD_REQUEST, "입력값을 확인해 주세요."),
+	INVALID_EXPECTED_ACTOR(HttpStatus.BAD_REQUEST, "요청을 시작한 회원을 확인할 수 없습니다."),
 	INVALID_EMAIL(HttpStatus.BAD_REQUEST, "이메일 형식을 확인해 주세요."),
 	INVALID_PASSWORD(HttpStatus.BAD_REQUEST, "비밀번호는 8~64자이며 UTF-8 기준 72바이트 이하여야 합니다."),
 	INVALID_NICKNAME(HttpStatus.BAD_REQUEST, "닉네임은 2~20자의 한글, 영문, 숫자만 사용할 수 있습니다."),
@@ -39,6 +40,7 @@ public enum ErrorCode {
 	RECRUITMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "모집글을 찾을 수 없습니다."),
 	RECEIPT_NOT_FOUND(HttpStatus.NOT_FOUND, "영수증을 찾을 수 없습니다."),
 	PARTICIPATION_NOT_FOUND(HttpStatus.NOT_FOUND, "참여한 주문이 없습니다."),
+	ACCOUNT_CHANGED(HttpStatus.CONFLICT, "로그인한 계정이 바뀌어 요청을 처리하지 않았습니다."),
 	RECRUITMENT_NOT_OPEN(HttpStatus.CONFLICT, "모집 중인 모집글만 수정하거나 마감할 수 있습니다."),
 	RECRUITMENT_CANNOT_BE_CANCELLED(HttpStatus.CONFLICT, "현재 상태에서는 모집을 취소할 수 없습니다."),
 	RECRUITMENT_ENDED(HttpStatus.CONFLICT, "종료된 모집은 수정할 수 없습니다."),

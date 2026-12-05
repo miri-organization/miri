@@ -1,10 +1,10 @@
 package com.miri.backend.cafe;
 
+import static com.miri.backend.ExpectedActorRequests.asActor;
 import static com.miri.backend.participation.OrderTestData.item;
 import static com.miri.backend.participation.OrderTestData.order;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -31,12 +31,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.ResultMatcher;
-import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.containers.Container.ExecResult;
@@ -48,7 +45,6 @@ import com.miri.backend.cafe.RealCafeMenuCatalog.Group;
 import com.miri.backend.cafe.RealCafeMenuCatalog.Menu;
 import com.miri.backend.cafe.RealCafeMenuCatalog.Option;
 import com.miri.backend.cafe.RealCafeMenuExpectation.Combination;
-import com.miri.backend.global.security.MemberPrincipal;
 import com.miri.backend.recruitment.RecruitmentFixture;
 import com.miri.backend.recruitment.dto.RecruitmentRequest;
 import com.miri.backend.recruitment.service.RecruitmentService;
@@ -232,13 +228,82 @@ class RealCafeMenuOrderTests {
 		assertThat(result.getExitCode()).as(result.getStderr()).isZero();
 
 		mockMvc.perform(get("/api/menus/{id}", hot.id())).andExpect(jsonPath("$.basePrice").value(hot.basePrice() + 300));
-		mockMvc.perform(get("/api/recruitments/{id}/participations/me", recruitmentId).with(as(participantId)))
+		mockMvc.perform(get("/api/recruitments/{id}/participations/me", recruitmentId).with(asActor(participantId)))
 				.andExpectAll(
 						status().isOk(),
 						jsonPath("$.items[0].menuName").value("카페 아메리카노 (HOT)"),
 						jsonPath("$.items[0].basePrice").value(hot.basePrice()),
 						jsonPath("$.items[0].unitPrice").value(hotTall),
 						jsonPath("$.expectedAmount").value(hotTall));
+	}
+
+	// 추가 옵션 변경분(0002)을 적용해도 기존 주문 품목은 그대로이고, 새 옵션은 서버가 기본 가격 + 추가 가격으로 계산한다.
+	// 추가 가격 기대값은 승인 근거(빽다방·메가 매장 확인, 스타벅스 2024-08-02 엑스트라 800원, 원두 팀원 확인)에서 따로 적었다.
+	@Test
+	void customOptionsKeepExistingOrdersAndAreServerPriced() throws Exception {
+		long recruitmentId = recruitment(STARBUCKS);
+		Menu hot = starbucks.get("카페 아메리카노 (HOT)");
+		int hotTall = price("카페 아메리카노 (HOT)", "HOT", "Tall");
+		putOrder(recruitmentId, order(item(hot.id(), 1, option(hot, "HOT"), option(hot, "Tall"))))
+				.andExpect(status().isOk());
+		List<Map<String, Object>> before = jdbcTemplate.queryForList(
+				"SELECT * FROM order_item_option ORDER BY order_item_id, menu_option_id");
+
+		ExecResult result = RealCafeMenuData.run(mysql, RealCafeMenuData.CUSTOM_OPTIONS);
+		assertThat(result.getExitCode()).as(result.getStderr()).isZero();
+
+		// 기존 주문 품목: 이름, 옵션, 한 잔 가격 그대로
+		assertThat(jdbcTemplate.queryForList("SELECT * FROM order_item_option ORDER BY order_item_id, menu_option_id"))
+				.isEqualTo(before);
+		mockMvc.perform(get("/api/recruitments/{id}/participations/me", recruitmentId).with(asActor(participantId)))
+				.andExpectAll(status().isOk(), jsonPath("$.items[0].unitPrice").value(hotTall),
+						jsonPath("$.items[0].options[*].optionName").value(contains("HOT", "Tall")));
+		// 메뉴 상세: 온도·사이즈 뒤에 선택 그룹(최소 0, 기본값 없음)
+		mockMvc.perform(get("/api/menus/{id}", hot.id())).andExpectAll(status().isOk(),
+				jsonPath("$.optionGroups[*].name").value(contains("온도", "사이즈", "샷 추가", "시럽 추가")),
+				jsonPath("$.optionGroups[2].minSelect").value(0),
+				jsonPath("$.optionGroups[2].options[0].isDefault").value(false));
+
+		// 담당자가 같은 메뉴를 샷·시럽 추가로 주문한다. 취합은 옵션 조합별로 나뉜다.
+		long shot = apiOption(hot.id(), "샷 추가");
+		long syrup = apiOption(hot.id(), "시럽 추가");
+		mockMvc.perform(put("/api/recruitments/{id}/participations/me", recruitmentId).with(asActor(hostId)).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(order(item(hot.id(), 2, option(hot, "HOT"), option(hot, "Tall"), shot, syrup))))
+				.andExpectAll(status().isOk(), jsonPath("$.items[0].unitPrice").value(hotTall + 800 + 800));
+		String orders = mockMvc.perform(get("/api/recruitments/{id}/orders", recruitmentId).with(asActor(hostId)))
+				.andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+		List<Map<String, Object>> totals = JsonPath.read(orders, "$.menuTotals[?(@.menuName == '카페 아메리카노 (HOT)')]");
+		assertThat(totals).extracting(total -> String.join(", ", JsonPath.<List<String>>read(total, "$.options[*].optionName"))
+				+ " x" + total.get("totalQuantity"))
+				.containsExactlyInAnyOrder("HOT, Tall x1", "HOT, Tall, 샷 추가, 시럽 추가 x2");
+
+		// 단일 선택 그룹(샷 추가: 샷 추가·2샷 추가)에서 두 개를 고르면 선택 개수 위반이다.
+		Menu paikAmericano = menusOf("빽다방 성남가천대역점").get("아메리카노");
+		long paikRecruitment = recruitment("빽다방 성남가천대역점");
+		long paikHot = option(paikAmericano, "HOT");
+		putOrder(paikRecruitment, order(item(paikAmericano.id(), 1, paikHot, apiOption(paikAmericano.id(), "샷 추가"),
+				apiOption(paikAmericano.id(), "2샷 추가")))).andExpectAll(error(400, "INVALID_OPTION_SELECTION"));
+		putOrder(paikRecruitment, order(item(paikAmericano.id(), 1, paikHot, apiOption(paikAmericano.id(), "2샷 추가"))))
+				.andExpectAll(status().isOk(), jsonPath("$.items[0].unitPrice").value(paikAmericano.basePrice() + 1200));
+
+		// 메가 시럽 추가는 원본 규칙대로 두 개까지 고를 수 있다. 우유 변경은 하나만.
+		Menu megaLatte = menusOf("메가MGC커피 가천대역점").get("카페라떼");
+		putOrder(recruitment("메가MGC커피 가천대역점"), order(item(megaLatte.id(), 1, option(megaLatte, "HOT"),
+				apiOption(megaLatte.id(), "시럽 추가"), apiOption(megaLatte.id(), "라이트바닐라시럽 추가"),
+				apiOption(megaLatte.id(), "오트밀크변경"))))
+				.andExpectAll(status().isOk(),
+						jsonPath("$.items[0].unitPrice").value(megaLatte.basePrice() + 500 + 800 + 500));
+
+		// 스타벅스 원두: 커피 스타벅스 더블 샷은 1/2디카페인만 있다.
+		Menu doubleShot = starbucks.get("커피 스타벅스 더블 샷");
+		String detail = mockMvc.perform(get("/api/menus/{id}", doubleShot.id())).andExpect(status().isOk()).andReturn()
+				.getResponse().getContentAsString(StandardCharsets.UTF_8);
+		assertThat(JsonPath.<List<String>>read(detail, "$.optionGroups[?(@.name == '원두')].options[*].name"))
+				.containsExactly("1/2디카페인");
+		putOrder(recruitment(STARBUCKS), order(item(doubleShot.id(), 1, option(doubleShot, "ICE"),
+				apiOption(doubleShot.id(), "1/2디카페인"))))
+				.andExpectAll(status().isOk(), jsonPath("$.items[0].unitPrice").value(doubleShot.basePrice() + 300));
 	}
 
 	private long recruitment(String cafe) {
@@ -274,15 +339,9 @@ class RealCafeMenuOrderTests {
 	}
 
 	private ResultActions putOrder(long recruitmentId, String body) throws Exception {
-		return mockMvc.perform(put("/api/recruitments/{id}/participations/me", recruitmentId).with(as(participantId))
+		return mockMvc.perform(put("/api/recruitments/{id}/participations/me", recruitmentId).with(asActor(participantId))
 				.with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body));
 	}
-
-	private static RequestPostProcessor as(long memberId) {
-		return authentication(UsernamePasswordAuthenticationToken.authenticated(new MemberPrincipal(memberId), null,
-				AuthorityUtils.createAuthorityList("ROLE_USER")));
-	}
-
 	private static ResultMatcher[] error(int status, String code) {
 		return new ResultMatcher[] { status().is(status), jsonPath("$.code").value(code) };
 	}

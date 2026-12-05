@@ -6,7 +6,7 @@
 | 상태 | **확정** (GPT 검토 및 사용자 최종 승인, 2026.11.25) |
 | 관련 문서 | [요구사항 정의서](../spec/REQUIREMENTS.md), [MVP 정의서](../spec/MVP.md), [상태별 역할 및 행위 허용표](../spec/PERMISSION_MATRIX.md), [회원 DB 설계](../design/database/member-schema.md), [DB 논리 설계](../design/database/logical-model.md) |
 
-1~17장은 확정 정책이다. 18장은 확정된 정책이 아니라 구현 단계에서 검토할 사항이다. 19장은 추후 연동 작업 기록이다. 21장은 구현된 회원 API 명세다.
+1~17장은 확정 정책이다. 18장은 확정된 정책이 아니라 구현 단계에서 검토할 사항이다. 19장은 추후 연동 작업 기록이다. 21장은 구현된 회원 API 명세다. 22장은 요청 계정 확인 계약이다.
 
 기존 명세와 충돌하면 이 문서의 확정 사항을 우선한다. v0.2의 세부 정책에 v0.3의 결정을 우선 적용했으며, 대응 관계는 20장에 있다.
 
@@ -217,11 +217,17 @@ Google 인증 성공과 MIRI 회원가입 완료를 구분한다.
 - 로그인 성공 시 세션 ID를 갱신한다.
 - 유휴 만료는 30분이며 절대 만료를 적용하지 않는다.
 - 로그아웃 시 현재 인증 세션을 무효화한다.
+- 인증·권한·계정 일치 검사(22장)를 통과한 요청은 처리 도중 같은 세션이 로그아웃해도 기존 인증 주체로 처리를 완료할 수 있다. 로그아웃은 이후 요청부터 인증을 차단하며, 무효화된 세션은 다시 활성화되지 않는다.
 - 만료된 세션으로 보호 자원에 접근할 수 없다.
 - 동시 로그인을 허용한다. 추후 Spring Security의 동시 세션 관리를 활용할 수 있게 한다.
 - 서버 재시작에 따른 로그인 초기화를 허용한다.
 - 세션에 비밀번호와 불필요한 개인정보를 저장하지 않는다.
 - 서버 다중화나 공유 저장소가 필요하면 Spring Session과 Redis를 도입한다. Redis 도입만으로 동시 로그인 제한이 구현되지는 않는다.
+
+**구현 주의.** 같은 세션의 동시 요청들은 세션에 저장된 `SecurityContext` 객체 하나를 함께 쓴다. Spring Security의 기본 로그아웃은 이 객체의 인증을 `null`로 지워(`clearAuthentication`), 이미 계정 검사를 통과한 다른 요청이 컨트롤러에서 인증 주체를 잃었다(상세는 GUEST 응답, 쓰기는 500). 그래서 로그아웃은 `clearAuthentication(false)`로 설정한다(`SecurityConfig`). 세션 무효화와 로그아웃 요청의 `SecurityContextHolder` 정리는 그대로 한다.
+
+- 공유 `SecurityContext` 객체를 직접 바꾸지 않는다(`SecurityContextHolder.getContext().setAuthentication(...)` 등). 인증 상태를 바꿀 때는 `SecurityContextHolderStrategy.createEmptyContext()`로 새 객체를 만들어 설정하고 `SecurityContextRepository`에 저장한다. 로그인은 이미 이 방식이다.
+- 로그아웃 설정이나 세션 저장 방식을 바꾸면 `LogoutDuringRequestIntegrationTests`가 통과하는지 확인한다.
 
 ## 12. 로그인 실패 제한
 
@@ -350,6 +356,7 @@ Google 인증 성공과 MIRI 회원가입 완료를 구분한다.
 - 429 응답의 `Retry-After` (N1)
 - 로그인 성공 후 인증 상태 유지, 세션 ID 갱신
 - 로그아웃 후 보호 자원 접근 차단
+- 계정 검사를 통과해 처리 중인 요청이 같은 세션의 로그아웃 뒤에도 기존 인증 주체로 완료되고, 로그아웃 직후와 그 요청이 끝난 뒤 모두 기존 세션이 401인지
 - 만료된 세션 접근 차단
 
 ### 소셜 인증
@@ -394,19 +401,21 @@ Google 인증 성공과 MIRI 회원가입 완료를 구분한다.
 
 ## 19. 프론트엔드 불일치 (추후 연동 작업)
 
-현재 프론트엔드는 목업이며 이번 정책 확정에서 변경하지 않았다.
+정책 확정 당시 프론트엔드는 목업이었다. F-2(공통 API Client·인증 연동, 2026.12.03)에서 해결한 항목과 남은 항목을 함께 기록한다. 이 장은 연동 작업 기록이며 정책을 바꾸지 않는다.
 
-| 파일 | 현재 | 정책 |
-|---|---|---|
-| `frontend/src/pages/AuthPages.tsx` | 닉네임 최대 12자 | 2~20자 |
-| `frontend/src/pages/AuthPages.tsx` | 가입 후 로그인 상태로 홈 이동 | 자동 로그인 없음, 로그인 화면 이동 |
-| `frontend/src/pages/AuthPages.tsx` | 닉네임 중복을 대소문자 구분, 허용 문자 검증 없음 | 대소문자 무시, 문자 제한 |
-| `frontend/src/pages/AuthPages.tsx` | 비밀번호 최소 길이만 UTF-16 길이로 검사 | 8~64 코드포인트, 72바이트 |
-| `frontend/src/pages/AuthPages.tsx` | 이메일의 ASCII와 최대 길이 검증 없음 | ASCII, 254자 |
-| `frontend/src/pages/MePage.tsx` | 닉네임 변경 UI 없음 | P0 |
-| 화면 전반 | Google 로그인, 가입 대기, 이메일 충돌, 429 안내 없음 | 필요 |
-| `frontend/vite.config.ts` 및 코드 전반 | API 호출, CSRF 전달, 프록시 설정 없음 | 필요 |
-| `frontend/src/domain/types.ts` | `Member.id`가 string | Long |
+| 파일 | 정책 확정 당시 | 정책 | 상태 |
+|---|---|---|---|
+| `frontend/src/pages/AuthPages.tsx` | 닉네임 최대 12자 | 2~20자 | **해결(F-2)**. 입력 제한 20자, 2~20자 한글·영문·숫자 사전 안내. 최종 판정은 서버 |
+| `frontend/src/pages/AuthPages.tsx` | 가입 후 로그인 상태로 홈 이동 | 자동 로그인 없음, 로그인 화면 이동 | **해결(F-2)**. 가입 201 후 로그인 화면으로 이동하고 이메일만 채움 |
+| `frontend/src/pages/AuthPages.tsx` | 닉네임 중복을 대소문자 구분, 허용 문자 검증 없음 | 대소문자 무시, 문자 제한 | **해결(F-2)**. 목업 중복 목록 제거, 중복은 서버 409 `DUPLICATE_NICKNAME`을 입력 칸에 표시. 허용 문자는 NFC 정규화 후 사전 안내 |
+| `frontend/src/pages/AuthPages.tsx` | 비밀번호 최소 길이만 UTF-16 길이로 검사 | 8~64 코드포인트, 72바이트 | **해결(F-2)**. 코드포인트·UTF-8 바이트로 사전 안내, 원문 그대로 전송 |
+| `frontend/src/pages/AuthPages.tsx` | 이메일의 ASCII와 최대 길이 검증 없음 | ASCII, 254자 | **해결(F-2, 서버 판정)**. 클라이언트는 필수값만 확인하고 형식·ASCII·길이는 서버 400 `INVALID_EMAIL`을 입력 칸에 표시 |
+| `frontend/src/pages/MePage.tsx` | 닉네임 변경 UI 없음 | P0 | **해결(F-6)**. 내 정보에서 `PATCH /api/members/me/nickname`으로 변경. 규칙은 사전 안내, 규칙 위반·중복은 서버 오류를 입력 칸에 표시. 성공 시 세션 재확인으로 회원 정보 갱신 |
+| 화면 전반 | Google 로그인, 가입 대기, 이메일 충돌, 429 안내 없음 | 필요 | 부분 해결. 429(`Retry-After`) 안내는 F-2에서 해결. Google 로그인·가입 대기·이메일 충돌 안내는 백엔드 Google 로그인 구현(현재 미구현) 이후 연결 |
+| `frontend/vite.config.ts` 및 코드 전반 | API 호출, CSRF 전달, 프록시 설정 없음 | 필요 | **해결(F-2, 인증 범위)**. Vite 프록시, 공통 API Client, 세션 쿠키·CSRF 토큰 처리, 가입·로그인·로그아웃·세션 복원 연결. 다른 화면의 API 연결은 F-3~F-6 |
+| `frontend/src/domain/types.ts` | `Member.id`가 string | Long | 부분 해결. 인증 API 타입(`frontend/src/api/auth.ts`)은 `memberId: number`. 목업 타입은 데모 데이터 제거(F-6) 때 정리 |
+
+CSRF 토큰은 세션에 저장되고 로그인할 때마다 교체되며 로그아웃·만료 시 버려진다(11장, 21장). 로그인 시 토큰 교체는 `LoginSessionIntegrationTests`에서 검증한다. F-2에서는 변경 요청을 보내기 전에 프론트엔드가 계정 전환을 확인했다. F-4에서는 요청별 계정 일치 여부를 서버에서도 확인한다(22장).
 
 ## 20. v0.2 대응과 변경 이력
 
@@ -443,6 +452,9 @@ v0.2 §23의 개발 순서는 [DB 논리 설계](../design/database/logical-mode
 | 2026.11.25 | 구현된 로그인 실패 제한 알고리즘, CSRF 토큰 저장 방식(세션), 백엔드 경로(`/api` 아래), 쿠키 설정을 반영하고 21장 추가 (Task 2-6~2-10). 18장에서 결정된 항목 제거 |
 | 2026.11.26 | 로그인 성공 시 초기화 범위(다른 IP 기록 유지)와 카운터 상한 초과 시 429 거부를 확정 (GPT 검토 및 사용자 승인) |
 | 2026.11.26 | Task 2 독립 검증 보완: 로그인 요청 형식 제한(쿼리 400, Content-Type 415), 로그인 이메일의 제어 문자 처리를 가입과 일치, 회원가입 검증 순서 명시 |
+| 2026.12.03 | 19장에 F-2(프론트엔드 인증 연동)에서 해결한 불일치와 남은 항목 기록. 정책 변경 없음 |
+| 2026.12.03 | F-4에서 요청 계정 헤더와 검증 순서를 22장에 추가 |
+| 2026.12.03 | 11장에 검사를 통과한 요청과 같은 세션 로그아웃의 처리 기준, 공유 `SecurityContext` 구현 주의를 추가하고 17장에 검증 시나리오 추가 (사용자 승인) |
 
 ## 21. 회원 API
 
@@ -455,7 +467,7 @@ v0.2 §23의 개발 순서는 [DB 논리 설계](../design/database/logical-mode
 | `POST /api/auth/login` | 모두 | `application/x-www-form-urlencoded` 본문만. `email`, `password`. 쿼리 문자열 불가 | 200 `{"memberId"}` |
 | `POST /api/auth/logout` | 모두 | | 204 |
 | `GET /api/members/me` | `ROLE_USER` | | 200 `{"memberId","email","emailVerified","nickname"}` |
-| `PATCH /api/members/me/nickname` | `ROLE_USER` | JSON `{"nickname"}` | 200, `GET /api/members/me`와 같음 |
+| `PATCH /api/members/me/nickname` | `ROLE_USER` | JSON `{"nickname"}`, 22장의 요청 헤더 | 200, `GET /api/members/me`와 같은 본문과 22장의 응답 헤더 |
 
 그 밖의 `/api/**`는 `ROLE_USER`가 필요하고, 나머지 경로는 거부한다. 공개 API는 해당 기능을 구현할 때 추가한다.
 
@@ -475,3 +487,30 @@ v0.2 §23의 개발 순서는 [DB 논리 설계](../design/database/logical-mode
 | 503 | `SERVICE_UNAVAILABLE` | 가입 재시도 후에도 교착 |
 
 404, 405, 415 등 프레임워크 오류의 code는 HTTP 상태 이름(`NOT_FOUND` 등)이다. 로그인의 지원하지 않는 Content-Type도 415 `UNSUPPORTED_MEDIA_TYPE`이다.
+
+## 22. 요청 계정 확인
+
+같은 브라우저의 다른 탭이 로그인 계정을 바꿀 수 있다. 아래 API는 화면이 요청을 시작할 때 기대한 계정을 세션의 실제 인증 주체와 비교한다.
+
+| 메서드와 경로 | 용도 |
+|---|---|
+| `POST /api/recruitments` | 모집 작성 |
+| `GET /api/recruitments/{recruitmentId}` | 모집 상세. 비로그인 조회도 적용 |
+| `PUT /api/recruitments/{recruitmentId}`, `POST /api/recruitments/{recruitmentId}/close`, `POST /api/recruitments/{recruitmentId}/cancel` | 모집 수정·마감·취소 |
+| `PUT /api/recruitments/{recruitmentId}/notice`, `PATCH /api/recruitments/{recruitmentId}/expected-return` | 공지·예상 복귀 시각 |
+| `GET`, `PUT`, `DELETE /api/recruitments/{recruitmentId}/participations/me` | 내 주문 조회·교체·철회 |
+| `GET /api/recruitments/{recruitmentId}/orders` | 담당자의 주문 취합 |
+| `POST /api/recruitments/{recruitmentId}/purchase/start`, `GET /api/recruitments/{recruitmentId}/purchase` | 구매 시작·조회 |
+| `PATCH /api/recruitments/{recruitmentId}/purchase/items`, `POST /api/recruitments/{recruitmentId}/purchase/apply-all`, `PATCH /api/recruitments/{recruitmentId}/purchase/amounts`, `POST /api/recruitments/{recruitmentId}/purchase/confirm` | 구매 수량·금액 기록과 확정 |
+| `POST /api/recruitments/{recruitmentId}/complete` | 픽업 완료 |
+| `PUT`, `GET /api/recruitments/{recruitmentId}/receipt`, `GET /api/recruitments/{recruitmentId}/receipt/image` | 영수증 등록·교체·메타데이터 조회·이미지 조회 |
+| `GET /api/members/me/recruitments`, `PATCH /api/members/me/nickname` | 내 활동 조회·닉네임 변경 |
+
+`GET /api/recruitments`, 카페·메뉴 조회(`GET /api/cafes`, `GET /api/cafes/{cafeId}/menus`, `GET /api/menus/{menuId}`), `GET /api/auth/csrf`, `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/members/me`는 이 헤더 없이 호출한다.
+
+1. 클라이언트는 `X-Miri-Expected-Actor`를 정확히 한 번 보낸다. 비로그인 기대값은 소문자 `guest`다. 로그인 기대값은 1부터 9223372036854775807까지의 회원 ID를 ASCII 10진수로 쓴 문자열이다. 회원 ID 앞의 0, 부호, 공백과 쉼표로 연결한 값은 허용하지 않는다.
+2. 서버는 세션 인증, 기본 접근 제어와 CSRF 검사를 먼저 적용한다. 보호 API의 미인증 401 `UNAUTHENTICATED`와 변경 요청의 403 `INVALID_CSRF_TOKEN`은 요청 계정 검증 전에 반환될 수 있다.
+3. 컨트롤러 실행 전에 헤더의 누락·중복·형식 오류는 400 `INVALID_EXPECTED_ACTOR`, 기대 계정과 인증 주체의 불일치는 409 `ACCOUNT_CHANGED`로 반환한다. 둘 다 21장과 같은 오류 본문을 쓴다. 계정이 일치하면 담당자 권한이나 모집 상태 등 해당 API의 검증을 적용한다.
+4. 서버는 성공 응답(204 포함)에 인증 주체에서 구한 `X-Miri-Actor`를 보낸다. 값의 형식은 요청 헤더와 같다. 적용 경로의 응답은 캐시에 저장하지 않는다. 성공 응답은 `Cache-Control: no-store`를 포함한다.
+
+필수 요청 헤더와 성공 응답 검증을 함께 활성화할 수 있도록 백엔드와 프론트엔드를 함께 배포한다. 같은 출처 API 프록시는 두 헤더와 캐시 지시자를 전달한다.
