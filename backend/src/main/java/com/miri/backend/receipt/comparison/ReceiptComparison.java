@@ -44,6 +44,9 @@ public record ReceiptComparison(ReceiptExtractionV1.Coverage coverage, List<Anal
 				throw new IllegalArgumentException("Candidate keys must be ordered combinations");
 			}
 		}
+		if (lineNos.contains(AnalysisLineResult.SYSTEM_LINE_NO) != (coverage == ReceiptExtractionV1.Coverage.PARTIAL)) {
+			throw new IllegalArgumentException("Only partial comparisons contain the required system line");
+		}
 	}
 
 }

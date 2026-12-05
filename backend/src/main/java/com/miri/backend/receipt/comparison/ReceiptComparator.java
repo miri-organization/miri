@@ -1,6 +1,7 @@
 package com.miri.backend.receipt.comparison;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -36,8 +37,8 @@ import com.miri.backend.receipt.comparison.ComparisonItem.Result;
  * <li>{@code ITEM}이 아닌 줄과 PARTIAL의 101번 판독 누락 줄은 미연결 {@code ALL}이다.</li>
  * <li>사용 가능한 정규화 이름이 없거나 원문({@code rawText})에 그 이름이 없으면 {@code ALL}이다. 이름이 카페의 어떤 메뉴
  * (현재 이름·주문 시점 이름)와도 같지 않으면 {@code ALL}이다.</li>
- * <li>온도·사이즈·옵션 근거로 후보 조합(주문 조합 + 같은 메뉴의 카탈로그 조합)을 거른다. 옵션 문자열은 모두 원문에 있을
- * 때만 근거로 쓴다.</li>
+ * <li>원문과 일치한 온도·사이즈·옵션 근거로 후보 조합을 거른다. 원문과 상충하거나 줄이 잘려
+ * 조합을 배제할 수 없으면 같은 이름의 주문 후보를 남긴다.</li>
  * <li>후보가 하나뿐이고, 옵션 근거가 확인되었고({@code options}가 null이 아니고 원문과 일치), 줄에
  * {@code CROPPED_OR_BLURRED}가 없고, 조합의 옵션이 모두 근거 또는 유일 선택지로 설명되면 {@code MATCHED}다. 주문
  * 조합이 아니면 현재 판매 중인 조합일 때만 연결해 {@code EXTRA}가 된다.</li>
@@ -79,26 +80,53 @@ public final class ReceiptComparator {
 			return LineMatch.unresolved(lineNo, line, CandidateScope.ALL, Set.of());
 		}
 		String name = line.usableNormalizedMenuName();
-		if (name == null || !ReceiptText.contains(line.rawText(), name)) {
+		if (name == null || ReceiptText.comparable(name).isEmpty()) {
 			return LineMatch.unresolved(lineNo, line, CandidateScope.ALL, Set.of());
 		}
 		Set<Long> menuIds = index.menusNamed(ReceiptText.comparable(name));
-		if (menuIds.isEmpty()) {
+		String rawName = line.rawItemName();
+		// 원문 품목명이 더 긴 실제 메뉴명이라면 그 내부의 짧은 모델 제안보다 강한 근거다.
+		if (rawName != null && longerName(rawName, name) && ReceiptText.contains(line.rawText(), rawName)) {
+			Set<Long> rawMenuIds = index.menusNamed(ReceiptText.comparable(rawName));
+			if (rawMenuIds.isEmpty()) {
+				return LineMatch.unresolved(lineNo, line, CandidateScope.ALL, Set.of());
+			}
+			if (Collections.disjoint(rawMenuIds, menuIds)) {
+				name = rawName;
+				menuIds = rawMenuIds;
+			}
+		}
+		if (menuIds.isEmpty() || !ReceiptText.contains(line.rawText(), name)
+				|| index.hasLongerMenuName(line.rawText(), name, menuIds)) {
+			return LineMatch.unresolved(lineNo, line, CandidateScope.ALL, Set.of());
+		}
+		if (line.hasIssue(Issue.CROPPED_OR_BLURRED) || line.hasIssue(Issue.TEMPERATURE_UNCLEAR)
+				|| line.hasIssue(Issue.SIZE_UNCLEAR)) {
+			return unresolved(lineNo, line, index.orderedOf(menuIds));
+		}
+		String otherText = ReceiptText.without(line.rawText(), name);
+		Set<Token> observed = index.observedVariants(menuIds, otherText, name);
+		if (!ReceiptText.hasMenuStart(line.rawText(), name, observed.stream().map(Token::value).toList())) {
 			return LineMatch.unresolved(lineNo, line, CandidateScope.ALL, Set.of());
 		}
 		List<String> options = line.usableOptions();
-		boolean optionsConfirmed = options != null
-				&& options.stream().allMatch(option -> ReceiptText.contains(line.rawText(), option));
+		boolean optionsConfirmed = options != null && index.hasOptionEvidence(menuIds, otherText, options);
 		List<Token> tokens = tokens(line, optionsConfirmed);
+		if (tokens.stream().anyMatch(token -> token.type() != Token.Type.OPTION && !observed.contains(token))
+				|| hasConflictingVariants(observed)) {
+			return unresolved(lineNo, line, index.orderedOf(menuIds));
+		}
 		Universe universe = index.universe(menuIds, tokens);
 		if (universe.combinations().isEmpty()) {
 			return unresolved(lineNo, line, index.orderedOf(menuIds));
 		}
-		if (!universe.overflow() && universe.combinations().size() == 1 && optionsConfirmed
-				&& !line.hasIssue(Issue.CROPPED_OR_BLURRED)) {
+		if (!universe.overflow() && universe.combinations().size() == 1 && optionsConfirmed) {
 			OrderCombination only = universe.combinations().iterator().next();
+			if (!index.consistent(only, List.copyOf(observed))) {
+				return unresolved(lineNo, line, index.orderedOf(menuIds));
+			}
 			if (index.covered(only, tokens) && (index.isOrdered(only) || index.sellable(only))) {
-				return LineMatch.matched(lineNo, line, only, confirmedQuantity(line));
+				return LineMatch.matched(lineNo, line, only, confirmedQuantity(line, name, observed));
 			}
 		}
 		Set<OrderCombination> candidates = new LinkedHashSet<>(universe.combinations());
@@ -109,6 +137,16 @@ public final class ReceiptComparator {
 	private static LineMatch unresolved(int lineNo, ExtractedLineV1 line, Set<OrderCombination> orderedCandidates) {
 		return orderedCandidates.isEmpty() ? LineMatch.unresolved(lineNo, line, CandidateScope.NONE, Set.of())
 				: LineMatch.unresolved(lineNo, line, CandidateScope.SUBSET, orderedCandidates);
+	}
+
+	private static boolean longerName(String literal, String proposed) {
+		String raw = ReceiptText.comparable(literal);
+		String name = ReceiptText.comparable(proposed);
+		return raw.length() > name.length() && raw.contains(name);
+	}
+
+	private static boolean hasConflictingVariants(Set<Token> observed) {
+		return observed.stream().map(Token::type).distinct().count() != observed.size();
 	}
 
 	private static List<Token> tokens(ExtractedLineV1 line, boolean optionsConfirmed) {
@@ -126,13 +164,14 @@ public final class ReceiptComparator {
 	}
 
 	/** 원문에서 확인한 수량. 사용 가능 수량이 없거나 원문에 같은 정수가 없으면 null(미확인)이다. 기본값 1을 쓰지 않는다. */
-	private static Integer confirmedQuantity(ExtractedLineV1 line) {
+	private static Integer confirmedQuantity(ExtractedLineV1 line, String menuName, Set<Token> variants) {
 		Integer quantity = line.usableQuantity();
 		if (quantity == null) {
 			return null;
 		}
 		List<String> excluded = new ArrayList<>();
-		excluded.add(line.rawItemName());
+		excluded.add(menuName);
+		variants.forEach(token -> excluded.add(token.value()));
 		if (line.options() != null) {
 			excluded.addAll(line.options());
 		}

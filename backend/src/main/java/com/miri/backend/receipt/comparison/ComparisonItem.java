@@ -29,8 +29,9 @@ public record ComparisonItem(TargetKey targetKey, Kind kind, OrderCombination co
 		Objects.requireNonNull(menuName, "menuName");
 		Objects.requireNonNull(result, "result");
 		optionLabels = List.copyOf(optionLabels);
+		combination = new OrderCombination(combination.menuId(), List.copyOf(combination.optionIds()));
 		if (!targetKey.equals(TargetKey.of(combination))
-				|| !combination.optionIds().equals(combination.optionIds().stream().sorted().toList())
+				|| !combination.optionIds().equals(combination.optionIds().stream().sorted().distinct().toList())
 				|| !optionLabels.stream().map(OptionLabel::optionId).toList().equals(combination.optionIds())) {
 			throw new IllegalArgumentException("Target key, options and labels must describe the same combination");
 		}
@@ -44,7 +45,7 @@ public record ComparisonItem(TargetKey targetKey, Kind kind, OrderCombination co
 			case MATCH -> kind == Kind.ORDERED && receiptQuantity != null && receiptQuantity == orderedQuantity;
 			case MISMATCH -> knownQuantity > orderedQuantity
 					|| (receiptQuantity != null && receiptQuantity != orderedQuantity);
-			case UNKNOWN -> receiptQuantity == null;
+			case UNKNOWN -> receiptQuantity == null && knownQuantity <= orderedQuantity;
 		};
 		if (!valid) {
 			throw new IllegalArgumentException("Comparison result does not satisfy the contract quantities");

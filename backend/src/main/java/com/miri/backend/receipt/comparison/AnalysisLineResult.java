@@ -39,6 +39,9 @@ public record AnalysisLineResult(int lineNo, ExtractedLineV1.Kind kind, Source s
 				: lineNo < 1 || lineNo >= SYSTEM_LINE_NO || extracted == null || extracted.kind() != kind) {
 			throw new IllegalArgumentException("Invalid line number, source or extracted line");
 		}
+		if (system && (matchStatus != MatchStatus.UNRESOLVED || candidateScope != CandidateScope.ALL)) {
+			throw new IllegalArgumentException("The system line must be unresolved and affect all orders");
+		}
 		if (quantity != null && (kind != ExtractedLineV1.Kind.ITEM || quantity < ExtractedLineV1.MIN_QUANTITY
 				|| quantity > ExtractedLineV1.MAX_QUANTITY)) {
 			throw new IllegalArgumentException("Only ITEM lines may carry an assignable quantity of 1 to 999");

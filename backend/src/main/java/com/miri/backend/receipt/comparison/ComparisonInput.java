@@ -1,7 +1,9 @@
 package com.miri.backend.receipt.comparison;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -13,15 +15,15 @@ public record ComparisonInput(long cafeId, List<OrderedItem> orderedItems, List<
 	public ComparisonInput {
 		orderedItems = List.copyOf(orderedItems);
 		catalog = List.copyOf(catalog);
-		Set<Long> menuIds = new HashSet<>();
-		Set<Long> optionIds = new HashSet<>();
+		Map<Long, CatalogMenu> menus = new HashMap<>();
+		Map<Long, Long> optionOwners = new HashMap<>();
 		for (CatalogMenu menu : catalog) {
-			if (!menuIds.add(menu.menuId())) {
+			if (menus.putIfAbsent(menu.menuId(), menu) != null) {
 				throw new IllegalArgumentException("Duplicate catalog menu");
 			}
 			for (CatalogMenu.CatalogGroup group : menu.groups()) {
 				for (CatalogMenu.CatalogOption option : group.options()) {
-					if (!optionIds.add(option.optionId())) {
+					if (optionOwners.putIfAbsent(option.optionId(), menu.menuId()) != null) {
 						throw new IllegalArgumentException("Duplicate catalog option");
 					}
 				}
@@ -31,6 +33,17 @@ public record ComparisonInput(long cafeId, List<OrderedItem> orderedItems, List<
 		for (OrderedItem item : orderedItems) {
 			if (!orderItemIds.add(item.orderItemId())) {
 				throw new IllegalArgumentException("Duplicate order item");
+			}
+			long menuId = item.combination().menuId();
+			CatalogMenu menu = menus.get(menuId);
+			if (menu != null && menu.cafeId() != cafeId) {
+				throw new IllegalArgumentException("Ordered menu belongs to another cafe");
+			}
+			for (Long optionId : item.combination().optionIds()) {
+				Long owner = optionOwners.putIfAbsent(optionId, menuId);
+				if (owner != null && owner != menuId) {
+					throw new IllegalArgumentException("Ordered option belongs to another menu");
+				}
 			}
 		}
 	}

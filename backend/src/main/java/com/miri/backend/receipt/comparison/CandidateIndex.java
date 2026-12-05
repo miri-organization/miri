@@ -43,9 +43,11 @@ final class CandidateIndex {
 
 	private final Map<Long, Set<String>> menuNames = new HashMap<>();
 
-	private final Map<Long, Set<String>> optionNames = new HashMap<>();
+	private final Map<Long, Set<OptionName>> optionNames = new HashMap<>();
 
-	private final Map<Long, Set<String>> optionGroupNames = new HashMap<>();
+	private final Set<Token> catalogVariants = new LinkedHashSet<>();
+
+	private final Map<Long, Set<Token>> historicalVariants = new HashMap<>();
 
 	CandidateIndex(ComparisonInput input) {
 		for (CatalogMenu menu : input.catalog()) {
@@ -58,13 +60,19 @@ final class CandidateIndex {
 				for (CatalogOption option : group.options()) {
 					optionPlaces.put(option.optionId(), new OptionPlace(menu, group, option));
 					addOptionName(option.optionId(), group.name(), option.name());
+					addVariant(catalogVariants, group.name(), option.name());
 				}
 			}
 		}
 		Map<OrderCombination, OrderedCombination> aggregated = new HashMap<>();
 		input.orderedItems().stream().sorted(Comparator.comparingLong(OrderedItem::orderItemId)).forEach(item -> {
 			addMenuName(item.combination().menuId(), item.menuName());
-			item.options().forEach(label -> addOptionName(label.optionId(), label.groupName(), label.optionName()));
+			item.options().forEach(label -> {
+				addOptionName(label.optionId(), label.groupName(), label.optionName());
+				Set<Token> variants = historicalVariants.computeIfAbsent(item.combination().menuId(),
+						id -> new LinkedHashSet<>());
+				addVariant(variants, label.groupName(), label.optionName());
+			});
 			aggregated.merge(item.combination(), OrderedCombination.first(item), OrderedCombination::add);
 		});
 		ordered = new LinkedHashMap<>();
@@ -90,6 +98,55 @@ final class CandidateIndex {
 			}
 		});
 		return found;
+	}
+
+	/** 다른 메뉴의 더 긴 표기가 원문에 있으면 그 안의 짧은 이름은 식별 근거가 아니다. */
+	boolean hasLongerMenuName(String raw, String name, Set<Long> menuIds) {
+		String proposed = ReceiptText.comparable(name);
+		return menuNames.entrySet().stream().filter(entry -> !menuIds.contains(entry.getKey()))
+			.flatMap(entry -> entry.getValue().stream())
+			.anyMatch(other -> other.length() > proposed.length() && other.contains(proposed)
+					&& ReceiptText.contains(raw, other));
+	}
+
+	boolean hasOptionEvidence(Set<Long> menuIds, String raw, List<String> options) {
+		List<String> names = optionPlaces.values().stream().filter(place -> menuIds.contains(place.menu().menuId()))
+			.map(place -> ReceiptText.comparable(place.option().name())).distinct().toList();
+		for (String option : options) {
+			String value = ReceiptText.comparable(option);
+			List<String> overlapping = names.stream()
+				.filter(other -> other.length() > value.length() && other.contains(value)).toList();
+			if (value.isEmpty() || !ReceiptText.containsOutside(raw, value, overlapping)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** 모델이 준 온도·사이즈를 검증하거나, 유일 선택지와 모순되는 원문 표기를 찾는다. */
+	Set<Token> observedVariants(Set<Long> menuIds, String raw, String verifiedMenuName) {
+		Set<Token> variants = new LinkedHashSet<>();
+		String menuName = ReceiptText.comparable(verifiedMenuName);
+		for (String temperature : List.of("hot", "ice")) {
+			if (ReceiptText.contains(raw, temperature) || menuName.endsWith("(" + temperature + ")")) {
+				variants.add(Token.of(Token.Type.TEMPERATURE, temperature));
+			}
+		}
+		// 같은 지점의 표기 사전은 모순 확인에만 쓰고, 다른 메뉴의 옵션은 조합 후보에 넣지 않는다.
+		catalogVariants.stream().filter(token -> ReceiptText.contains(raw, token.value())).forEach(variants::add);
+		menuIds.stream().flatMap(id -> historicalVariants.getOrDefault(id, Set.of()).stream())
+			.filter(token -> ReceiptText.contains(raw, token.value())).forEach(variants::add);
+		return variants;
+	}
+
+	private static void addVariant(Set<Token> variants, String group, String value) {
+		String groupName = ReceiptText.comparable(group);
+		if (groupName.equals(TEMPERATURE_GROUP)) {
+			variants.add(Token.of(Token.Type.TEMPERATURE, value));
+		}
+		else if (groupName.equals(SIZE_GROUP)) {
+			variants.add(Token.of(Token.Type.SIZE, value));
+		}
 	}
 
 	Set<OrderCombination> orderedOf(Set<Long> menuIds) {
@@ -189,8 +246,8 @@ final class CandidateIndex {
 	}
 
 	private boolean optionNamed(long optionId, String comparableName, String comparableGroup) {
-		return optionNames.getOrDefault(optionId, Set.of()).contains(comparableName) && (comparableGroup == null
-				|| optionGroupNames.getOrDefault(optionId, Set.of()).contains(comparableGroup));
+		return optionNames.getOrDefault(optionId, Set.of()).stream().anyMatch(name ->
+				name.name().equals(comparableName) && (comparableGroup == null || name.group().equals(comparableGroup)));
 	}
 
 	private void addMenuName(long menuId, String name) {
@@ -227,8 +284,8 @@ final class CandidateIndex {
 	}
 
 	private void addOptionName(long optionId, String groupName, String optionName) {
-		optionNames.computeIfAbsent(optionId, id -> new HashSet<>()).add(ReceiptText.comparable(optionName));
-		optionGroupNames.computeIfAbsent(optionId, id -> new HashSet<>()).add(ReceiptText.comparable(groupName));
+		optionNames.computeIfAbsent(optionId, id -> new HashSet<>())
+			.add(new OptionName(ReceiptText.comparable(groupName), ReceiptText.comparable(optionName)));
 	}
 
 	/** 그룹마다 선택 개수 범위의 모든 부분집합을 곱한 조합. 판매 중단 옵션도 포함한다. 상한을 넘으면 null. */
@@ -324,6 +381,9 @@ final class CandidateIndex {
 			return new OrderedCombination(combination, key, menuName, labels, Math.addExact(quantity, later.quantity));
 		}
 
+	}
+
+	private record OptionName(String group, String name) {
 	}
 
 	private record OptionPlace(CatalogMenu menu, CatalogGroup group, CatalogOption option) {
