@@ -1,10 +1,10 @@
 package com.miri.backend.cafe;
 
+import static com.miri.backend.ExpectedActorRequests.asActor;
 import static com.miri.backend.participation.OrderTestData.item;
 import static com.miri.backend.participation.OrderTestData.order;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -27,11 +27,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.containers.Container.ExecResult;
@@ -40,7 +37,6 @@ import org.testcontainers.mysql.MySQLContainer;
 import com.jayway.jsonpath.JsonPath;
 import com.miri.backend.TestcontainersConfiguration;
 import com.miri.backend.cafe.RealCafeMenuExpectation.Combination;
-import com.miri.backend.global.security.MemberPrincipal;
 import com.miri.backend.recruitment.RecruitmentFixture;
 import com.miri.backend.recruitment.dto.RecruitmentRequest;
 import com.miri.backend.recruitment.service.RecruitmentService;
@@ -205,7 +201,7 @@ class RealCafeMenuCustomOptionSnapshotTests {
 		assertThat(jdbcTemplate.queryForList(ORDER_ITEMS, participationId)).isEqualTo(itemsBefore);
 		assertThat(jdbcTemplate.queryForList(ORDER_ITEM_OPTIONS, participationId)).isEqualTo(optionsBefore);
 		assertThat(myOrder(recruitmentId, guestId)).isEqualTo(myOrderBefore);
-		String orders = mockMvc.perform(get("/api/recruitments/{id}/orders", recruitmentId).with(as(hostId)))
+		String orders = mockMvc.perform(get("/api/recruitments/{id}/orders", recruitmentId).with(asActor(hostId)))
 				.andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
 		List<Map<String, Object>> totals = JsonPath.read(orders, "$.menuTotals[?(@.menuName == '" + AMERICANO_HOT + "')]");
 		assertThat(totals).extracting(total -> String.join(", ",
@@ -256,7 +252,7 @@ class RealCafeMenuCustomOptionSnapshotTests {
 	}
 
 	private String myOrder(long recruitmentId, long memberId) throws Exception {
-		return mockMvc.perform(get("/api/recruitments/{id}/participations/me", recruitmentId).with(as(memberId)))
+		return mockMvc.perform(get("/api/recruitments/{id}/participations/me", recruitmentId).with(asActor(memberId)))
 				.andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
 	}
 
@@ -269,13 +265,8 @@ class RealCafeMenuCustomOptionSnapshotTests {
 	}
 
 	private ResultActions putOrder(long recruitmentId, long memberId, String body) throws Exception {
-		return mockMvc.perform(put("/api/recruitments/{id}/participations/me", recruitmentId).with(as(memberId))
+		return mockMvc.perform(put("/api/recruitments/{id}/participations/me", recruitmentId).with(asActor(memberId))
 				.with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body));
-	}
-
-	private static RequestPostProcessor as(long memberId) {
-		return authentication(UsernamePasswordAuthenticationToken.authenticated(new MemberPrincipal(memberId), null,
-				AuthorityUtils.createAuthorityList("ROLE_USER")));
 	}
 
 	private static void assertSucceeded(ExecResult result) {
