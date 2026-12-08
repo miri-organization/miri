@@ -18,6 +18,7 @@ import com.miri.backend.global.error.ErrorCode;
 import com.miri.backend.member.domain.Member;
 import com.miri.backend.member.repository.MemberRepository;
 import com.miri.backend.participation.repository.ParticipationRepository;
+import com.miri.backend.payment.PaymentProperties;
 import com.miri.backend.recruitment.domain.Recruitment;
 import com.miri.backend.recruitment.domain.RecruitmentContent;
 import com.miri.backend.recruitment.domain.RecruitmentPolicy;
@@ -54,6 +55,8 @@ public class RecruitmentService {
 
 	private final ParticipationRepository participationRepository;
 
+	private final PaymentProperties paymentProperties;
+
 	private final Clock clock;
 
 	@Transactional
@@ -64,7 +67,9 @@ public class RecruitmentService {
 		Cafe cafe = activeCafe(request.cafeId());
 		// 세션의 회원은 삭제되지 않으므로(회원 탈퇴 제외) 조회 없이 참조만 둔다.
 		Member host = memberRepository.getReferenceById(memberId);
-		Recruitment recruitment = recruitmentRepository.save(Recruitment.create(host, cafe, content));
+		// 결제 필수 여부는 생성 시점의 설정으로 고정한다(결제 정책 2장, D3).
+		Recruitment recruitment = recruitmentRepository
+				.save(Recruitment.create(host, cafe, content, paymentProperties.enabled()));
 		return RecruitmentResponse.of(recruitment, ViewerRole.HOST, now);
 	}
 

@@ -30,7 +30,8 @@ public record RecruitmentResponse(
 		@Nullable Instant completedAt,
 		@Nullable Instant cancelledAt,
 		@Nullable String cancelReason,
-		@Nullable Notice notice) {
+		@Nullable Notice notice,
+		boolean paymentRequired) {
 
 	public static RecruitmentResponse of(Recruitment recruitment, ViewerRole viewerRole, Instant now) {
 		// 취소 사유는 담당자와 참여자에게만 보인다(권한표 5장). 취소 상태가 아니면 값이 없다.
@@ -44,7 +45,9 @@ public record RecruitmentResponse(
 				recruitment.getMaxQuantity() - recruitment.getOrderedQuantity(), recruitment.statusAt(now),
 				recruitment.getHost().getNickname(), viewerRole, recruitment.getCreatedAt(),
 				recruitment.closedAtView(now), recruitment.getPurchaseStartedAt(), recruitment.getConfirmedAt(),
-				recruitment.getCompletedAt(), recruitment.getCancelledAt(), cancelReason, notice);
+				recruitment.getCompletedAt(), recruitment.getCancelledAt(), cancelReason, notice,
+				// 결제 필수 여부는 공개 정보다. 참여 전에 결제가 필요한 모집인지 알 수 있어야 한다.
+				recruitment.isPaymentRequired());
 	}
 
 	/** 현재 공지와 마지막 등록·수정 시각(NTC-06). */
