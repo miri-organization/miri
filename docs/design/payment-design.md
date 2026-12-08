@@ -242,7 +242,7 @@ stateDiagram-v2
 ```mermaid
 stateDiagram-v2
     [*] --> WAITING: 구매 확정(요청 금액 > 0)
-    WAITING --> RELEASED: 수령 확인 AND 이 결제의 환불 모두 DONE
+    WAITING --> RELEASED: 수령 확인 AND 필요한 환불(결제 − 정산) 완료 누계 일치, 진행 중 환불 없음
     WAITING --> ON_HOLD: 미수령 신고(NON_RECEIPT) / 환불 FAILED(REFUND_INCOMPLETE)
     ON_HOLD --> RELEASED: (NON_RECEIPT) 수령 확인, 환불 모두 DONE
     ON_HOLD --> WAITING: (NON_RECEIPT) 수령 확인, 환불 아직 PENDING
@@ -275,8 +275,7 @@ erDiagram
     recruitment ||--o{ payment : "결제 대상"
     member ||--o{ payment : "결제자"
     payment ||--o{ payment_cancel : "환불 거래"
-    payment ||--o| settlement : "정산 몫"
-    recruitment ||--o{ settlement : has
+    payment ||--o| settlement : "정산 몫(모집은 결제에서 도출)"
 
     recruitment {
         BIGINT id PK
@@ -308,7 +307,6 @@ erDiagram
     }
     settlement {
         BIGINT id PK
-        BIGINT recruitment_id FK
         BIGINT payment_id "FK, UK"
         INT amount
         VARCHAR status
@@ -324,20 +322,26 @@ erDiagram
 | E2 | 시도마다 행, `order_id` UNIQUE | 토스 `orderId` 중복 불가 |
 | E3 | 생성 컬럼 `active_member_id` = CONFIRMING 또는 (PAID이고 `refunded_amount < amount`), UNIQUE `(recruitment_id, active_member_id)` | 모집·회원당 유효 결제 하나를 DB가 보장. **환불 완료 금액** 기준이라 취소가 완료 확인된 뒤에만 슬롯·주문 잠금이 풀린다(D5) |
 | E4 | 환불 상태는 `refund_reserved_amount`(PENDING+DONE)·`refunded_amount`(DONE) | 상태 수 최소화, 초과 환불 CHECK |
-| E5 | `payment_cancel` UNIQUE `(payment_id, reason_type)` | 같은 사유 이중 환불 방지, 행마다 고정 멱등키 |
+| E5 | `payment_cancel` 생성 컬럼 `active_reason_type`(PENDING·DONE일 때만 사유) + UNIQUE `(payment_id, active_reason_type)` | 같은 사유의 진행 중·완료 환불은 하나라 이중 환불이 없고, 확정 실패한 참여자 취소는 새 행으로 다시 요청할 수 있다. 미확정은 같은 행의 고정 멱등키로 재요청 |
 | E6 | `partial_cancelable`은 승인 응답의 `isPartialCancelable` | 부분 취소 가능 여부를 카드 종류가 아니라 PG 값으로 판단 |
-| E7 | `settlement` 상태 3개(대기·보류·완료) | 승인 범위와 일치. 담당자 합계는 계산값, 계좌·지급 테이블 없음 |
+| E7 | `settlement` 상태 3개(대기·보류·완료), 모집 컬럼 없이 결제에서 모집 도출 | 승인 범위와 일치. 복합 FK(`(payment_id, recruitment_id)` → `payment(id, recruitment_id)`)는 중복 컬럼과 `payment`의 추가 UNIQUE가 필요해, 중복을 없애는 도출 방식을 택했다(Task 9-1 독립 검증 결함 1). 담당자 합계는 계산값, 계좌·지급 테이블 없음 |
 | E8 | `participation`, `order_item` 구조 변경 없음 | 기존 정책·Task 8 영향 최소화. 구매 대상 판정은 9.5.5 |
 | E9 | 카드 정보·토스 `secret`·영수증 URL 미저장, `provider`로 Fake 구분 | 개인정보 최소화, 시연 자료 구분 |
 | E10 | 재시도 예약 컬럼 없음 | 스케줄러·자동 폴링 없음(D18). 재동기화 요청 때만 처리 |
 
-### 6.3 마이그레이션 초안 (`V{n}__create_payment.sql`, 번호는 6.4)
+### 6.3 마이그레이션 (`V9__create_payment.sql`, 번호는 병합 직전 6.4에 따라 확정)
 
 ```sql
--- Task 9. 결제 필수 여부는 생성 시점 설정으로 고정한다. 기존 행은 FALSE(기존 동작)다.
+-- Task 9-1. 결제 필수 모집의 테스트 결제·환불·모의 정산(결제 정책, 설계서 6장).
+-- 버전 번호는 main 병합 직전에 최신 main의 최대 번호 + 1로 확정한다(설계서 6.4). 병합된 마이그레이션은 수정하지 않는다.
+
+-- 결제 필수 여부는 생성 시점 설정으로 고정한다. 기존 행은 FALSE이며 기존 동작을 그대로 따른다(D3).
 ALTER TABLE recruitment
   ADD COLUMN payment_required BOOLEAN NOT NULL DEFAULT FALSE AFTER max_quantity;
 
+-- 결제 시도. 결제창을 열 때마다 한 행이다. 참여 행은 철회 시 지워지므로(P3) participation이 아니라
+-- (recruitment_id, member_id)로 연결한다. active_member_id는 승인 처리 중이거나 환불 완료 전의 결제에만 값이 있어
+-- 모집·회원당 유효 결제 하나를 보장한다. 환불 "완료" 금액 기준이라 취소 완료가 확인된 뒤에만 풀린다(D5).
 CREATE TABLE payment (
   id                       BIGINT       NOT NULL AUTO_INCREMENT,
   recruitment_id           BIGINT       NOT NULL,
@@ -376,6 +380,7 @@ CREATE TABLE payment (
     REFERENCES member (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT ck_payment_provider CHECK (provider IN ('TOSS', 'FAKE')),
   CONSTRAINT ck_payment_status CHECK (status IN ('READY', 'CONFIRMING', 'PAID', 'FAILED')),
+  -- 카드 최소 결제 금액 100원(토스페이먼츠), 상한은 요청 금액과 같다(D15, G9).
   CONSTRAINT ck_payment_amount CHECK (amount BETWEEN 100 AND 1000000),
   CONSTRAINT ck_payment_refund CHECK (refunded_amount >= 0
     AND refunded_amount <= refund_reserved_amount AND refund_reserved_amount <= amount),
@@ -390,6 +395,10 @@ CREATE TABLE payment (
     OR (status = 'FAILED'     AND approved_at IS NULL AND failed_at IS NOT NULL))
 ) ENGINE = InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
+-- 환불 거래. 토스 취소 요청 하나와 대응하며 행마다 고정 멱등키를 쓴다.
+-- PENDING과 DONE 금액은 payment.refund_reserved_amount에, DONE 금액은 payment.refunded_amount에 합산한다.
+-- 같은 사유의 진행 중·완료 환불은 결제당 하나다(active_reason_type). 확정 실패(FAILED)한 사유는 새 행으로 다시 요청할 수 있다.
+-- 결과 미확정(PENDING)은 새 행을 만들지 않고 같은 행의 멱등키로 재요청하므로 이중 환불이 생기지 않는다.
 CREATE TABLE payment_cancel (
   id                BIGINT       NOT NULL AUTO_INCREMENT,
   payment_id        BIGINT       NOT NULL,
@@ -401,10 +410,12 @@ CREATE TABLE payment_cancel (
   last_error_code   VARCHAR(64)  CHARACTER SET ascii COLLATE ascii_bin NULL,
   transaction_key   VARCHAR(64)  CHARACTER SET ascii COLLATE ascii_bin NULL,
   canceled_at       DATETIME(6)  NULL,
+  active_reason_type VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin GENERATED ALWAYS AS (
+    CASE WHEN status IN ('PENDING', 'DONE') THEN reason_type ELSE NULL END) STORED,
   created_at        DATETIME(6)  NOT NULL,
   updated_at        DATETIME(6)  NOT NULL,
   PRIMARY KEY (id),
-  UNIQUE KEY uk_payment_cancel_reason (payment_id, reason_type),
+  UNIQUE KEY uk_payment_cancel_reason (payment_id, active_reason_type),
   UNIQUE KEY uk_payment_cancel_idempotency (idempotency_key),
   UNIQUE KEY uk_payment_cancel_transaction (transaction_key),
   KEY idx_payment_cancel_status (status),
@@ -412,6 +423,7 @@ CREATE TABLE payment_cancel (
     REFERENCES payment (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT ck_payment_cancel_reason CHECK (reason_type IN
     ('RECRUITMENT_CANCELLED', 'PURCHASE_ADJUSTMENT', 'PARTICIPANT_CANCELLED')),
+  -- 차액 환불은 100원 미만일 수 있다(PoC: 50원 부분 취소 성공).
   CONSTRAINT ck_payment_cancel_amount CHECK (amount BETWEEN 1 AND 1000000),
   CONSTRAINT ck_payment_cancel_status CHECK (status IN ('PENDING', 'DONE', 'FAILED')),
   CONSTRAINT ck_payment_cancel_state CHECK (
@@ -420,9 +432,12 @@ CREATE TABLE payment_cancel (
     OR (status = 'FAILED'  AND canceled_at IS NULL AND last_error_code IS NOT NULL))
 ) ENGINE = InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
+-- 모의 정산 몫. 구매 확정 시 요청 금액이 있는 결제 참여자마다 하나다. 실제 지급은 하지 않는다.
+-- 모집은 결제에서 도출한다(payment.recruitment_id). 모집 컬럼을 따로 두지 않아 결제와 다른 모집에 연결될 수 없다.
+-- 수령 확인과 필요한 환불(결제 금액 − 정산 금액)의 완료가 모두 있어야 RELEASED가 된다(D20).
+-- 환불 완료 여부처럼 행을 넘는 조건은 CHECK로 표현할 수 없어 도메인(Settlement)과 서비스가 보장한다.
 CREATE TABLE settlement (
   id               BIGINT       NOT NULL AUTO_INCREMENT,
-  recruitment_id   BIGINT       NOT NULL,
   payment_id       BIGINT       NOT NULL,
   amount           INT          NOT NULL,
   status           VARCHAR(10)  CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -435,15 +450,14 @@ CREATE TABLE settlement (
   updated_at       DATETIME(6)  NOT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uk_settlement_payment (payment_id),
-  KEY idx_settlement_recruitment (recruitment_id),
-  CONSTRAINT fk_settlement_recruitment FOREIGN KEY (recruitment_id)
-    REFERENCES recruitment (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT fk_settlement_payment FOREIGN KEY (payment_id)
     REFERENCES payment (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT ck_settlement_status CHECK (status IN ('WAITING', 'ON_HOLD', 'RELEASED')),
   CONSTRAINT ck_settlement_hold_reason CHECK (hold_reason IS NULL
     OR hold_reason IN ('NON_RECEIPT', 'REFUND_INCOMPLETE')),
+  -- 정산 몫은 요청 금액과 같으므로 100원 미만일 수 있다.
   CONSTRAINT ck_settlement_amount CHECK (amount BETWEEN 1 AND 1000000),
+  -- CHECK는 UNKNOWN(NULL 비교)이면 통과하므로 hold_reason의 NULL 여부를 먼저 명시한다.
   CONSTRAINT ck_settlement_state CHECK (
        (status = 'WAITING'  AND hold_reason IS NULL AND released_at IS NULL)
     OR (status = 'ON_HOLD'  AND hold_reason IS NOT NULL AND held_at IS NOT NULL AND released_at IS NULL
@@ -531,17 +545,18 @@ CREATE TABLE settlement (
 ```json
 { "paymentRequired": true, "testMode": true, "state": "PARTIALLY_REFUNDED",
   "orderId": "miri-...", "amount": 9000, "refundedAmount": 4500, "refundPendingAmount": 0,
-  "orderLocked": false, "approvedAt": "2026-12-16T05:10:00Z",
+  "orderLocked": true, "approvedAt": "2026-12-16T05:10:00Z",
   "settlement": { "status": "WAITING", "amount": 4500, "receivedAt": null, "holdReason": null } }
 ```
 
-참여하지 않았으면 404 `PARTICIPATION_NOT_FOUND`. 담당자는 `paymentRequired: false`.
+`orderLocked`는 유효 결제(`Payment.isActive()`: 승인 처리 중이거나 환불 완료 금액 < 결제 금액)가 있는지다. 위 예시처럼 부분 환불된 결제는 유효하므로 true다. 참여하지 않았으면 404 `PARTICIPATION_NOT_FOUND`. 담당자는 `paymentRequired: false`.
 
 #### A5 참여자 결제 취소
 
-- 논리 상태 OPEN·CLOSED, PAID이고 환불 예약 없음(409 `PAYMENT_NOT_CANCELLABLE`).
-- 같은 트랜잭션에서 `PARTICIPANT_CANCELLED` 전액 환불 예약 → 커밋 후 토스 취소 → 완료 확인 시 `refunded_amount = amount`가 되어 잠금 해제.
-- 응답은 A4. 미확정이면 "결제 취소 처리 중"이며 잠금 유지.
+- 논리 상태 OPEN·CLOSED, PAID이고 남은 잔액이 있어야 한다(409 `PAYMENT_NOT_CANCELLABLE`). 금액은 받지 않고 남은 잔액 전체를 환불한다(부분 금액 불가).
+- 같은 트랜잭션에서 `PARTICIPANT_CANCELLED` 잔액 전체 환불 예약 → 커밋 후 토스 취소 → 완료 확인 시 `refunded_amount = amount`가 되어 잠금 해제.
+- 응답은 A4. 결과별 처리: 진행 중·미확정이면 "결제 취소 처리 중", 잠금 유지, 구매 시작 일시 제한. 확정 실패면 "결제 취소 실패", 기존 결제 유효, 잠금 유지, 구매 대상 포함. 완료면 잠금 해제, 구매 대상 제외.
+- 재시도: 진행 중·미확정 환불이 있으면 A5를 다시 호출해도 새 환불을 만들지 않고 같은 행의 멱등키로 재요청한다(A10과 같음). 확정 실패 뒤의 A5는 새 환불 행(새 멱등키)을 만든다. 같은 사유의 진행 중·완료 환불은 결제당 하나라 이중 환불이 생기지 않는다.
 
 #### A6 담당자 결제 현황
 
@@ -575,7 +590,7 @@ A7은 `received_at`을 기록하고 `NON_RECEIPT` 보류를 지운다. 환불이
 |---|---|
 | `POST /api/recruitments`, `GET .../{id}` | 응답에 `paymentRequired` |
 | `PUT·DELETE .../participations/me` | 유효 결제·처리 중 승인·취소 처리 중이면 409 `ORDER_LOCKED_BY_PAYMENT` |
-| `POST .../purchase/start` | 잠금 뒤 (1) CONFIRMING 시도가 있으면 409 `PAYMENT_CONFIRMATION_IN_PROGRESS`, (2) 구매 대상 비담당 참여자가 없으면 409 `NO_PAID_PARTICIPANTS`. 성공 시 미결제자 품목 0·`결제 미완료` 기록 |
+| `POST .../purchase/start` | 잠금 뒤 (1) CONFIRMING 시도가 있으면 409 `PAYMENT_CONFIRMATION_IN_PROGRESS`, (2) 참여자 직접 취소가 PENDING이면 409 `PAYMENT_REFUND_IN_PROGRESS`, (3) 구매 대상 비담당 참여자가 없으면 409 `NO_PAID_PARTICIPANTS`. 성공 시 미결제자 품목 0·`결제 미완료` 기록 |
 | `GET .../purchase` | D17: `participants`는 구매 대상만, `excludedParticipants`(닉네임·품목·사유 `UNPAID`)는 이력용. `totalQuantity`·`totalActualQuantity`·`blockers`·`nothingToDeliver`·신규 `targetParticipantCount`는 구매 대상 기준. 참여자에 `paidAmount`, `partialCancelable` |
 | `PATCH .../purchase/items` | 제외 참여자 품목이면 409 `PARTICIPATION_NOT_PAID` |
 | `POST .../purchase/apply-all` | 제외 참여자 건너뜀 |
@@ -590,7 +605,7 @@ A7은 `received_at`을 기록하고 `NON_RECEIPT` 보류를 지운다. 환불이
 |---|---|
 | 400 | `INVALID_PICKUP_ISSUE_REASON` |
 | 404 | `PAYMENT_NOT_FOUND`, `SETTLEMENT_NOT_FOUND` |
-| 409 | `PAYMENT_NOT_REQUIRED`, `PAYMENT_NOT_OPEN`, `HOST_PAYMENT_NOT_ALLOWED`, `PAYMENT_IN_PROGRESS`, `PAYMENT_ALREADY_COMPLETED`, `PAYMENT_AMOUNT_OUT_OF_RANGE`, `PAYMENT_AMOUNT_MISMATCH`, `PAYMENT_EXPIRED`, `PAYMENT_ORDER_CHANGED`, `PAYMENT_FAILED`, `PAYMENT_REJECTED`, `PAYMENT_NOT_CANCELLABLE`, `PAYMENT_CONFIRMATION_IN_PROGRESS`, `ORDER_LOCKED_BY_PAYMENT`, `NO_PAID_PARTICIPANTS`, `PARTICIPATION_NOT_PAID`, `REQUESTED_AMOUNT_EXCEEDS_PAID`, `SETTLEMENT_NOT_ACTIONABLE` |
+| 409 | `PAYMENT_NOT_REQUIRED`, `PAYMENT_NOT_OPEN`, `HOST_PAYMENT_NOT_ALLOWED`, `PAYMENT_IN_PROGRESS`, `PAYMENT_ALREADY_COMPLETED`, `PAYMENT_AMOUNT_OUT_OF_RANGE`, `PAYMENT_AMOUNT_MISMATCH`, `PAYMENT_EXPIRED`, `PAYMENT_ORDER_CHANGED`, `PAYMENT_FAILED`, `PAYMENT_REJECTED`, `PAYMENT_NOT_CANCELLABLE`, `PAYMENT_CONFIRMATION_IN_PROGRESS`, `PAYMENT_REFUND_IN_PROGRESS`, `ORDER_LOCKED_BY_PAYMENT`, `NO_PAID_PARTICIPANTS`, `PARTICIPATION_NOT_PAID`, `REQUESTED_AMOUNT_EXCEEDS_PAID`, `SETTLEMENT_NOT_ACTIONABLE` |
 | 503 | `PAYMENT_GATEWAY_UNAVAILABLE` |
 
 ---
@@ -816,7 +831,7 @@ sequenceDiagram
 
 #### 9.5.5 미결제 주문의 완전한 제외 [승인 D4]
 
-**구매 대상 판정:** 담당자이거나, `PARTICIPANT_CANCELLED` 환불이 없는 PAID 결제를 하나 이상 가진 참여자(취소 후 다시 결제한 경우 새 결제로 판정). 구매 시작 뒤에는 새 승인(9.5.1)이나 참여자 취소(4.2)가 생기지 않으므로 이 판정은 구매 시작 이후 바뀌지 않는다. 새 컬럼이 필요 없다.
+**구매 대상 판정:** 담당자이거나, `PARTICIPANT_CANCELLED` 환불이 PENDING·DONE이 아닌 PAID 결제를 하나 이상 가진 참여자(취소 후 다시 결제한 경우 새 결제로 판정). 참여자 취소가 확정 실패(FAILED)하면 기존 결제가 유효하므로 구매 대상에 남고, 진행 중(PENDING)이면 구매 시작이 일시 제한된다. 확정 차액 환불로 전액 환불돼도 참여자 취소가 아니므로 빠지지 않는다. 구매 시작 뒤에는 새 승인(9.5.1)이나 참여자 취소(4.2)가 생기지 않으므로 이 판정은 구매 시작 이후 바뀌지 않는다. 새 컬럼이 필요 없다(`PurchaseTargets`).
 
 | 층 | 처리 |
 |---|---|
@@ -893,8 +908,8 @@ sequenceDiagram
 | Task | 내용 | 예상 | 선행 | 주요 변경 파일 | 테스트 |
 |---|---|---|---|---|---|
 | **9-0 PoC** | U3·U5·U6·U8, 시연 경로 확정 | 0.5일 | 팀 테스트 키 | 없음(결과 기록) | 수동 |
-| **9-1 정책 반영** | 승인 결정을 `docs/policies/payment-policy.md`, MVP·요구사항·구매 정책·README에 반영 | 0.25일 | 14.2 결정 | `docs/**` | 문서 정합성 |
-| **9-2 결제 코어** | V{n}, `payment` 패키지, Toss 게이트웨이(RestClient, Read 60초), A1·A2·A4·A10(승인), 라이브 키 차단 | 1.25일 | 9-0, 9-1 | `payment/**`, `V{n}`, `application.yaml`, `.env.example`, `ErrorCode`, `Recruitment`, `RecruitmentResponse` | 제약, 클라이언트 계약, 승인·미확정·Tx2 실패 |
+| **9-1 정책·스키마·상태 모델** (완료) | 정책 문서 반영, V9 스키마, 결제·환불·정산 엔티티와 상태 모델, 금액·주문 지문·구매 대상 규칙, 오류 코드, 모집 생성 시 `payment_required` 저장과 응답 노출. 독립 검증 결함 수정 포함. PG 호출·결제 API·서비스 연결은 제외 | 1일 | 14장 결정 | `docs/**`, `V9`, `payment/domain/**`, `payment/repository/**`, `PaymentProperties`, `ErrorCode`, `Recruitment`, `RecruitmentService`, `RecruitmentResponse` | 제약(Testcontainers), 도메인 단위, 매핑, 모집 API |
+| **9-2 결제 코어** | Toss·Fake 게이트웨이(RestClient, Read 60초), A1·A2·A4·A10(승인), 라이브 키 차단, 결제 서비스와 트랜잭션 경계 | 1.25일 | 9-0, 9-1 | `payment/**`, `application.yaml`, `.env.example` | 클라이언트 계약, 승인·미확정·Tx2 실패, 장애 주입 |
 | **9-3 주문·구매·환불 연계** | 주문 잠금, A5, 구매 시작 차단·제외, 구매 대상 집계, 금액 상한, 확정 환불, 모집 취소 환불, A10(환불), A6 | 1.25일 | 9-2 | `ParticipationService`·`PurchaseService`·`RecruitmentService`(훅), `PurchaseSheetResponse`, `payment/**` | 회귀, 환불 통합, 동시성 |
 | **9-4 수령·모의 정산** | settlement, A7·A8, 환불 완료 연동 | 0.5일 | 9-3 | `payment/settlement/**` | 상태 전이, I1~I7 |
 | **9-5 통합 검증** | Fake E2E, 실토스 시연 흐름 1회, 문서 결과 반영 | 0.5일 | 9-4 | 테스트, `docs/**` | 전체 테스트 |

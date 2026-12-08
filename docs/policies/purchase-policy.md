@@ -333,7 +333,7 @@ Task 6은 구매 시작, 실제 구매 수량·사유, 정상 구매 일괄 반�
 
 | 대상 | 예외 |
 |---|---|
-| 구매 시작(3장) | 결제 승인 처리 중인 참여자가 있으면 409 `PAYMENT_CONFIRMATION_IN_PROGRESS`. 구매 대상 비담당 참여자가 없으면 409 `NO_PAID_PARTICIPANTS`. 성공 시 미결제자 품목을 0·`결제 미완료`로 기록 |
+| 구매 시작(3장) | 결제 승인 처리 중인 참여자가 있으면 409 `PAYMENT_CONFIRMATION_IN_PROGRESS`, 참여자 직접 취소가 진행 중·미확정이면 409 `PAYMENT_REFUND_IN_PROGRESS`. 구매 대상 비담당 참여자가 없으면 409 `NO_PAID_PARTICIPANTS`. 성공 시 미결제자 품목을 0·`결제 미완료`로 기록 |
 | 수량 저장·일괄 반영(4·5장) | 미결제로 제외된 참여자 품목 수정 409 `PARTICIPATION_NOT_PAID`, 일괄 반영에서 제외 |
 | 요청 금액(6장) | 요청 금액 ≤ 결제 금액(409 `REQUESTED_AMOUNT_EXCEEDS_PAID`) |
 | 구매 시트(7장) | `participants`는 구매 대상만, `excludedParticipants`는 제외 이력. 집계·`blockers`·`nothingToDeliver`·`targetParticipantCount`는 구매 대상 기준. `paidAmount`, `partialCancelable` 추가 |
