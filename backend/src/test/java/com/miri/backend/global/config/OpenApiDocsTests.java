@@ -61,7 +61,9 @@ class OpenApiDocsTests {
 
 	private static final String RECEIPT_PATH = "/api/recruitments/{recruitmentId}/receipt";
 
-	private static final Set<String> TAGS = Set.of("인증", "회원", "카페·메뉴", "모집", "참여·주문", "구매", "영수증", "내 활동");
+	private static final String PAYMENT_PATH = "/api/recruitments/{recruitmentId}/payments";
+
+	private static final Set<String> TAGS = Set.of("인증", "회원", "카페·메뉴", "모집", "참여·주문", "구매", "영수증", "결제", "내 활동");
 
 	/** 컨트롤러가 없고 Spring Security 필터가 처리하는 API. */
 	private static final Set<String> FILTER_OPERATIONS = Set.of("POST /api/auth/login", "POST /api/auth/logout");
@@ -80,6 +82,8 @@ class OpenApiDocsTests {
 			"PATCH /api/recruitments/{recruitmentId}/purchase/amounts",
 			"POST /api/recruitments/{recruitmentId}/purchase/confirm", "POST /api/recruitments/{recruitmentId}/complete",
 			"PUT " + RECEIPT_PATH, "GET " + RECEIPT_PATH, "GET " + RECEIPT_PATH + "/image",
+			"POST " + PAYMENT_PATH, "POST " + PAYMENT_PATH + "/{orderId}/confirm", "GET " + PAYMENT_PATH + "/me",
+			"POST " + PAYMENT_PATH + "/sync",
 			"GET /api/members/me/recruitments", "PATCH /api/members/me/nickname");
 
 	@Autowired
@@ -150,7 +154,7 @@ class OpenApiDocsTests {
 	void groupsEveryOperationByDomainWithSummary() {
 		List<String> tagOrder = new ArrayList<>();
 		spec.get("tags").forEach(tag -> tagOrder.add(tag.get("name").asString()));
-		assertThat(tagOrder).containsExactly("인증", "회원", "카페·메뉴", "모집", "참여·주문", "구매", "영수증", "내 활동");
+		assertThat(tagOrder).containsExactly("인증", "회원", "카페·메뉴", "모집", "참여·주문", "구매", "영수증", "결제", "내 활동");
 
 		operations().forEach((name, operation) -> {
 			assertThat(operation.get("tags")).as(name).hasSize(1);
@@ -167,6 +171,9 @@ class OpenApiDocsTests {
 					.filter(code -> code.startsWith("2")).toList();
 			if (name.equals("PUT " + RECEIPT_PATH)) {
 				assertThat(success).as(name).containsExactlyInAnyOrder("200", "201");
+			} else if (name.equals("POST " + PAYMENT_PATH + "/{orderId}/confirm")) {
+				// 결제 완료 200, 결과 미확정 202(결제 정책 8장 A2).
+				assertThat(success).as(name).containsExactlyInAnyOrder("200", "202");
 			} else {
 				assertThat(success).as(name).hasSize(1);
 			}

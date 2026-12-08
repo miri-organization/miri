@@ -19,6 +19,7 @@ import com.miri.backend.member.domain.Member;
 import com.miri.backend.member.repository.MemberRepository;
 import com.miri.backend.participation.repository.ParticipationRepository;
 import com.miri.backend.payment.PaymentProperties;
+import com.miri.backend.payment.service.PaymentGuard;
 import com.miri.backend.recruitment.domain.Recruitment;
 import com.miri.backend.recruitment.domain.RecruitmentContent;
 import com.miri.backend.recruitment.domain.RecruitmentPolicy;
@@ -44,6 +45,9 @@ public class RecruitmentService {
 
 	private static final int MAX_PAGE_SIZE = 50;
 
+	private static final java.util.Set<RecruitmentStatus> CANCELLABLE = java.util.EnumSet.of(RecruitmentStatus.OPEN,
+			RecruitmentStatus.CLOSED, RecruitmentStatus.PURCHASING);
+
 	private static final List<RecruitmentStatus> PROGRESSING = List.of(RecruitmentStatus.CLOSED,
 			RecruitmentStatus.PURCHASING, RecruitmentStatus.PURCHASE_CONFIRMED);
 
@@ -56,6 +60,8 @@ public class RecruitmentService {
 	private final ParticipationRepository participationRepository;
 
 	private final PaymentProperties paymentProperties;
+
+	private final PaymentGuard paymentGuard;
 
 	private final Clock clock;
 
@@ -140,6 +146,10 @@ public class RecruitmentService {
 		String reason = RecruitmentPolicy.cancelReason(request.reason());
 		Recruitment recruitment = lockHostedBy(recruitmentId, memberId);
 		Instant now = now();
+		// 결제 필수 모집은 승인 처리 중이면 일시 제한한다(D21). 취소할 수 없는 상태의 오류가 우선이다.
+		if (CANCELLABLE.contains(recruitment.statusAt(now))) {
+			paymentGuard.requireCancelAllowed(recruitment);
+		}
 		if (recruitment.statusAt(now) == RecruitmentStatus.PURCHASING) {
 			// 구매 정책 9장: 기록된 구매가 있으면 확인 여부와 관계없이 취소할 수 없으므로 먼저 검사한다(I8).
 			if (participationRepository.existsPurchasedItem(recruitmentId)) {

@@ -18,6 +18,7 @@ import com.miri.backend.global.error.ErrorCode;
 import com.miri.backend.participation.domain.OrderItem;
 import com.miri.backend.participation.domain.Participation;
 import com.miri.backend.participation.repository.ParticipationRepository;
+import com.miri.backend.payment.service.PaymentGuard;
 import com.miri.backend.purchase.domain.AmountLine;
 import com.miri.backend.purchase.domain.ConfirmBlocker;
 import com.miri.backend.purchase.domain.PurchaseConditions;
@@ -51,6 +52,8 @@ public class PurchaseService {
 
 	private final ParticipationRepository participationRepository;
 
+	private final PaymentGuard paymentGuard;
+
 	private final Clock clock;
 
 	/** 검증 순서: 잠금·존재(404) → 담당자(403) → 논리 상태 CLOSED(409) → 담당자 외 참여자(409). */
@@ -58,6 +61,10 @@ public class PurchaseService {
 	public RecruitmentResponse start(Long memberId, Long recruitmentId) {
 		Recruitment recruitment = lockHostedBy(recruitmentId, memberId);
 		Instant now = now();
+		// 결제 필수 모집은 승인 처리 중·참여자 취소 미확정이면 일시 제한한다(D19). 상태 오류가 우선이다.
+		if (recruitment.statusAt(now) == RecruitmentStatus.CLOSED) {
+			paymentGuard.requirePurchaseStartAllowed(recruitment);
+		}
 		boolean hasOtherParticipants = participationRepository.existsByRecruitmentIdAndMemberIdNot(recruitmentId,
 				memberId);
 		recruitment.startPurchase(now, hasOtherParticipants);

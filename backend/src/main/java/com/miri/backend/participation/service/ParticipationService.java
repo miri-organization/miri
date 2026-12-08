@@ -23,6 +23,7 @@ import com.miri.backend.participation.dto.MyOrderResponse;
 import com.miri.backend.participation.dto.OrderRequest;
 import com.miri.backend.participation.repository.ParticipationRepository;
 import com.miri.backend.participation.service.OrderCatalog.Choices;
+import com.miri.backend.payment.service.PaymentGuard;
 import com.miri.backend.recruitment.domain.Recruitment;
 import com.miri.backend.recruitment.repository.RecruitmentRepository;
 
@@ -44,6 +45,8 @@ public class ParticipationService {
 
 	private final OrderCatalog orderCatalog;
 
+	private final PaymentGuard paymentGuard;
+
 	private final Clock clock;
 
 	/**
@@ -56,6 +59,8 @@ public class ParticipationService {
 		OrderRequestPolicy.validate(lines);
 		Recruitment recruitment = lock(recruitmentId);
 		recruitment.requireOpen(now());
+		// 결제 필수 모집에서 결제·승인·취소 처리 중이면 주문을 바꿀 수 없다(결제 정책 3장, D5).
+		paymentGuard.requireOrderChangeAllowed(recruitment, memberId);
 		Participation participation = participationRepository.findWithItems(recruitmentId, memberId).orElse(null);
 		Map<OrderCombination, OrderItem> existing = participation == null ? Map.of()
 				: participation.getItems().stream()
@@ -110,6 +115,7 @@ public class ParticipationService {
 	public void withdraw(Long memberId, Long recruitmentId) {
 		Recruitment recruitment = lock(recruitmentId);
 		recruitment.requireOpen(now());
+		paymentGuard.requireOrderChangeAllowed(recruitment, memberId);
 		Participation participation = participationRepository.findWithItems(recruitmentId, memberId)
 				.orElseThrow(() -> new BusinessException(ErrorCode.PARTICIPATION_NOT_FOUND));
 		recruitment.changeOrderedQuantity(recruitment.getOrderedQuantity() - participation.totalQuantity());
