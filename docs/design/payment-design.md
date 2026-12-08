@@ -235,7 +235,7 @@ stateDiagram-v2
     [*] --> FAILED: 부분 취소 불가(isPartialCancelable=false, PG 미호출, D7)
 ```
 
-**완료 확인 기준(D20, PoC 반영):** PG `status`(`CANCELED`/`PARTIAL_CANCELED`)만으로 판단하지 않는다. 부분 취소 뒤 전액 취소해도 `status`는 `PARTIAL_CANCELED`로 남기 때문이다(PoC). (1) 취소 응답의 `cancels[]`에 DB에 아직 없는 `transactionKey`를 가진 취소 객체가 있고 그 `cancelAmount`가 이 요청 금액과 같으며 `cancelStatus = DONE`이고, `balanceAmount = 결제 금액 − (DONE 환불 합계 + 이 금액)`이면 DONE이다. (2) 응답을 받지 못했거나 `ALREADY_CANCELED_PAYMENT`·`NOT_CANCELABLE_AMOUNT`·`IDEMPOTENT_REQUEST_PROCESSING`을 받으면 결제 조회(`GET /v1/payments/{paymentKey}`)로 같은 조건을 확인한다. 조회의 `cancels[]` 합계와 `balanceAmount`가 DB 기록과 이 요청을 합친 값과 맞으면 DONE, 이 요청 전 상태 그대로면 PENDING 유지, 그 밖의 불일치는 FAILED(`last_error_code = BALANCE_MISMATCH`)로 두어 정산을 보류한다.
+**완료 확인 기준(D20, PoC 반영):** PG `status`(`CANCELED`/`PARTIAL_CANCELED`)만으로 판단하지 않는다. 부분 취소 뒤 전액 취소해도 `status`는 `PARTIAL_CANCELED`로 남기 때문이다(PoC). (1) 취소 응답의 `cancels[]`에 DB에 아직 없는 `transactionKey`를 가진 취소 객체가 있고 그 `cancelAmount`가 이 요청 금액과 같으며 `cancelStatus = DONE`이고, `balanceAmount = 결제 금액 − (DONE 환불 합계 + 이 금액)`이면 DONE이다. (2) 응답을 받지 못했거나 `ALREADY_CANCELED_PAYMENT`·`NOT_CANCELABLE_AMOUNT`·`IDEMPOTENT_REQUEST_PROCESSING`을 받으면 결제 조회(`GET /v1/payments/{paymentKey}`)로 같은 조건을 확인한다. 조회의 `cancels[]` 합계와 `balanceAmount`가 DB 기록과 이 요청을 합친 값과 맞으면 DONE, 이 요청 전 상태 그대로면 PENDING 유지한다. 그 밖의 불일치는 결과 미확정으로 보고 PENDING을 유지하며 `last_error_code = BALANCE_MISMATCH`만 기록한다. **결과 미확정 상태에서는 PG 잔액 불일치만을 근거로 FAILED로 바꾸거나 새 멱등키를 발급하지 않는다**(같은 행의 고정 멱등키로만 재요청). 정산은 필요한 환불이 완료되지 않으므로 계속 대기하며, 확정 오류 응답을 받은 경우에만 FAILED로 둔다(Task 9-1 재검증).
 
 ### 5.3 정산 몫 (`settlement.status`)
 
@@ -758,7 +758,7 @@ sequenceDiagram
 | 승인 Tx1 ↔ 주문 수정·철회 | Tx1이 먼저면 수정 409 `ORDER_LOCKED_BY_PAYMENT`, 수정이 먼저면 지문 불일치로 Tx1 409 |
 | 승인 Tx1 ↔ 마감 | 영향 없음(CLOSED도 결제 가능) |
 | 승인 재요청 중복 | 9.5.3 |
-| 참여자 결제 취소 ↔ 구매 시작 | 취소가 먼저면 그 참여자는 제외(취소 처리 중 포함). 시작이 먼저면 취소 409 `PAYMENT_NOT_CANCELLABLE` |
+| 참여자 결제 취소 ↔ 구매 시작 | 잠금 순서. 취소 요청이 먼저면 그 취소가 처리 중이거나 결과 미확정인 동안 구매 시작은 409 `PAYMENT_REFUND_IN_PROGRESS`로 일시 제한되고, 전액 환불 완료가 확인되면 그 참여자를 제외하고 시작할 수 있다. 확정 실패하면 기존 결제가 유효하므로 구매 대상에 포함한 채 시작할 수 있다. 시작이 먼저면 취소 409 `PAYMENT_NOT_CANCELLABLE` |
 | 구매 확정 ↔ 모집 취소 | 기존 표와 같음. 차액 환불과 전액 환불 중 하나만 예약 |
 | 같은 PENDING을 확정 요청과 재동기화가 동시에 실행 | 같은 멱등키라 PG 1회 처리, 반영은 PENDING 조건부라 1회 |
 | 수령 확인 ↔ 미수령 신고 | 모집 잠금으로 직렬화 |
@@ -772,7 +772,7 @@ sequenceDiagram
 | I2 | `refunded_amount = Σ cancel.amount (DONE)` |
 | I3 | 확정 후 구매 대상 결제 참여자: `amount − refund_reserved = requested_amount`. 단, 환불 FAILED인 참여자는 정산 ON_HOLD(REFUND_INCOMPLETE) |
 | I4 | 정산 몫 `amount = requested_amount`, 요청 금액 0이면 정산 몫 없음 |
-| I5 | RELEASED이면 그 결제의 PENDING·FAILED 환불 없음 |
+| I5 | RELEASED이면 현재 필요한 환불(결제 − 정산)이 완료됐고(완료 누계 = 필요 금액) 처리 중(PENDING) 환불이 없다. 과거 FAILED 환불 이력 자체는 정산 차단 사유가 아니다(확정 실패 후 재요청이 완료된 경우 등) |
 | I6 | 담당자 회원의 결제·정산 행 없음 |
 | I7 | PURCHASING 이후 CONFIRMING 시도 없음 |
 
@@ -909,8 +909,8 @@ sequenceDiagram
 |---|---|---|---|---|---|
 | **9-0 PoC** | U3·U5·U6·U8, 시연 경로 확정 | 0.5일 | 팀 테스트 키 | 없음(결과 기록) | 수동 |
 | **9-1 정책·스키마·상태 모델** (완료) | 정책 문서 반영, V9 스키마, 결제·환불·정산 엔티티와 상태 모델, 금액·주문 지문·구매 대상 규칙, 오류 코드, 모집 생성 시 `payment_required` 저장과 응답 노출. 독립 검증 결함 수정 포함. PG 호출·결제 API·서비스 연결은 제외 | 1일 | 14장 결정 | `docs/**`, `V9`, `payment/domain/**`, `payment/repository/**`, `PaymentProperties`, `ErrorCode`, `Recruitment`, `RecruitmentService`, `RecruitmentResponse` | 제약(Testcontainers), 도메인 단위, 매핑, 모집 API |
-| **9-2 결제 코어** | Toss·Fake 게이트웨이(RestClient, Read 60초), A1·A2·A4·A10(승인), 라이브 키 차단, 결제 서비스와 트랜잭션 경계 | 1.25일 | 9-0, 9-1 | `payment/**`, `application.yaml`, `.env.example` | 클라이언트 계약, 승인·미확정·Tx2 실패, 장애 주입 |
-| **9-3 주문·구매·환불 연계** | 주문 잠금, A5, 구매 시작 차단·제외, 구매 대상 집계, 금액 상한, 확정 환불, 모집 취소 환불, A10(환불), A6 | 1.25일 | 9-2 | `ParticipationService`·`PurchaseService`·`RecruitmentService`(훅), `PurchaseSheetResponse`, `payment/**` | 회귀, 환불 통합, 동시성 |
+| **9-2 결제 코어** | Toss·Fake 게이트웨이(RestClient, Read 60초), A1·A2·A4·A10(승인), 라이브 키 차단, 결제 서비스와 트랜잭션 경계, 결제 상태에 따른 주문 수정·철회 잠금, 승인 처리 중 구매 시작·모집 취소 제한(D19·D21) | 1.25일 | 9-0, 9-1 | `payment/**`, `application.yaml`, `.env.example` | 클라이언트 계약, 승인·미확정·Tx2 실패, 장애 주입 |
+| **9-3 주문·구매·환불 연계** | A5, 구매 시작 시 미결제 제외·`NO_PAID_PARTICIPANTS`, 구매 대상 집계(D17), 금액 상한, 확정 환불, 모집 취소 환불, A10(환불), A6. **필수 검증:** 모집 취소 이후 기존 참여자 취소가 확정 실패해 환불 가능 잔액이 다시 생기는 경우의 처리(재검증 지적) | 1.25일 | 9-2 | `PurchaseService`·`RecruitmentService`(훅), `PurchaseSheetResponse`, `payment/**` | 회귀, 환불 통합, 동시성 |
 | **9-4 수령·모의 정산** | settlement, A7·A8, 환불 완료 연동 | 0.5일 | 9-3 | `payment/settlement/**` | 상태 전이, I1~I7 |
 | **9-5 통합 검증** | Fake E2E, 실토스 시연 흐름 1회, 문서 결과 반영 | 0.5일 | 9-4 | 테스트, `docs/**` | 전체 테스트 |
 | **9-F1 프론트 결제** | 결제하기·복귀·내 결제 상태·취소·주문 잠금 | 1일 | 9-2 계약 | `api/payments.ts`, `RecruitmentDetailPage`, `App.tsx` | 타입 체크, 수동 |
