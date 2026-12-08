@@ -607,7 +607,7 @@ A7은 `received_at`을 기록하고 `NON_RECEIPT` 보류를 지운다. 환불이
 | 400 | `INVALID_PICKUP_ISSUE_REASON` |
 | 404 | `PAYMENT_NOT_FOUND`, `SETTLEMENT_NOT_FOUND` |
 | 409 | `PAYMENT_NOT_REQUIRED`, `PAYMENT_NOT_OPEN`, `HOST_PAYMENT_NOT_ALLOWED`, `PAYMENT_IN_PROGRESS`, `PAYMENT_ALREADY_COMPLETED`, `PAYMENT_AMOUNT_OUT_OF_RANGE`, `PAYMENT_AMOUNT_MISMATCH`, `PAYMENT_EXPIRED`, `PAYMENT_ORDER_CHANGED`, `PAYMENT_FAILED`, `PAYMENT_REJECTED`, `PAYMENT_NOT_CANCELLABLE`, `PAYMENT_CONFIRMATION_IN_PROGRESS`, `PAYMENT_REFUND_IN_PROGRESS`, `ORDER_LOCKED_BY_PAYMENT`, `NO_PAID_PARTICIPANTS`, `PARTICIPATION_NOT_PAID`, `REQUESTED_AMOUNT_EXCEEDS_PAID`, `SETTLEMENT_NOT_ACTIONABLE` |
-| 503 | `PAYMENT_GATEWAY_UNAVAILABLE` |
+| 503 | `PAYMENT_GATEWAY_UNAVAILABLE`, `PAYMENT_PROVIDER_UNAVAILABLE`(20.1) |
 
 ---
 
@@ -1369,4 +1369,44 @@ Codex 독립 검증 FAIL(결함 2건, 비차단 2건)을 반영했다.
 | 비차단: 409 응답의 확인 중 인원 | 구매 시작·모집 취소 409에 인원 수가 없었다(설계 9.4·9.6) | 공통 오류 응답 형식(`code`, `message`)은 그대로 두고 `message`에 인원 수를 넣는다. `BusinessException`에 응답 문구 대체 생성자를 추가했다. 구조화된 `confirmingCount`는 A6(9-3)에서 제공한다 |
 
 검증: Fake 공급자에 같은 멱등키 요청 처리 중 응답을 추가했다. 결함 재현 테스트는 수정 전 코드에서 실패하고(경쟁·공급자·철회·인원 수 8건) 수정 후 통과한다. 추가 테스트: 기한 경과 후 PG 승인 시 PAID, 기한 경과 후 PG 확정 거절 시 FAILED, 조회 404 시 같은 키 재승인, A2 재요청 중 A10(재현), A10 재승인 중 A2(202), Tx2 반영 실패 후 같은 키 재요청 복구, READY·CONFIRMING 공급자 불일치(A2·A10), HTTP 503·404·409 문구.
+
+## 21. Task 9-3 구현 결과 (2026.12.08)
+
+선행 수정(9-2 재검증 비차단 P2): A2의 HTTP 상태와 응답 본문을 반영과 같은 트랜잭션(모집글 잠금)에서 만든다. A10은 대상 선정 뒤 다른 요청이 확정한 결제를 실제 상태로 집계한다. 두 경쟁 모두 결정적 재현 테스트가 수정 전 실패·수정 후 통과한다.
+
+| 구분 | 내용 |
+|---|---|
+| 게이트웨이 | `cancel(paymentKey, amount, reason, 멱등키)`, `findByPaymentKey`. 응답의 `balanceAmount`·`cancels[]`(거래 키·금액·상태·시각)를 그대로 넘기고 완료 판정은 서비스가 한다. `ALREADY_CANCELED_PAYMENT`·`NOT_CANCELABLE_AMOUNT`·`IDEMPOTENT_REQUEST_PROCESSING`·5xx·네트워크 오류는 결과 미확정, 그 밖 4xx는 확정 오류. Fake는 잔액·취소 이력, 같은 키 첫 응답 반환, 응답 유실·타임아웃·거절, 부분 취소 가능 여부, PoC P9의 `PARTIAL_CANCELED`를 재현한다 |
+| 환불 실행 (`RefundService`) | 예약은 호출한 쪽 트랜잭션에서 커밋. 환불마다 읽기 Tx → 트랜잭션 밖 PG 호출(저장된 멱등키) → 그 행과 결제 누계·정산만 바꾸는 반영 Tx(모집글 잠금, PENDING일 때만). 한 환불의 실패가 다른 환불의 완료를 되돌리지 않는다 |
+| 완료 판정 (5.2) | 응답의 취소 이력에 DB에 없는 이 금액의 DONE 건이 있고 잔액 = 결제 − (DB 완료 합계 + 이 금액)이면 DONE. 아니거나 미확정이면 결제 조회: 완료 합계·잔액이 "DB + 이 금액"과 맞으면 DONE, "DB"(요청 전) 그대로면 PENDING 유지, 그 밖은 `BALANCE_MISMATCH` 기록 후 PENDING 유지. FAILED는 확정 오류 응답에서만 |
+| A5 참여자 결제 취소 | OPEN·CLOSED, 비담당, 승인 처리 중 아님, PAID 유효 결제. 진행 중 취소가 있으면 같은 행 재요청, 확정 실패 뒤에는 새 행. 응답은 A4(200) |
+| 구매 시작 (D4) | 결제 필수 모집은 결제를 마친 비담당 참여자가 없으면 409 `NO_PAID_PARTICIPANTS`(담당자 외 참여자 자체가 없으면 기존 `NO_OTHER_PARTICIPANTS`). 시작 시 미결제자 품목을 실제 수량 0·"결제 미완료"로 기록 |
+| 구매 시트 (D17) | `participants` 구매 대상만(담당자 포함), `excludedParticipants`(사유 `UNPAID`), `targetParticipantCount`, 수량 합계·확정 조건·전달할 음료 없음은 대상 기준. 참여자에 `paidAmount`(결제 금액), `partialCancelable`. 제외자 품목 수정 409 `PARTICIPATION_NOT_PAID`, 일괄 반영은 제외자를 건너뛰고 예외 결과 확인에서도 뺀다. 결제 필수가 아니면 기존과 같다 |
+| 요청 금액 상한 (D6) | 요청 금액 > 결제 금액(환불 예약 전 금액)이면 409 `REQUESTED_AMOUNT_EXCEEDS_PAID` |
+| 구매 확정 (D7·D20) | 확정 조건은 구매 대상만으로 평가. 상태 변경 전 공급자 확인(503). 같은 Tx에서 참여자마다 요청 0이면 전액 환불(정산 없음), 요청 = 결제면 정산 대기만, 그 사이는 차액 환불 + 정산 대기. 부분 취소 불가면 PG 미호출 FAILED(`NOT_PARTIAL_CANCELABLE`) + 정산 보류(`REFUND_INCOMPLETE`). 커밋 후 환불 실행, 환불 결과와 관계없이 확정 유지. 환불 확정 실패 시 그 정산만 보류 |
+| 모집 취소 (9.5.7) | 상태 변경 전 공급자 확인(503). 같은 Tx에서 유효 결제마다 남은 금액 `RECRUITMENT_CANCELLED` 예약(진행 중인 참여자 취소가 있는 결제는 남은 금액 0이라 만들지 않음), 커밋 후 실행 |
+| 잔액 재발생 (필수 검증) | 모집 취소 뒤 참여자 취소가 확정 실패하면 반영 Tx에서 남은 잔액의 `RECRUITMENT_CANCELLED`를 바로 예약하고 이어서 실행한다. 같은 사유의 진행 중·완료 환불이 있거나 진행 중 환불이 있으면 만들지 않아 이중 환불이 없다 |
+| A10 (환불) | 범위 안의 PENDING 환불을 같은 멱등키로 재요청. 취소된 모집은 잔액이 다시 생긴 PAID 결제(이전 모집 취소 환불 확정 실패 포함)에 새 모집 취소 환불을 예약해 실행. 공급자 불일치가 하나라도 있으면 아무것도 바꾸거나 호출하지 않고 503 |
+| A6 | 담당자만(403), 결제 필수(409). 행: 상태·금액·환불·환불 실패·부분 취소 가능·정산 상태·금액·보류 사유. 합계: `paidTotal`, `refundTotal`, `refundPendingTotal`, `waitingTotal`, `onHoldTotal`, `releasedTotal`, `confirmingCount`. 구매 시작 전에는 현재 결제 상태로 나눈다 |
+| A4 추가 | `refundFailed`(보이는 결제의 가장 최근 환불이 FAILED), `settlement`(상태·금액·보류 사유) |
+| 검증 | `PaymentRefundAndPurchaseTests` 22(필수 시나리오 13개 전부, 매 테스트 후 I1·I2 환불 누계 불변식과 PG 취소의 트랜잭션 밖 호출 확인), `PaymentApiTests` +3(A5·A6·D17 HTTP), `TossPaymentGatewayTests` +10(취소·결제 키 조회 계약), `PaymentRecoveryAndConcurrencyTests` +2(P2). 실제 토스 API 호출 없음 |
+
+**9-3에서 정한 세부 사항(설계서에 명시가 없던 것, 검토 요청):**
+1. A5는 환불이 처리 중이거나 확정 실패해도 200과 A4 본문으로 응답한다(설계 7.1 "응답은 A4"). 실패는 `refundFailed`로 보인다.
+2. 확정 실패한 모집 취소 환불은 A10이 새 환불 행(새 멱등키)으로 다시 요청한다. 같은 사유의 진행 중·완료 환불이 없을 때만이며, 결정적 오류는 A10을 부를 때마다 다시 실패할 수 있다. 확정 차액 환불의 실패는 다시 요청하지 않는다(`REFUND_INCOMPLETE` 보류 유지, 해제 경로 없음).
+3. 구매 확정·모집 취소의 공급자 불일치는 요청 전체를 상태 변경 전에 503으로 제한한다(구매 확정은 구매 대상의 모든 결제, 모집 취소는 남은 금액이나 진행 중 환불이 있는 결제 기준).
+4. 환불 재동기화에는 승인의 30초 유예를 두지 않는다. 같은 멱등키라 진행 중 요청과 겹쳐도 PG는 한 번만 처리하고 반영은 PENDING 조건부다.
+5. A10 응답에 환불 건수 3개를 추가했다(승인 3개는 그대로).
+
+**남은 위험:**
+- 환불은 요청 안에서 순차 실행하므로 PG 지연 시 구매 확정·모집 취소 응답이 건당 최대 60초 늦어질 수 있다(15장).
+- `NOT_CANCELABLE_AMOUNT`처럼 결과 미확정으로 분류된 응답이 계속되고 조회도 요청 전 상태면 PENDING이 남아 구매 시작(참여자 취소인 경우)이 막힐 수 있다. 설계상 잔액 불일치만으로 실패를 확정하지 않기 때문이며 운영 확인이 필요하다.
+- 취소 응답 형태(`cancels[]`·`balanceAmount`)는 PoC 실측 응답을 기준으로 MockRestServiceServer와 Fake로만 검증했다. 새 백엔드로 실제 토스 테스트 환경의 취소는 아직 호출하지 않았다(9-5 수동 확인 대상).
+- 같은 결제에 진행 중 환불이 동시에 두 건 생기지 않는다는 가정(참여자 취소 진행 중에는 구매 시작 불가, 모집 취소는 남은 금액만 예약)에 완료 판정이 기대고 있다.
+
+**9-4 선행 조건:**
+- A7 수령 확인(`Settlement.confirmReceipt`), A8 미수령 신고(`reportNonReceipt`)와 그 API·권한(PURCHASE_CONFIRMED·COMPLETED, 본인 정산 몫)을 구현한다. 환불 완료 반영 시 `onRefundStateChanged`는 이미 호출되므로 수령 확인 후 환불이 끝나면 RELEASED가 된다.
+- 정산이 생긴 뒤 새 환불을 만들지 않는다는 규칙을 서비스에서 유지한다(현재 확정 이후 환불 생성 경로는 확정 Tx뿐).
+- `REFUND_INCOMPLETE` 보류는 해제 경로가 없다(운영자 기능 제외). 화면 문구로 안내한다.
+- 9-5 프론트: 구매 시트의 `excludedParticipants`·`paidAmount`·`partialCancelable`, A5 버튼과 상태 표시, A6 현황, 409 `PAYMENT_*`·503 처리, 실제 토스 테스트 환경에서 승인·취소 1회 수동 확인.
 

@@ -351,6 +351,66 @@ class PaymentApiTests {
 		assertThat(gateway.calls()).isEmpty();
 	}
 
+	// ── Task 9-3: A5·A6·구매 시트 D17 ──
+
+	// A5: 남은 금액 전체 환불, 응답은 A4. 다시 부르면 취소할 결제가 없다. 담당자는 취소할 결제가 없다.
+	@Test
+	void cancelsMyPaymentOverHttp() throws Exception {
+		confirm(leeId, prepareOrderId(leeId), "tgen_lee", 3000).andExpect(status().isOk());
+
+		cancelMine(leeId).andExpectAll(status().isOk(), jsonPath("$.state").value("REFUNDED"),
+				jsonPath("$.refundedAmount").value(3000), jsonPath("$.refundPendingAmount").value(0),
+				jsonPath("$.orderLocked").value(false), jsonPath("$.refundFailed").value(false),
+				jsonPath("$.settlement").isEmpty(), header().string("X-Miri-Actor", Long.toString(leeId)));
+
+		cancelMine(leeId).andExpectAll(status().isConflict(), jsonPath("$.code").value("PAYMENT_NOT_CANCELLABLE"));
+		cancelMine(hostId).andExpectAll(status().isConflict(), jsonPath("$.code").value("PAYMENT_NOT_CANCELLABLE"));
+		mockMvc.perform(post(base() + "/payments/me/cancel").with(csrf()).with(
+				org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user(
+						"lee@example.com")))
+				.andExpect(status().is4xxClientError());
+	}
+
+	// A6: 담당자만. 구매 대상과 결제 미완료 참여자를 나누고 합계를 준다. 회원 ID·결제 키는 응답하지 않는다.
+	@Test
+	void showsPaymentStatusToHostOnly() throws Exception {
+		confirm(leeId, prepareOrderId(leeId), "tgen_lee", 3000).andExpect(status().isOk());
+
+		mockMvc.perform(get(base() + "/payments").with(asActor(hostId))).andExpectAll(status().isOk(),
+				jsonPath("$.testMode").value(true), jsonPath("$.paidTotal").value(3000),
+				jsonPath("$.confirmingCount").value(0),
+				jsonPath("$.participants[*].nickname").value(org.hamcrest.Matchers.contains("host", "lee")),
+				jsonPath("$.participants[0].paymentState").value("NOT_REQUIRED"),
+				jsonPath("$.participants[1].paymentState").value("PAID"),
+				jsonPath("$.participants[1].partialCancelable").value(true),
+				jsonPath("$.excludedParticipants[*].nickname").value(org.hamcrest.Matchers.contains("park")),
+				jsonPath("$.excludedParticipants[0].paymentState").value("UNPAID"),
+				jsonPath("$.participants[1].memberId").doesNotExist(),
+				jsonPath("$.participants[1].paymentKey").doesNotExist());
+		mockMvc.perform(get(base() + "/payments").with(asActor(leeId)))
+				.andExpectAll(status().isForbidden(), jsonPath("$.code").value("ACCESS_DENIED"));
+	}
+
+	// 구매 시트 D17: 구매 대상과 제외 참여자를 나누고, 대상 기준 수량·인원과 결제 금액·부분 취소 가능 여부를 준다.
+	@Test
+	void splitsPurchaseSheetIntoTargetsAndExcluded() throws Exception {
+		confirm(leeId, prepareOrderId(leeId), "tgen_lee", 3000).andExpect(status().isOk());
+		mockMvc.perform(post(base() + "/close").with(asActor(hostId)).with(csrf())).andExpect(status().isOk());
+		mockMvc.perform(post(base() + "/purchase/start").with(asActor(hostId)).with(csrf()))
+				.andExpect(status().isOk());
+
+		mockMvc.perform(get(base() + "/purchase").with(asActor(hostId))).andExpectAll(status().isOk(),
+				jsonPath("$.participants[*].nickname").value(org.hamcrest.Matchers.contains("host", "lee")),
+				jsonPath("$.participants[0].paidAmount").isEmpty(),
+				jsonPath("$.participants[1].paidAmount").value(3000),
+				jsonPath("$.participants[1].partialCancelable").value(true),
+				jsonPath("$.targetParticipantCount").value(2), jsonPath("$.totalQuantity").value(3),
+				jsonPath("$.excludedParticipants[0].nickname").value("park"),
+				jsonPath("$.excludedParticipants[0].reason").value("UNPAID"),
+				jsonPath("$.excludedParticipants[0].items[0].actualQuantity").value(0),
+				jsonPath("$.excludedParticipants[0].items[0].shortageReason").value("결제 미완료"));
+	}
+
 	// ── 요청 계약 ──
 
 	@Test
@@ -408,6 +468,10 @@ class PaymentApiTests {
 
 	private ResultActions getMine(long memberId) throws Exception {
 		return mockMvc.perform(get(base() + "/payments/me").with(asActor(memberId)));
+	}
+
+	private ResultActions cancelMine(long memberId) throws Exception {
+		return mockMvc.perform(post(base() + "/payments/me/cancel").with(asActor(memberId)).with(csrf()));
 	}
 
 	private ResultActions sync(long memberId) throws Exception {
