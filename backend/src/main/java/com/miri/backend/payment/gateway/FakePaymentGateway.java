@@ -18,7 +18,9 @@ import com.miri.backend.payment.domain.PaymentProvider;
  * 실제 PG를 호출하지 않는 결제 공급자(D12). 자동 테스트와 장애 주입에 쓴다.
  *
  * <p>토스의 멱등키 동작을 흉내 낸다: 같은 주문·같은 키의 재요청은 PG에서 실제로 처리된 결과를 돌려주고, 승인된 주문을 다른 키로
- * 다시 승인하면 {@code ALREADY_PROCESSED_PAYMENT}다. 결제 키별로 {@link Behavior}를 지정해 거절, 응답 유실, 타임아웃을 재현한다.
+ * 다시 승인하면 {@code ALREADY_PROCESSED_PAYMENT}다. 같은 키의 요청이 아직 처리 중이면 두 번째 요청은 기다리지 않고
+ * {@code IDEMPOTENT_REQUEST_PROCESSING}(결과 미확정)을 받는다. 결제 키별로 {@link Behavior}를 지정해 거절, 응답 유실,
+ * 타임아웃을 재현한다.
  */
 public class FakePaymentGateway implements PaymentGateway {
 
@@ -67,6 +69,9 @@ public class FakePaymentGateway implements PaymentGateway {
 
 	/** 승인을 처리한 멱등키(주문번호별). */
 	private final Map<String, UUID> approvedKeys = new ConcurrentHashMap<>();
+
+	/** 처리 중인 승인 요청의 멱등키(주문번호별). */
+	private final Map<String, UUID> inFlight = new ConcurrentHashMap<>();
 
 	private final List<ConfirmCall> calls = new ArrayList<>();
 
@@ -124,6 +129,7 @@ public class FakePaymentGateway implements PaymentGateway {
 		entered.clear();
 		payments.clear();
 		approvedKeys.clear();
+		inFlight.clear();
 		calls.clear();
 		lookupUnavailable = false;
 		lookups = 0;
@@ -134,7 +140,20 @@ public class FakePaymentGateway implements PaymentGateway {
 		synchronized (this) {
 			calls.add(new ConfirmCall(paymentKey, orderId, amount, idempotencyKey,
 					TransactionSynchronizationManager.isActualTransactionActive()));
+			if (inFlight.putIfAbsent(orderId, idempotencyKey) != null) {
+				// 토스: 같은 멱등키의 앞선 요청이 처리 중이면 409 IDEMPOTENT_REQUEST_PROCESSING(결과 미확정).
+				return new ConfirmResult.Unknown("IDEMPOTENT_REQUEST_PROCESSING");
+			}
 		}
+		try {
+			return process(paymentKey, orderId, amount, idempotencyKey);
+		}
+		finally {
+			inFlight.remove(orderId);
+		}
+	}
+
+	private ConfirmResult process(String paymentKey, String orderId, int amount, UUID idempotencyKey) {
 		Behavior behavior = behaviors.getOrDefault(paymentKey, Behavior.APPROVE);
 		if (behavior == Behavior.BLOCK_THEN_APPROVE) {
 			entered.get(paymentKey).countDown();

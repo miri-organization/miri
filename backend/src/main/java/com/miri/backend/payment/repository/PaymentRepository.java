@@ -21,6 +21,9 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
 	/** 구매 시작·모집 취소 제한(D19, D21) 판정. {@code idx_payment_recruitment_status}를 쓴다. */
 	boolean existsByRecruitmentIdAndStatus(Long recruitmentId, PaymentStatus status);
 
+	/** 회원당 유효 결제(CONFIRMING 포함)는 하나뿐이라(uk_payment_active) CONFIRMING 건수가 곧 인원 수다. */
+	long countByRecruitmentIdAndStatus(Long recruitmentId, PaymentStatus status);
+
 	List<Payment> findByRecruitmentIdAndStatusOrderById(Long recruitmentId, PaymentStatus status);
 
 	List<Payment> findByRecruitmentIdAndMemberIdAndStatusOrderById(Long recruitmentId, Long memberId,

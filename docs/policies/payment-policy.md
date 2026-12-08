@@ -79,6 +79,9 @@
 - 승인·환불은 DB에 저장한 고정 멱등키(`Idempotency-Key`)로만 호출한다. 키를 바꿔 재시도하지 않는다.
 - 외부 승인 성공과 로컬 저장 사이의 불일치는 생길 수 있다. 승인 전에 시도·멱등키를 저장하고(CONFIRMING), 조회와 같은 멱등키 재요청으로 복구한다. 미확정 동안 주문 잠금과 구매 시작 제한이 유지된다.
 - 미확정 정리는 화면 진입 시 확인과 명시적 재동기화로만 한다(D18). 웹훅·스케줄러·폴링 없음(D14).
+- 결과 확정의 근거는 PG의 답뿐이다. 서버 시각으로 승인 기한(10분) 경과를 추정해 실패를 확정하지 않는다. PG에 승인된 결제가 없으면(조회 결과 인증만 됨 또는 404) 저장된 멱등키로 다시 승인을 요청하고, PG의 확정 거절(예: `NOT_FOUND_PAYMENT_SESSION`)이나 조회 상태 `ABORTED`·`EXPIRED`일 때만 실패로 확정한다. 같은 키 요청이 처리 중이거나 PG 결과를 확인할 수 없으면 승인 처리 중을 유지한다. 시도 하나에는 멱등키가 하나뿐이라 승인 재요청과 재동기화가 겹쳐도 모순된 결과를 확정하지 않는다.
+- 승인 응답(A2)은 반영 후 저장된 상태를 따른다: 결제 완료 200, 승인 처리 중 202, 실패 409(이 요청이 PG 거절을 받았으면 `PAYMENT_REJECTED`, 다른 경로가 먼저 실패로 확정했으면 `PAYMENT_FAILED`).
+- 결제 공급자 일치: 결제 시도는 만들 때 저장한 공급자(`provider`)로만 처리한다. 현재 설정된 공급자와 다르면 PG를 호출하지 않고 503 `PAYMENT_PROVIDER_UNAVAILABLE`로 제한하며 시도 상태(READY·CONFIRMING·PAID·FAILED)를 바꾸지 않는다. A2와 A10에 적용하고(A10은 처리 대상 중 하나라도 다르면 아무것도 호출하지 않음), 9-3의 환불(A5, 확정 차액 환불, 모집 취소 환불, A10 환불 재동기화)도 같은 규칙을 따른다. 다중 공급자 동시 운영은 하지 않는다.
 - 반영은 현재 상태 조건부(승인 CONFIRMING → PAID, 환불 PENDING → DONE). DB UNIQUE가 중복 결제·같은 사유 이중 환불·중복 정산의 최종 방어선이다.
 
 ## 8. API 계약
@@ -89,7 +92,7 @@
 |---|---|---|---|---|
 | A1 | `POST /payments` | 비담당 참여자 | 결제 준비. 201 `{orderId, amount, orderName, customerKey: "ANONYMOUS", provider, testMode}` | 9-2 |
 | A2 | `POST /payments/{orderId}/confirm` | 시도 소유자 | 승인. 200 PAID, 202 결과 미확정 | 9-2 |
-| A4 | `GET /payments/me` | 참여자 | 내 결제·환불·정산 상태 | 9-2 |
+| A4 | `GET /payments/me` | 참여자 | 내 결제·환불·정산 상태. 참여하지 않았거나 철회했으면 시도 이력이 있어도 404 `PARTICIPATION_NOT_FOUND`(A10의 참여자 경로도 같다) | 9-2 |
 | A5 | `POST /payments/me/cancel` | 참여자 | 구매 시작 전 결제 취소 | 9-3 |
 | A6 | `GET /payments` | 담당자 | 참여자별 결제·정산 현황 | 9-3 |
 | A7 | `POST /participations/me/pickup-confirmation` | 참여자 | 수령 확인 | 9-4 |
@@ -117,7 +120,7 @@
 | 409 | `PAYMENT_FAILED` | 실패로 끝난 시도의 승인 |
 | 409 | `PAYMENT_REJECTED` | PG가 승인을 거절 |
 | 409 | `PAYMENT_NOT_CANCELLABLE` | 구매 시작 후이거나 취소할 결제가 없음 |
-| 409 | `PAYMENT_CONFIRMATION_IN_PROGRESS` | 승인 처리 중 시도가 있어 구매 시작·모집 취소 불가 |
+| 409 | `PAYMENT_CONFIRMATION_IN_PROGRESS` | 승인 처리 중 시도가 있어 구매 시작·모집 취소 불가. `message`에 확인 중 인원 수를 넣는다("…참여자가 N명 있습니다…") |
 | 409 | `PAYMENT_REFUND_IN_PROGRESS` | 참여자 직접 취소가 진행 중·미확정이라 구매 시작 불가 |
 | 409 | `ORDER_LOCKED_BY_PAYMENT` | 결제·승인·취소 처리 중이라 주문 변경 불가 |
 | 409 | `NO_PAID_PARTICIPANTS` | 구매 대상 비담당 참여자 없음 |
@@ -125,6 +128,7 @@
 | 409 | `REQUESTED_AMOUNT_EXCEEDS_PAID` | 요청 금액이 결제 금액 초과 |
 | 409 | `SETTLEMENT_NOT_ACTIONABLE` | 현재 상태에서 수령 확인·신고 불가 |
 | 503 | `PAYMENT_GATEWAY_UNAVAILABLE` | PG 호출 자체 불가 |
+| 503 | `PAYMENT_PROVIDER_UNAVAILABLE` | 결제 시도에 저장된 공급자와 현재 설정된 공급자가 다름(상태 변경 없음) |
 
 ## 10. 화면 표시
 
@@ -146,4 +150,5 @@
 |---|---|
 | 2026.12.08 | D1~D21과 PoC 결과를 정책으로 정리(Task 9-1) |
 | 2026.12.08 | Task 9-2: A1·A2·A4·A10(승인) 구현, 결제 공급자 기본값 Fake, A10 응답을 건수로 확정, 주문 잠금과 승인 처리 중 구매 시작·모집 취소 제한 연결 |
+| 2026.12.08 | Task 9-2 독립 검증 반영: 승인 기한 경과만으로 실패를 확정하지 않고 같은 멱등키 재승인에 대한 PG의 답으로만 확정, A2 응답을 저장 상태 기준으로 통일, 결제 공급자 일치 규칙(503 `PAYMENT_PROVIDER_UNAVAILABLE`), 철회한 참여자의 A4·A10 404, 승인 처리 중 409 문구에 확인 중 인원 수 |
 | 2026.12.08 | Task 9-1 독립 검증 반영: 참여자 직접 취소 잔액 전체·결과별 처리·재시도, 구매 시작의 취소 미확정 제한, 정산 완료 조건을 실제 환불 누계로 판단, 정산의 모집을 결제에서 도출, 책임 구분 |

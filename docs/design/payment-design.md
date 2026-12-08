@@ -549,7 +549,7 @@ CREATE TABLE settlement (
   "settlement": { "status": "WAITING", "amount": 4500, "receivedAt": null, "holdReason": null } }
 ```
 
-`orderLocked`는 유효 결제(`Payment.isActive()`: 승인 처리 중이거나 환불 완료 금액 < 결제 금액)가 있는지다. 위 예시처럼 부분 환불된 결제는 유효하므로 true다. 참여하지 않았으면 404 `PARTICIPATION_NOT_FOUND`. 담당자는 `paymentRequired: false`.
+`orderLocked`는 유효 결제(`Payment.isActive()`: 승인 처리 중이거나 환불 완료 금액 < 결제 금액)가 있는지다. 위 예시처럼 부분 환불된 결제는 유효하므로 true다. 참여하지 않았으면 404 `PARTICIPATION_NOT_FOUND`이며, 철회한 참여자는 시도 이력이 남아 있어도 같다(주문 정책 P8, 9-2 독립 검증 반영). 담당자는 `paymentRequired: false`.
 
 #### A5 참여자 결제 취소
 
@@ -578,7 +578,7 @@ A7은 `received_at`을 기록하고 `NON_RECEIPT` 보류를 지운다. 환불이
 
 | 대상 | 처리 |
 |---|---|
-| CONFIRMING | 선점 후 30초가 지난 시도만. `GET /v1/payments/orders/{orderId}`: DONE → Tx2와 같은 반영. `IN_PROGRESS`이거나 404이고 `confirm_started_at` 후 10분 이내 → 저장된 멱등키로 승인 재요청. 10분 경과면 FAILED(`CONFIRM_WINDOW_EXPIRED`·`NOT_FOUND_PAYMENT`). `ABORTED`·`EXPIRED` → FAILED. 취소 등 그 밖의 상태와 조회 실패 → 미확정 유지 |
+| CONFIRMING | 선점 후 30초가 지난 시도만. 처리 대상 중 저장된 공급자가 현재와 다른 시도가 있으면 아무것도 호출하지 않고 503 `PAYMENT_PROVIDER_UNAVAILABLE`. `GET /v1/payments/orders/{orderId}`: DONE → Tx2와 같은 반영. `IN_PROGRESS`이거나 404 → 경과 시간과 관계없이 저장된 멱등키로 승인 재요청, PG의 답대로 반영(확정 거절 → FAILED, 같은 키 처리 중 `IDEMPOTENT_REQUEST_PROCESSING`·미확정 → 유지). `ABORTED`·`EXPIRED` → FAILED. 취소 등 그 밖의 상태와 조회 실패 → 미확정 유지. (9-2 독립 검증 반영: 초안의 "10분 경과면 FAILED(`CONFIRM_WINDOW_EXPIRED`)"는 진행 중인 A2 재요청과 경쟁해 PG 승인 결제를 FAILED로 남길 수 있어 폐기) |
 | PENDING 환불 | 저장된 멱등키로 취소 재요청 → 5.2의 완료 확인 기준. 미확정이면 조회로 확인 |
 
 - 호출 시점(D18): 화면 진입 시 A4·A6 결과에 CONFIRMING·PENDING이 있으면 **한 번** 호출, 사용자가 "상태 다시 확인"을 누를 때, 담당자가 구매 시작에서 409 `PAYMENT_CONFIRMATION_IN_PROGRESS`를 받았을 때. 주기적 자동 폴링은 하지 않는다.
@@ -800,7 +800,7 @@ sequenceDiagram
 | CONFIRMING 중 구매 시작 | **409 `PAYMENT_CONFIRMATION_IN_PROGRESS`** [승인: D19 반려]. 응답에 확인 중 인원 수를 넣어 담당자가 재동기화하도록 안내 |
 | READY만 있는 참여자 | 구매 시작을 막지 않음. 시작 뒤 그 시도의 승인은 409 `PAYMENT_NOT_OPEN` |
 | 원자성 | 승인 선점(READY → CONFIRMING)과 구매 시작은 둘 다 모집글 행 잠금 안에서 상태를 검사하고 바꾼다. 어느 쪽이 먼저든 둘 다 성공하는 경우가 없다 |
-| 무기한 차단 방지 | CONFIRMING은 인증 후 승인 요청을 보낸 경우에만 생긴다. 승인 응답(최대 60초)으로 끝나고, 끝나지 않으면 재동기화가 토스 조회로 PAID·FAILED를 정한다(10분 승인 기한이 지나면 FAILED). 토스 장애 시에만 계속 남는다 |
+| 무기한 차단 방지 | CONFIRMING은 인증 후 승인 요청을 보낸 경우에만 생긴다. 승인 응답(최대 60초)으로 끝나고, 끝나지 않으면 재동기화가 토스 조회와 같은 멱등키 재승인으로 PAID·FAILED를 정한다(10분 승인 기한이 지난 결제는 토스가 확정 거절하므로 FAILED). 토스 장애나 공급자 설정 불일치 시에만 계속 남는다 |
 
 #### 9.5.2 외부 결제 승인 성공 후 로컬 DB 저장 실패
 
@@ -1346,7 +1346,7 @@ PoC 결과는 9-1에서 이 문서의 2.3절을 갱신하는 데 쓴다. 키·�
 | 게이트웨이 | `TossPaymentGateway`(RestClient, JDK HTTP 클라이언트, Connect 5초·Read 60초, `test_sk_`가 아니면 기동 실패, 키는 인증 헤더로만 사용). `FakePaymentGateway`(기본 공급자, 자동 테스트·장애 주입). 결과를 승인·확정 거절·이미 처리됨·미확정으로 나눈다 |
 | API | A1 결제 준비(201), A2 승인(200 결제 완료, 202 결과 미확정), A4 내 결제 상태, A10 재동기화(승인 부분, 응답 `{paid, failed, confirming}`) |
 | 트랜잭션 | Tx1(모집글 잠금·검증·CONFIRMING 선점) → PG 호출(트랜잭션 밖, 위반 시 `IllegalStateException`) → Tx2(모집글 잠금, CONFIRMING일 때만 반영). 같은 시도의 재요청과 재동기화는 저장된 멱등키만 쓴다 |
-| 결과 미확정 복구 | 같은 요청 재전송(같은 멱등키) 또는 A10. A10은 선점 후 30초 지난 시도를 조회해 DONE이면 반영, 인증만 된 결제(IN_PROGRESS)·404는 10분 안이면 같은 키로 재승인, 지나면 실패. 조회 실패·취소 등 그 밖의 상태는 미확정 유지 |
+| 결과 미확정 복구 | 같은 요청 재전송(같은 멱등키) 또는 A10. A10은 선점 후 30초 지난 시도를 조회해 DONE이면 반영, 인증만 된 결제(IN_PROGRESS)·404는 같은 키로 재승인해 PG의 답대로 반영. 조회 실패·취소 등 그 밖의 상태는 미확정 유지(20.1에서 기한 경과 실패 규칙 폐기) |
 | 기존 행위 제한 | `PaymentGuard`: 유효 결제가 있으면 주문 교체·철회 409, 승인 처리 중이면 구매 시작·모집 취소 409(구매 시작은 참여자 취소 미확정도). 결제 필수가 아닌 모집은 아무것도 하지 않는다 |
 | 검증 | `TossPaymentGatewayTests` 24(MockRestServiceServer 계약, 읽기 타임아웃·연결 실패 장애 주입, 키 검증·마스킹), `PaymentApiTests` 16(HTTP 계약), `PaymentRecoveryAndConcurrencyTests` 11(응답 유실·타임아웃·승인 기한·조회 장애·승인과 구매 시작·모집 취소 경쟁·결제 비활성 회귀). 전체 백엔드 1,192건 통과. 실제 토스 API 호출 없음 |
 
@@ -1355,4 +1355,18 @@ PoC 결과는 9-1에서 이 문서의 2.3절을 갱신하는 데 쓴다. 키·�
 - 게이트웨이에 취소 API(전액·부분, `balanceAmount`·`cancels[]` 완료 판정)를 추가해야 한다.
 - 모집 취소 이후 기존 참여자 취소가 확정 실패해 환불 가능 잔액이 다시 생기는 경우를 9-3에서 반드시 처리·검증한다.
 - PG가 저장 금액과 다른 금액으로 승인했다고 답하면 결제 완료로 단정하지 않고 CONFIRMING으로 남긴다(정상 동작에서는 발생하지 않음). 이 경우 자동 정리 경로가 없다.
+- 9-3의 모든 환불 호출(A5, 확정 차액 환불, 모집 취소 환불, A10 환불 재동기화)은 20.1의 공급자 일치 규칙을 따른다: 결제에 저장된 공급자와 현재 공급자가 다르면 PG를 호출하지 않고 503 `PAYMENT_PROVIDER_UNAVAILABLE`, 결제·환불 상태는 바꾸지 않는다. 구매 확정·모집 취소처럼 환불을 함께 일으키는 기존 API에서 이 경우를 어떻게 다룰지(요청 전체 제한 여부)는 9-3 설계에서 정한다.
+
+### 20.1 Task 9-2 독립 검증 결함 수정 (2026.12.08)
+
+Codex 독립 검증 FAIL(결함 2건, 비차단 2건)을 반영했다.
+
+| 결함 | 원인 | 수정 |
+|---|---|---|
+| 1. 승인 재요청과 만료 재동기화의 경쟁 | A10이 `confirm_started_at` 후 10분이 지나면 PG 조회 결과(IN_PROGRESS·404)만 보고 FAILED(`CONFIRM_WINDOW_EXPIRED`)를 확정했다. 같은 시각 A2 재요청이 같은 멱등키로 PG 승인을 받으면 Tx2는 이미 FAILED라 반영하지 못했고, 응답은 200(미결제 상태)이었다 | 서버 시각 기준 실패 확정을 없앴다. IN_PROGRESS·404면 기한과 관계없이 저장된 멱등키로 재승인하고 PG의 답만 반영한다. 시도당 멱등키가 하나라 PG는 두 경로에 같은 결과 또는 `IDEMPOTENT_REQUEST_PROCESSING`(미확정)을 준다. A2 응답은 반영 후 저장 상태를 따른다(PAID 200, CONFIRMING 202, FAILED 409 `PAYMENT_REJECTED`/`PAYMENT_FAILED`). Tx2가 이미 FAILED인데 PG 승인을 받는 경우는 구조상 생기지 않으며, 생기면 오류 로그를 남긴다 |
+| 2. 결제 공급자 불일치 | 승인·재동기화가 시도에 저장된 `provider`를 보지 않고 현재 게이트웨이를 호출해, Fake 응답으로 TOSS 시도를 PAID로 만들 수 있었다 | A2의 READY·CONFIRMING 선점, A10 대상 선정, Tx2 반영 지점에서 저장 공급자와 현재 공급자를 비교한다. 다르면 PG를 부르지 않고 503 `PAYMENT_PROVIDER_UNAVAILABLE`, 상태는 그대로. 이미 PAID인 시도의 A2 재요청은 PG를 부르지 않으므로 현재 상태를 돌려준다 |
+| 비차단: 철회한 참여자의 A4 | 시도 이력이 있으면 철회 후에도 A4·A10이 상태를 돌려줬다(설계 7.1은 미참여 404) | 참여 행이 없으면 404 `PARTICIPATION_NOT_FOUND`. 철회는 유효 결제가 없을 때만 가능하므로 잃는 정보는 READY·FAILED 이력뿐이다 |
+| 비차단: 409 응답의 확인 중 인원 | 구매 시작·모집 취소 409에 인원 수가 없었다(설계 9.4·9.6) | 공통 오류 응답 형식(`code`, `message`)은 그대로 두고 `message`에 인원 수를 넣는다. `BusinessException`에 응답 문구 대체 생성자를 추가했다. 구조화된 `confirmingCount`는 A6(9-3)에서 제공한다 |
+
+검증: Fake 공급자에 같은 멱등키 요청 처리 중 응답을 추가했다. 결함 재현 테스트는 수정 전 코드에서 실패하고(경쟁·공급자·철회·인원 수 8건) 수정 후 통과한다. 추가 테스트: 기한 경과 후 PG 승인 시 PAID, 기한 경과 후 PG 확정 거절 시 FAILED, 조회 404 시 같은 키 재승인, A2 재요청 중 A10(재현), A10 재승인 중 A2(202), Tx2 반영 실패 후 같은 키 재요청 복구, READY·CONFIRMING 공급자 불일치(A2·A10), HTTP 503·404·409 문구.
 

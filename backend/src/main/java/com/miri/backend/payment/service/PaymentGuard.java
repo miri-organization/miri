@@ -40,9 +40,7 @@ public class PaymentGuard {
 		if (!recruitment.isPaymentRequired()) {
 			return;
 		}
-		if (paymentRepository.existsByRecruitmentIdAndStatus(recruitment.getId(), PaymentStatus.CONFIRMING)) {
-			throw new BusinessException(ErrorCode.PAYMENT_CONFIRMATION_IN_PROGRESS);
-		}
+		requireNoConfirming(recruitment);
 		if (paymentCancelRepository.existsByPaymentRecruitmentIdAndReasonTypeAndStatus(recruitment.getId(),
 				PaymentCancelReason.PARTICIPANT_CANCELLED, PaymentCancelStatus.PENDING)) {
 			throw new BusinessException(ErrorCode.PAYMENT_REFUND_IN_PROGRESS);
@@ -51,9 +49,17 @@ public class PaymentGuard {
 
 	/** 모집 취소. 승인 처리 중인 시도가 있으면 일시 제한한다(D21). 취소 시 환불은 Task 9-3이다. */
 	public void requireCancelAllowed(Recruitment recruitment) {
-		if (recruitment.isPaymentRequired()
-				&& paymentRepository.existsByRecruitmentIdAndStatus(recruitment.getId(), PaymentStatus.CONFIRMING)) {
-			throw new BusinessException(ErrorCode.PAYMENT_CONFIRMATION_IN_PROGRESS);
+		if (recruitment.isPaymentRequired()) {
+			requireNoConfirming(recruitment);
+		}
+	}
+
+	/** 409 문구에 확인 중 인원 수를 넣어 담당자가 재동기화(A10)하도록 안내한다(설계서 9.6). */
+	private void requireNoConfirming(Recruitment recruitment) {
+		long confirming = paymentRepository.countByRecruitmentIdAndStatus(recruitment.getId(), PaymentStatus.CONFIRMING);
+		if (confirming > 0) {
+			throw new BusinessException(ErrorCode.PAYMENT_CONFIRMATION_IN_PROGRESS,
+					"결제 승인을 확인하고 있는 참여자가 %d명 있습니다. 결제 상태를 다시 확인해 주세요.".formatted(confirming));
 		}
 	}
 

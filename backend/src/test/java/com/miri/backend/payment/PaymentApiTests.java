@@ -311,6 +311,44 @@ class PaymentApiTests {
 				.andExpectAll(status().isConflict(), jsonPath("$.code").value("ORDER_LOCKED_BY_PAYMENT"));
 	}
 
+	// 철회한 참여자는 결제 시도 이력이 남아 있어도 A4·A10에서 미참여(404)다(결제 정책 A4, 주문 정책 P8과 같다).
+	@Test
+	void treatsWithdrawnMemberAsNotParticipating() throws Exception {
+		prepareOrderId(leeId);
+		mockMvc.perform(delete(base() + "/participations/me").with(asActor(leeId)).with(csrf()))
+				.andExpect(status().isNoContent());
+
+		getMine(leeId).andExpectAll(status().isNotFound(), jsonPath("$.code").value("PARTICIPATION_NOT_FOUND"));
+		sync(leeId).andExpectAll(status().isNotFound(), jsonPath("$.code").value("PARTICIPATION_NOT_FOUND"));
+	}
+
+	// 승인 처리 중 구매 시작의 409 응답 문구에 확인 중 인원 수가 들어간다.
+	@Test
+	void reportsConfirmingCountWhenPurchaseStartIsBlocked() throws Exception {
+		gateway.behave("tgen_lee", Behavior.TIMEOUT_BEFORE_APPROVAL);
+		confirm(leeId, prepareOrderId(leeId), "tgen_lee", 3000).andExpect(status().isAccepted());
+		gateway.behave("tgen_park", Behavior.TIMEOUT_BEFORE_APPROVAL);
+		confirm(parkId, prepareOrderId(parkId), "tgen_park", 3000).andExpect(status().isAccepted());
+		mockMvc.perform(post(base() + "/close").with(asActor(hostId)).with(csrf())).andExpect(status().isOk());
+
+		mockMvc.perform(post(base() + "/purchase/start").with(asActor(hostId)).with(csrf()))
+				.andExpectAll(status().isConflict(), jsonPath("$.code").value("PAYMENT_CONFIRMATION_IN_PROGRESS"),
+						jsonPath("$.message").value(org.hamcrest.Matchers.containsString("2명")));
+	}
+
+	// 저장된 공급자와 현재 공급자가 다르면 503으로 제한하고 결제 상태를 바꾸지 않는다.
+	@Test
+	void rejectsConfirmOfOtherProviderWithServiceUnavailable() throws Exception {
+		String orderId = prepareOrderId(leeId);
+		jdbcTemplate.update("UPDATE payment SET provider = 'TOSS' WHERE order_id = ?", orderId);
+
+		confirm(leeId, orderId, "tgen_lee", 3000).andExpectAll(status().isServiceUnavailable(),
+				jsonPath("$.code").value("PAYMENT_PROVIDER_UNAVAILABLE"));
+
+		assertThat(paymentStatus(orderId)).isEqualTo("READY");
+		assertThat(gateway.calls()).isEmpty();
+	}
+
 	// ── 요청 계약 ──
 
 	@Test

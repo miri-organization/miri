@@ -45,6 +45,13 @@ import lombok.RequiredArgsConstructor;
  *
  * <p>외부 승인 성공과 로컬 저장 사이의 불일치는 생길 수 있다. Tx1이 먼저 커밋되므로 DB에는 결과 미확정(CONFIRMING) 시도로
  * 남고, 같은 멱등키 재요청이나 PG 조회로 복구한다. 결과 반영은 현재 상태 조건부라 두 경로가 같은 결과를 받아도 한 번만 반영된다.
+ *
+ * <p>결과 확정의 근거는 PG의 답뿐이다. 시도 하나에는 멱등키가 하나뿐이고 A2 재요청과 A10 재승인이 모두 그 키를 쓰므로, PG는 두
+ * 경로에 같은 결과(또는 "같은 키 요청 처리 중")를 돌려준다. 그래서 서로 모순되는 결과를 확정할 수 없다. 서버 시각으로 승인 기한
+ * 경과를 추정해 실패를 확정하지 않는다(Codex 9-2 결함 1).
+ *
+ * <p>결제 시도는 만들 때 저장한 공급자로만 처리한다. 현재 설정된 공급자와 다르면 PG를 부르지 않고 503
+ * {@code PAYMENT_PROVIDER_UNAVAILABLE}로 제한하며 상태를 바꾸지 않는다(Codex 9-2 결함 2).
  */
 @Service
 @RequiredArgsConstructor
@@ -52,10 +59,7 @@ public class PaymentService {
 
 	private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
 
-	/** 토스 승인 기한(인증 후 10분, 설계서 2.2). 이 시간이 지난 미승인 결제는 다시 승인하지 않는다. */
-	static final Duration CONFIRM_WINDOW = Duration.ofMinutes(10);
-
-	/** 진행 중인 승인 요청과 겹치지 않도록 재동기화는 선점 후 이 시간이 지난 시도만 처리한다. */
+	/** 막 시작한 승인 요청과 PG 호출이 겹치지 않도록 재동기화는 선점 후 이 시간이 지난 시도만 처리한다. 정합성은 멱등키가 보장한다. */
 	static final Duration SYNC_GRACE = Duration.ofSeconds(30);
 
 	private final RecruitmentRepository recruitmentRepository;
@@ -106,8 +110,9 @@ public class PaymentService {
 		}
 		ConfirmResult result = confirmAtGateway(claim);
 		Applied applied = transactionTemplate.execute(status -> apply(recruitmentId, claim.paymentId(), result));
-		if (applied.rejected()) {
-			throw new BusinessException(ErrorCode.PAYMENT_REJECTED);
+		// 응답은 이 요청의 PG 결과가 아니라 반영 후 저장된 상태를 따른다. 다른 경로가 먼저 확정했어도 응답과 DB가 같다.
+		if (applied.status() == PaymentStatus.FAILED) {
+			throw new BusinessException(applied.rejected() ? ErrorCode.PAYMENT_REJECTED : ErrorCode.PAYMENT_FAILED);
 		}
 		return new ConfirmOutcome(view(recruitmentId, memberId), applied.status() == PaymentStatus.CONFIRMING);
 	}
@@ -117,21 +122,19 @@ public class PaymentService {
 		return transactionTemplate.execute(status -> {
 			Recruitment recruitment = recruitmentRepository.findById(recruitmentId)
 					.orElseThrow(() -> new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
-			List<Payment> attempts = paymentRepository.findByRecruitmentIdAndMemberIdOrderById(recruitmentId, memberId);
-			if (attempts.isEmpty() && !participationRepository.existsByRecruitmentIdAndMemberId(recruitmentId,
-					memberId)) {
-				throw new BusinessException(ErrorCode.PARTICIPATION_NOT_FOUND);
-			}
+			// 철회한 참여자는 시도 이력이 남아 있어도 미참여다(주문 정책 P8과 같다). 철회는 유효 결제가 없을 때만 가능하다.
+			requireParticipation(recruitmentId, memberId);
 			if (!recruitment.isPaymentRequired() || recruitment.isHostedBy(memberId)) {
 				return MyPaymentResponse.notRequired();
 			}
-			return MyPaymentResponse.of(attempts);
+			return MyPaymentResponse.of(attempts(recruitmentId, memberId));
 		});
 	}
 
 	/**
-	 * 재동기화(A10, 승인 부분). 담당자는 모집 전체, 참여자는 본인의 승인 처리 중 시도를 PG 조회로 정리한다. 진행 중인 요청과 겹치지
-	 * 않도록 선점 후 30초가 지난 시도만 처리한다. 화면 진입 시 한 번과 사용자의 명시적 요청으로만 호출한다(D18).
+	 * 재동기화(A10, 승인 부분). 담당자는 모집 전체, 참여자는 본인의 승인 처리 중 시도를 PG 조회로 정리한다. 막 시작한 요청과의
+	 * 불필요한 중복 호출을 줄이려고 선점 후 30초가 지난 시도만 처리한다(정합성은 같은 멱등키가 보장한다). 화면 진입 시 한 번과
+	 * 사용자의 명시적 요청으로만 호출한다(D18). 처리할 시도 중 저장된 공급자가 현재와 다른 것이 있으면 아무것도 호출하지 않고 503이다.
 	 */
 	public PaymentSyncResponse sync(Long memberId, Long recruitmentId) {
 		List<Long> targets = transactionTemplate.execute(status -> syncTargets(memberId, recruitmentId));
@@ -170,12 +173,14 @@ public class PaymentService {
 				if (!paymentKey.equals(payment.getPaymentKey())) {
 					throw new BusinessException(ErrorCode.PAYMENT_IN_PROGRESS);
 				}
+				requireSameProvider(payment);
 				return Claim.of(payment);
 			}
 			case READY -> {
 				if (payment.isReadyExpiredAt(now)) {
 					throw new BusinessException(ErrorCode.PAYMENT_EXPIRED);
 				}
+				requireSameProvider(payment);
 				requirePayable(recruitment, now);
 				Participation participation = participationRepository.findWithItems(recruitmentId, memberId)
 						.orElseThrow(() -> new BusinessException(ErrorCode.PAYMENT_ORDER_CHANGED));
@@ -212,8 +217,15 @@ public class PaymentService {
 		lock(recruitmentId);
 		Payment payment = paymentRepository.findById(paymentId).orElseThrow();
 		if (payment.getStatus() != PaymentStatus.CONFIRMING) {
+			if (payment.getStatus() == PaymentStatus.FAILED && result instanceof ConfirmResult.Approved) {
+				// 같은 멱등키만 쓰므로 생기지 않아야 한다. 생기면 PG 승인 결제를 운영에서 확인해야 한다.
+				log.error("PG approved a payment already stored as FAILED id={} orderId={}", paymentId,
+						payment.getOrderId());
+			}
 			return new Applied(payment.getStatus(), false);
 		}
+		// 다른 공급자의 응답으로 결과를 확정하지 않는다. 선점 단계에서 이미 막지만 반영 지점에서도 지킨다.
+		requireSameProvider(payment);
 		Instant now = now();
 		switch (result) {
 			case ConfirmResult.Approved(PgPayment pg) -> {
@@ -251,22 +263,21 @@ public class PaymentService {
 			confirming = paymentRepository.findByRecruitmentIdAndStatusOrderById(recruitmentId, PaymentStatus.CONFIRMING);
 		}
 		else {
-			if (paymentRepository.findByRecruitmentIdAndMemberIdOrderById(recruitmentId, memberId).isEmpty()
-					&& !participationRepository.existsByRecruitmentIdAndMemberId(recruitmentId, memberId)) {
-				throw new BusinessException(ErrorCode.PARTICIPATION_NOT_FOUND);
-			}
+			requireParticipation(recruitmentId, memberId);
 			confirming = paymentRepository.findByRecruitmentIdAndMemberIdAndStatusOrderById(recruitmentId, memberId,
 					PaymentStatus.CONFIRMING);
 		}
 		Instant now = now();
-		return confirming.stream()
-				.filter(payment -> !now.isBefore(payment.getConfirmStartedAt().plus(SYNC_GRACE)))
-				.map(Payment::getId).toList();
+		List<Payment> targets = confirming.stream()
+				.filter(payment -> !now.isBefore(payment.getConfirmStartedAt().plus(SYNC_GRACE))).toList();
+		targets.forEach(this::requireSameProvider);
+		return targets.stream().map(Payment::getId).toList();
 	}
 
 	/**
-	 * 승인 처리 중 시도 하나를 PG 조회로 확정한다. 인증만 된 결제는 승인 기한 안이면 같은 멱등키로 다시 승인한다.
-	 * 조회가 실패하면 미확정으로 둔다.
+	 * 승인 처리 중 시도 하나를 PG 조회로 확정한다. PG에 승인된 결제가 없으면(인증만 된 IN_PROGRESS 또는 404) 저장된 멱등키로
+	 * 다시 승인을 요청해 PG의 답을 받는다. 기한이 지났으면 PG가 확정 거절하고, 같은 키의 다른 요청이 처리 중이면 미확정을 돌려준다.
+	 * 조회가 실패하거나 판단할 수 없는 상태면 미확정으로 둔다.
 	 */
 	private PaymentStatus resolve(Long recruitmentId, Long paymentId) {
 		Claim claim = transactionTemplate.execute(status -> {
@@ -277,18 +288,15 @@ public class PaymentService {
 			return PaymentStatus.CONFIRMING;
 		}
 		requireNoTransaction();
-		boolean withinWindow = now().isBefore(claim.confirmStartedAt().plus(CONFIRM_WINDOW));
 		LookupResult lookup = paymentGateway.findByOrderId(claim.orderId());
 		ConfirmResult result = switch (lookup) {
 			case LookupResult.Found(PgPayment pg) when pg.isDone() -> new ConfirmResult.Approved(pg);
-			case LookupResult.Found(PgPayment pg) when PgPayment.IN_PROGRESS.equals(pg.status()) -> withinWindow
-					? confirmAtGateway(claim) : new ConfirmResult.Rejected("CONFIRM_WINDOW_EXPIRED");
+			case LookupResult.Found(PgPayment pg) when PgPayment.IN_PROGRESS.equals(pg.status()) -> confirmAtGateway(claim);
 			case LookupResult.Found(PgPayment pg) when "ABORTED".equals(pg.status()) || "EXPIRED".equals(pg.status()) ->
 				new ConfirmResult.Rejected(pg.status());
 			// 취소 등 그 밖의 상태는 결제 완료나 실패로 단정하지 않는다.
 			case LookupResult.Found found -> new ConfirmResult.Unknown("PG_STATUS_" + found.payment().status());
-			case LookupResult.NotFound notFound -> withinWindow ? confirmAtGateway(claim)
-					: new ConfirmResult.Rejected("NOT_FOUND_PAYMENT");
+			case LookupResult.NotFound notFound -> confirmAtGateway(claim);
 			case LookupResult.Unknown unknown -> new ConfirmResult.Unknown(unknown.reason());
 		};
 		return transactionTemplate.execute(status -> apply(recruitmentId, paymentId, result)).status();
@@ -300,6 +308,21 @@ public class PaymentService {
 		RecruitmentStatus status = recruitment.statusAt(now);
 		if (status != RecruitmentStatus.OPEN && status != RecruitmentStatus.CLOSED) {
 			throw new BusinessException(ErrorCode.PAYMENT_NOT_OPEN);
+		}
+	}
+
+	/** 시도를 만든 공급자와 현재 공급자가 같아야 PG를 부르거나 PG 응답을 반영한다. 다르면 상태를 바꾸지 않고 503이다. */
+	private void requireSameProvider(Payment payment) {
+		if (payment.getProvider() != paymentGateway.provider()) {
+			log.warn("Payment provider mismatch id={} stored={} configured={}", payment.getId(), payment.getProvider(),
+					paymentGateway.provider());
+			throw new BusinessException(ErrorCode.PAYMENT_PROVIDER_UNAVAILABLE);
+		}
+	}
+
+	private void requireParticipation(Long recruitmentId, Long memberId) {
+		if (!participationRepository.existsByRecruitmentIdAndMemberId(recruitmentId, memberId)) {
+			throw new BusinessException(ErrorCode.PARTICIPATION_NOT_FOUND);
 		}
 	}
 
@@ -344,15 +367,15 @@ public class PaymentService {
 
 	/** Tx1의 결과. 이미 결제 완료면 {@code done}만 있다. */
 	private record Claim(@Nullable MyPaymentResponse done, Long paymentId, String orderId, String paymentKey,
-			int amount, UUID idempotencyKey, Instant confirmStartedAt) {
+			int amount, UUID idempotencyKey) {
 
 		static Claim done(MyPaymentResponse done) {
-			return new Claim(done, 0L, "", "", 0, new UUID(0, 0), Instant.EPOCH);
+			return new Claim(done, 0L, "", "", 0, new UUID(0, 0));
 		}
 
 		static Claim of(Payment payment) {
 			return new Claim(null, payment.getId(), payment.getOrderId(), payment.getPaymentKey(), payment.getAmount(),
-					payment.getConfirmIdempotencyKey(), payment.getConfirmStartedAt());
+					payment.getConfirmIdempotencyKey());
 		}
 
 	}
