@@ -94,7 +94,7 @@
 | A6 | `GET /payments` | 담당자 | 참여자별 결제·정산 현황 | 9-3 |
 | A7 | `POST /participations/me/pickup-confirmation` | 참여자 | 수령 확인 | 9-4 |
 | A8 | `POST /participations/me/pickup-issue` | 참여자 | 미수령 신고 `{"reason"}` 1~100자, 줄바꿈 불가 | 9-4 |
-| A10 | `POST /payments/sync` | 담당자·참여자 | 미확정 승인·미완료 환불 재동기화 | 9-2·9-3 |
+| A10 | `POST /payments/sync` | 담당자·참여자 | 미확정 승인(선점 후 30초 경과)·미완료 환불 재동기화. 응답 `{paid, failed, confirming}` | 9-2(승인)·9-3(환불) |
 
 기존 API 변경(결제 필수 모집만): 주문 PUT·DELETE 잠금(409 `ORDER_LOCKED_BY_PAYMENT`), 구매 시작·모집 취소 제한, 구매 시트 응답(D17), 제외 참여자 품목 수정 409 `PARTICIPATION_NOT_PAID`, 일괄 반영에서 제외, 요청 금액 상한 409 `REQUESTED_AMOUNT_EXCEEDS_PAID`, 확정 시 환불·정산 생성, 모집 취소 시 전액 환불. 모집 생성·상세 응답의 `paymentRequired`는 모든 모집에 있다(9-1).
 
@@ -145,4 +145,5 @@
 | 일자 | 변경 |
 |---|---|
 | 2026.12.08 | D1~D21과 PoC 결과를 정책으로 정리(Task 9-1) |
+| 2026.12.08 | Task 9-2: A1·A2·A4·A10(승인) 구현, 결제 공급자 기본값 Fake, A10 응답을 건수로 확정, 주문 잠금과 승인 처리 중 구매 시작·모집 취소 제한 연결 |
 | 2026.12.08 | Task 9-1 독립 검증 반영: 참여자 직접 취소 잔액 전체·결과별 처리·재시도, 구매 시작의 취소 미확정 제한, 정산 완료 조건을 실제 환불 누계로 판단, 정산의 모집을 결제에서 도출, 책임 구분 |
