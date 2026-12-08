@@ -4,8 +4,12 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -21,15 +25,24 @@ import com.miri.backend.participation.domain.Participation;
 import com.miri.backend.participation.repository.ParticipationRepository;
 import com.miri.backend.payment.domain.Payment;
 import com.miri.backend.payment.domain.PaymentPolicy;
+import com.miri.backend.payment.domain.PaymentCancel;
+import com.miri.backend.payment.domain.PaymentCancelReason;
+import com.miri.backend.payment.domain.PaymentCancelStatus;
 import com.miri.backend.payment.domain.PaymentStatus;
+import com.miri.backend.payment.domain.PurchaseTargets;
+import com.miri.backend.payment.domain.Settlement;
+import com.miri.backend.payment.domain.SettlementStatus;
 import com.miri.backend.payment.dto.MyPaymentResponse;
+import com.miri.backend.payment.dto.PaymentStatusResponse;
 import com.miri.backend.payment.dto.PaymentSyncResponse;
 import com.miri.backend.payment.dto.PreparePaymentResponse;
 import com.miri.backend.payment.gateway.ConfirmResult;
 import com.miri.backend.payment.gateway.LookupResult;
 import com.miri.backend.payment.gateway.PaymentGateway;
 import com.miri.backend.payment.gateway.PgPayment;
+import com.miri.backend.payment.repository.PaymentCancelRepository;
 import com.miri.backend.payment.repository.PaymentRepository;
+import com.miri.backend.payment.repository.SettlementRepository;
 import com.miri.backend.recruitment.domain.Recruitment;
 import com.miri.backend.recruitment.domain.RecruitmentStatus;
 import com.miri.backend.recruitment.repository.RecruitmentRepository;
@@ -67,6 +80,12 @@ public class PaymentService {
 	private final ParticipationRepository participationRepository;
 
 	private final PaymentRepository paymentRepository;
+
+	private final PaymentCancelRepository paymentCancelRepository;
+
+	private final SettlementRepository settlementRepository;
+
+	private final RefundService refundService;
 
 	private final PaymentGateway paymentGateway;
 
@@ -112,7 +131,7 @@ public class PaymentService {
 		// 반영과 응답 본문을 같은 트랜잭션(모집글 행 잠금 아래)에서 만든다. HTTP 상태와 본문이 같은 스냅샷을 쓴다.
 		Settled settled = transactionTemplate.execute(status -> {
 			Applied applied = apply(recruitmentId, claim.paymentId(), result);
-			return new Settled(applied, MyPaymentResponse.of(attempts(recruitmentId, memberId)));
+			return new Settled(applied, view(recruitmentId, memberId));
 		});
 		// 응답은 이 요청의 PG 결과가 아니라 반영 후 저장된 상태를 따른다. 다른 경로가 먼저 확정했어도 응답과 DB가 같다.
 		if (settled.applied().status() == PaymentStatus.FAILED) {
@@ -132,21 +151,105 @@ public class PaymentService {
 			if (!recruitment.isPaymentRequired() || recruitment.isHostedBy(memberId)) {
 				return MyPaymentResponse.notRequired();
 			}
-			return MyPaymentResponse.of(attempts(recruitmentId, memberId));
+			return view(recruitmentId, memberId);
 		});
 	}
 
 	/**
-	 * 재동기화(A10, 승인 부분). 담당자는 모집 전체, 참여자는 본인의 승인 처리 중 시도를 PG 조회로 정리한다. 막 시작한 요청과의
-	 * 불필요한 중복 호출을 줄이려고 선점 후 30초가 지난 시도만 처리한다(정합성은 같은 멱등키가 보장한다). 화면 진입 시 한 번과
-	 * 사용자의 명시적 요청으로만 호출한다(D18). 처리할 시도 중 저장된 공급자가 현재와 다른 것이 있으면 아무것도 호출하지 않고 503이다.
+	 * 참여자 결제 취소(A5, 설계서 7.1). 구매 시작 전(OPEN·CLOSED)에만, 결제 완료 후 남은 잔액 전체를 환불한다(부분 금액 불가).
+	 * 진행 중·결과 미확정 취소가 있으면 새 환불을 만들지 않고 같은 행의 고정 멱등키로 다시 요청한다. 확정 실패 뒤에는 새 환불
+	 * 행(새 멱등키)을 만든다. 예약을 커밋한 뒤 트랜잭션 밖에서 PG를 호출하고, 응답은 A4다(취소 처리 중·실패·완료가 상태로 보인다).
+	 *
+	 * <p>검증 순서: 잠금·존재(404) → 결제 필수(409) → 참여(404) → 담당자 아님·논리 상태 OPEN·CLOSED(409)
+	 * → 승인 처리 중 아님(409) → 취소할 결제(409) → 공급자 일치(503).
+	 */
+	public MyPaymentResponse cancelMine(Long memberId, Long recruitmentId) {
+		List<Long> refunds = transactionTemplate.execute(status -> {
+			Recruitment recruitment = lock(recruitmentId);
+			Instant now = now();
+			if (!recruitment.isPaymentRequired()) {
+				throw new BusinessException(ErrorCode.PAYMENT_NOT_REQUIRED);
+			}
+			requireParticipation(recruitmentId, memberId);
+			RecruitmentStatus state = recruitment.statusAt(now);
+			if (recruitment.isHostedBy(memberId)
+					|| (state != RecruitmentStatus.OPEN && state != RecruitmentStatus.CLOSED)) {
+				throw new BusinessException(ErrorCode.PAYMENT_NOT_CANCELLABLE);
+			}
+			List<Payment> attempts = attempts(recruitmentId, memberId);
+			if (attempts.stream().anyMatch(payment -> payment.getStatus() == PaymentStatus.CONFIRMING)) {
+				throw new BusinessException(ErrorCode.PAYMENT_IN_PROGRESS);
+			}
+			Payment payment = attempts.stream()
+					.filter(attempt -> attempt.getStatus() == PaymentStatus.PAID && attempt.isActive())
+					.reduce((first, second) -> second)
+					.orElseThrow(() -> new BusinessException(ErrorCode.PAYMENT_NOT_CANCELLABLE));
+			requireSameProvider(payment);
+			List<Long> pending = paymentCancelRepository.findByPaymentIdOrderById(payment.getId()).stream()
+					.filter(PaymentCancel::isPending).map(PaymentCancel::getId).toList();
+			if (!pending.isEmpty()) {
+				return pending;
+			}
+			return List.of(paymentCancelRepository
+					.save(PaymentCancel.requestRemaining(payment, PaymentCancelReason.PARTICIPANT_CANCELLED)).getId());
+		});
+		refundService.execute(recruitmentId, refunds);
+		return transactionTemplate.execute(status -> view(recruitmentId, memberId));
+	}
+
+	/**
+	 * 담당자 결제 현황(A6). 외부 호출을 하지 않는다. 담당자만 볼 수 있고(403), 결제 필수 모집이어야 한다(409).
+	 */
+	public PaymentStatusResponse getStatus(Long memberId, Long recruitmentId) {
+		return transactionTemplate.execute(status -> {
+			Recruitment recruitment = recruitmentRepository.findById(recruitmentId)
+					.orElseThrow(() -> new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
+			if (!recruitment.isHostedBy(memberId)) {
+				throw new BusinessException(ErrorCode.ACCESS_DENIED);
+			}
+			if (!recruitment.isPaymentRequired()) {
+				throw new BusinessException(ErrorCode.PAYMENT_NOT_REQUIRED);
+			}
+			List<Payment> payments = paymentRepository.findByRecruitmentIdOrderById(recruitmentId);
+			List<PaymentCancel> cancels = paymentCancelRepository.findByPaymentRecruitmentIdOrderById(recruitmentId);
+			Map<Long, Settlement> settlements = settlementRepository.findByPaymentRecruitmentIdOrderById(recruitmentId)
+					.stream().collect(Collectors.toMap(share -> share.getPayment().getId(), share -> share));
+			Set<Long> targets = PurchaseTargets.memberIds(memberId, payments, cancels);
+			List<PaymentStatusResponse.Row> included = new ArrayList<>();
+			List<PaymentStatusResponse.Row> excluded = new ArrayList<>();
+			for (Participation participation : participationRepository.findAllWithMemberAndItems(recruitmentId)) {
+				Long participant = participation.getMember().getId();
+				PaymentStatusResponse.Row row = row(participation, participant.equals(memberId),
+						payments.stream().filter(payment -> payment.getMember().getId().equals(participant)).toList(),
+						cancels, settlements);
+				(targets.contains(participant) ? included : excluded).add(row);
+			}
+			List<Payment> paid = payments.stream().filter(payment -> payment.getStatus() == PaymentStatus.PAID).toList();
+			return new PaymentStatusResponse(true, included, excluded,
+					paid.stream().mapToInt(Payment::getAmount).sum(),
+					paid.stream().mapToInt(Payment::getRefundedAmount).sum(),
+					paid.stream().mapToInt(payment -> payment.getRefundReservedAmount() - payment.getRefundedAmount())
+							.sum(),
+					settlementTotal(settlements, SettlementStatus.WAITING),
+					settlementTotal(settlements, SettlementStatus.ON_HOLD),
+					settlementTotal(settlements, SettlementStatus.RELEASED),
+					(int) payments.stream().filter(payment -> payment.getStatus() == PaymentStatus.CONFIRMING).count());
+		});
+	}
+
+	/**
+	 * 재동기화(A10). 담당자는 모집 전체, 참여자는 본인의 결과 미확정 승인과 진행 중·결과 미확정 환불을 PG로 정리한다.
+	 * 승인은 막 시작한 요청과의 불필요한 중복 호출을 줄이려고 선점 후 30초가 지난 시도만 처리한다(정합성은 같은 멱등키가 보장한다).
+	 * 환불은 저장된 멱등키로 다시 요청하고 완료 여부를 잔액·취소 이력으로 판정한다. 모집이 취소됐으면 다시 생긴 환불 가능 잔액을
+	 * 모집 취소 환불로 요청한다. 화면 진입 시 한 번과 사용자의 명시적 요청으로만 호출한다(D18). 처리할 대상 중 저장된 공급자가
+	 * 현재와 다른 것이 있으면 아무것도 호출하지 않고 503이다.
 	 */
 	public PaymentSyncResponse sync(Long memberId, Long recruitmentId) {
-		List<Long> targets = transactionTemplate.execute(status -> syncTargets(memberId, recruitmentId));
+		SyncPlan plan = transactionTemplate.execute(status -> syncPlan(memberId, recruitmentId));
 		int paid = 0;
 		int failed = 0;
 		int confirming = 0;
-		for (Long paymentId : targets) {
+		for (Long paymentId : plan.approvals()) {
 			PaymentStatus resolved = resolve(recruitmentId, paymentId);
 			switch (resolved) {
 				case PAID -> paid++;
@@ -154,7 +257,9 @@ public class PaymentService {
 				default -> confirming++;
 			}
 		}
-		return new PaymentSyncResponse(paid, failed, confirming);
+		Map<Long, PaymentCancelStatus> refunds = refundService.execute(recruitmentId, plan.refunds());
+		return new PaymentSyncResponse(paid, failed, confirming, count(refunds, PaymentCancelStatus.DONE),
+				count(refunds, PaymentCancelStatus.FAILED), count(refunds, PaymentCancelStatus.PENDING));
 	}
 
 	// ── 승인 ──
@@ -170,7 +275,7 @@ public class PaymentService {
 		}
 		switch (payment.getStatus()) {
 			case PAID -> {
-				return Claim.done(MyPaymentResponse.of(attempts(recruitmentId, memberId)));
+				return Claim.done(view(recruitmentId, memberId));
 			}
 			case FAILED -> throw new BusinessException(ErrorCode.PAYMENT_FAILED);
 			case CONFIRMING -> {
@@ -260,23 +365,35 @@ public class PaymentService {
 
 	// ── 재동기화 ──
 
-	private List<Long> syncTargets(Long memberId, Long recruitmentId) {
-		Recruitment recruitment = recruitmentRepository.findById(recruitmentId)
-				.orElseThrow(() -> new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
-		List<Payment> confirming;
-		if (recruitment.isHostedBy(memberId)) {
-			confirming = paymentRepository.findByRecruitmentIdAndStatusOrderById(recruitmentId, PaymentStatus.CONFIRMING);
-		}
-		else {
+	/** 재동기화 대상 선정. 모집 취소 뒤 다시 생긴 잔액의 환불 예약이 있을 수 있어 모집글 행을 잠근다. */
+	private SyncPlan syncPlan(Long memberId, Long recruitmentId) {
+		Recruitment recruitment = lock(recruitmentId);
+		boolean host = recruitment.isHostedBy(memberId);
+		if (!host) {
 			requireParticipation(recruitmentId, memberId);
-			confirming = paymentRepository.findByRecruitmentIdAndMemberIdAndStatusOrderById(recruitmentId, memberId,
-					PaymentStatus.CONFIRMING);
 		}
+		List<Payment> payments = host ? paymentRepository.findByRecruitmentIdOrderById(recruitmentId)
+				: attempts(recruitmentId, memberId);
 		Instant now = now();
-		List<Payment> targets = confirming.stream()
-				.filter(payment -> !now.isBefore(payment.getConfirmStartedAt().plus(SYNC_GRACE))).toList();
-		targets.forEach(this::requireSameProvider);
-		return targets.stream().map(Payment::getId).toList();
+		List<Payment> approvals = payments.stream()
+				.filter(payment -> payment.getStatus() == PaymentStatus.CONFIRMING
+						&& !now.isBefore(payment.getConfirmStartedAt().plus(SYNC_GRACE)))
+				.toList();
+		List<PaymentCancel> pending = (host ? paymentCancelRepository.findByPaymentRecruitmentIdOrderById(recruitmentId)
+				: paymentCancelRepository.findByPaymentRecruitmentIdAndPaymentMemberIdOrderById(recruitmentId, memberId))
+				.stream().filter(PaymentCancel::isPending).toList();
+		boolean cancelled = recruitment.getStatus() == RecruitmentStatus.CANCELLED;
+		List<Payment> regained = cancelled ? payments.stream()
+				.filter(payment -> payment.getStatus() == PaymentStatus.PAID && payment.refundableAmount() > 0
+						&& !payment.hasPendingRefund())
+				.toList() : List.of();
+		// 공급자 일치는 아무것도 바꾸거나 호출하기 전에 대상 전체에 대해 확인한다.
+		approvals.forEach(this::requireSameProvider);
+		pending.forEach(cancel -> requireSameProvider(cancel.getPayment()));
+		regained.forEach(this::requireSameProvider);
+		List<Long> refunds = new ArrayList<>(pending.stream().map(PaymentCancel::getId).toList());
+		regained.forEach(payment -> refundService.reserveRecruitmentCancelRefund(payment).ifPresent(refunds::add));
+		return new SyncPlan(approvals.stream().map(Payment::getId).toList(), refunds);
 	}
 
 	/**
@@ -341,6 +458,39 @@ public class PaymentService {
 		}
 	}
 
+	/** A4 응답. 시도, 그 시도들의 환불, 보이는 결제의 정산 몫을 같은 트랜잭션에서 읽는다. */
+	private MyPaymentResponse view(Long recruitmentId, Long memberId) {
+		return MyPaymentResponse.of(attempts(recruitmentId, memberId),
+				paymentCancelRepository.findByPaymentRecruitmentIdAndPaymentMemberIdOrderById(recruitmentId, memberId),
+				payment -> settlementRepository.findByPaymentId(payment.getId()).orElse(null));
+	}
+
+	private static PaymentStatusResponse.Row row(Participation participation, boolean host, List<Payment> attempts,
+			List<PaymentCancel> cancels, Map<Long, Settlement> settlements) {
+		String nickname = participation.getMember().getNickname();
+		if (host) {
+			return new PaymentStatusResponse.Row(participation.getId(), nickname, true,
+					MyPaymentResponse.State.NOT_REQUIRED, null, 0, 0, false, null, null, null, null);
+		}
+		MyPaymentResponse view = MyPaymentResponse.of(attempts, cancels, payment -> settlements.get(payment.getId()));
+		Payment shown = MyPaymentResponse.shown(attempts);
+		MyPaymentResponse.SettlementView settlement = view.settlement();
+		return new PaymentStatusResponse.Row(participation.getId(), nickname, false, view.state(), view.amount(),
+				view.refundedAmount(), view.refundPendingAmount(), view.refundFailed(),
+				shown == null ? null : shown.getPartialCancelable(),
+				settlement == null ? null : settlement.status(), settlement == null ? null : settlement.amount(),
+				settlement == null ? null : settlement.holdReason());
+	}
+
+	private static int settlementTotal(Map<Long, Settlement> settlements, SettlementStatus status) {
+		return settlements.values().stream().filter(share -> share.getStatus() == status)
+				.mapToInt(Settlement::getAmount).sum();
+	}
+
+	private static int count(Map<Long, PaymentCancelStatus> results, PaymentCancelStatus status) {
+		return (int) results.values().stream().filter(status::equals).count();
+	}
+
 	private List<Payment> attempts(Long recruitmentId, Long memberId) {
 		return paymentRepository.findByRecruitmentIdAndMemberIdOrderById(recruitmentId, memberId);
 	}
@@ -384,6 +534,9 @@ public class PaymentService {
 	}
 
 	private record Settled(Applied applied, MyPaymentResponse view) {
+	}
+
+	private record SyncPlan(List<Long> approvals, List<Long> refunds) {
 	}
 
 }

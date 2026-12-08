@@ -83,7 +83,7 @@ class OpenApiDocsTests {
 			"POST /api/recruitments/{recruitmentId}/purchase/confirm", "POST /api/recruitments/{recruitmentId}/complete",
 			"PUT " + RECEIPT_PATH, "GET " + RECEIPT_PATH, "GET " + RECEIPT_PATH + "/image",
 			"POST " + PAYMENT_PATH, "POST " + PAYMENT_PATH + "/{orderId}/confirm", "GET " + PAYMENT_PATH + "/me",
-			"POST " + PAYMENT_PATH + "/sync",
+			"POST " + PAYMENT_PATH + "/sync", "POST " + PAYMENT_PATH + "/me/cancel", "GET " + PAYMENT_PATH,
 			"GET /api/members/me/recruitments", "PATCH /api/members/me/nickname");
 
 	@Autowired

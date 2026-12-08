@@ -352,13 +352,14 @@ class PaymentRecoveryAndConcurrencyTests {
 	@Test
 	void rejectsConfirmAfterPurchaseStartWithoutCallingGateway() {
 		String orderId = prepare(leeId);
+		paymentService.confirm(parkId, recruitmentId, prepare(parkId), "tgen_park", 3000);
 		recruitmentService.close(hostId, recruitmentId);
 
 		purchaseService.start(hostId, recruitmentId);
 
 		assertError(() -> paymentService.confirm(leeId, recruitmentId, orderId, "tgen_lee", 3000),
 				ErrorCode.PAYMENT_NOT_OPEN);
-		assertThat(gateway.calls()).isEmpty();
+		assertThat(gateway.calls()).extracting(FakePaymentGateway.ConfirmCall::paymentKey).containsExactly("tgen_park");
 		assertThat(status(orderId)).isEqualTo("READY");
 	}
 

@@ -10,6 +10,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Slice;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.miri.backend.cafe.domain.Cafe;
 import com.miri.backend.cafe.repository.CafeRepository;
@@ -20,6 +21,8 @@ import com.miri.backend.member.repository.MemberRepository;
 import com.miri.backend.participation.repository.ParticipationRepository;
 import com.miri.backend.payment.PaymentProperties;
 import com.miri.backend.payment.service.PaymentGuard;
+import com.miri.backend.payment.service.PurchasePaymentService;
+import com.miri.backend.payment.service.RefundService;
 import com.miri.backend.recruitment.domain.Recruitment;
 import com.miri.backend.recruitment.domain.RecruitmentContent;
 import com.miri.backend.recruitment.domain.RecruitmentPolicy;
@@ -62,6 +65,12 @@ public class RecruitmentService {
 	private final PaymentProperties paymentProperties;
 
 	private final PaymentGuard paymentGuard;
+
+	private final PurchasePaymentService purchasePaymentService;
+
+	private final RefundService refundService;
+
+	private final TransactionTemplate transactionTemplate;
 
 	private final Clock clock;
 
@@ -141,9 +150,19 @@ public class RecruitmentService {
 		return RecruitmentResponse.of(recruitment, ViewerRole.HOST, now);
 	}
 
-	@Transactional
+	/**
+	 * 모집 취소. 결제 필수 모집은 상태를 바꾸기 전에 승인 처리 중(409)과 결제 공급자 일치(503)를 확인하고, 같은 트랜잭션에서 유효 결제의
+	 * 남은 금액 전액 환불을 예약한다(설계서 9.5.7). 커밋한 뒤 트랜잭션 밖에서 환불을 실행하며, 환불 결과와 관계없이 취소는 유지된다.
+	 */
 	public RecruitmentResponse cancel(Long memberId, Long recruitmentId, CancelRequest request) {
 		String reason = RecruitmentPolicy.cancelReason(request.reason());
+		Cancelled cancelled = transactionTemplate.execute(status -> cancelInTransaction(memberId, recruitmentId, reason,
+				request));
+		refundService.execute(recruitmentId, cancelled.refunds());
+		return cancelled.response();
+	}
+
+	private Cancelled cancelInTransaction(Long memberId, Long recruitmentId, String reason, CancelRequest request) {
 		Recruitment recruitment = lockHostedBy(recruitmentId, memberId);
 		Instant now = now();
 		// 결제 필수 모집은 승인 처리 중이면 일시 제한한다(D21). 취소할 수 없는 상태의 오류가 우선이다.
@@ -158,12 +177,20 @@ public class RecruitmentService {
 			if (!Boolean.TRUE.equals(request.confirmNoPurchase())) {
 				throw new BusinessException(ErrorCode.NO_PURCHASE_NOT_CONFIRMED);
 			}
+			purchasePaymentService.requireProviderForCancel(recruitment);
 			recruitment.cancelPurchasing(reason, now);
 		}
 		else {
+			if (CANCELLABLE.contains(recruitment.statusAt(now))) {
+				purchasePaymentService.requireProviderForCancel(recruitment);
+			}
 			recruitment.cancel(reason, now);
 		}
-		return RecruitmentResponse.of(recruitment, ViewerRole.HOST, now);
+		List<Long> refunds = purchasePaymentService.reserveOnCancel(recruitment);
+		return new Cancelled(RecruitmentResponse.of(recruitment, ViewerRole.HOST, now), refunds);
+	}
+
+	private record Cancelled(RecruitmentResponse response, List<Long> refunds) {
 	}
 
 	/**

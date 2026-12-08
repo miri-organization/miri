@@ -9,6 +9,8 @@ import com.miri.backend.participation.domain.OrderItem;
 import com.miri.backend.participation.domain.OrderItemOption;
 import com.miri.backend.participation.domain.Participation;
 import com.miri.backend.participation.domain.PurchaseResult;
+import com.miri.backend.payment.domain.Payment;
+import com.miri.backend.payment.domain.PurchasePayments;
 import com.miri.backend.purchase.domain.ConfirmBlocker;
 import com.miri.backend.purchase.domain.PurchaseConditions;
 import com.miri.backend.recruitment.domain.Recruitment;
@@ -19,15 +21,31 @@ import io.swagger.v3.oas.annotations.media.Schema;
 /**
  * 담당자 구매 시트(구매 정책 7장, G10). 참여자는 닉네임과 담당자 여부로만 표시하고 회원 ID와 이메일은 응답하지 않는다.
  * 이름과 가격은 주문 시점 스냅샷이다.
+ *
+ * <p>결제 필수 모집(D17): {@code participants}는 구매 대상(담당자와 결제를 마친 참여자)만, {@code excludedParticipants}는 결제
+ * 미완료로 제외된 참여자의 주문 이력이다. 수량 합계, 확정 조건, 전달할 음료 없음, {@code targetParticipantCount}는 구매 대상
+ * 기준이다. 결제 필수가 아니면 제외자가 없고 기존과 같다.
  */
 public record PurchaseSheetResponse(Long recruitmentId, RecruitmentStatus status, List<Participant> participants,
-		int totalQuantity, int totalActualQuantity, List<ConfirmBlocker> blockers, boolean nothingToDeliver) {
+		int totalQuantity, int totalActualQuantity, List<ConfirmBlocker> blockers, boolean nothingToDeliver,
+		List<ExcludedParticipant> excludedParticipants, int targetParticipantCount) {
+
+	/** 결제 필수가 아닌 모집의 구매 시트. */
+	public static PurchaseSheetResponse of(Recruitment recruitment, List<Participation> participations) {
+		return of(recruitment, participations, PurchasePayments.notRequired());
+	}
 
 	/** 참여는 참여 순, 품목은 주문 순으로 정렬되어 있어야 한다. 회원과 품목이 로딩되어 있어야 한다. */
-	public static PurchaseSheetResponse of(Recruitment recruitment, List<Participation> participations) {
+	public static PurchaseSheetResponse of(Recruitment recruitment, List<Participation> all, PurchasePayments payments) {
 		Long hostId = recruitment.getHost().getId();
+		List<Participation> participations = all.stream()
+				.filter(participation -> payments.isTarget(participation.getMember().getId())).toList();
+		List<ExcludedParticipant> excluded = all.stream()
+				.filter(participation -> !payments.isTarget(participation.getMember().getId()))
+				.map(ExcludedParticipant::of).toList();
 		List<Participant> participants = participations.stream()
-				.map(participation -> Participant.of(participation, PurchaseConditions.isHost(participation, hostId)))
+				.map(participation -> Participant.of(participation, PurchaseConditions.isHost(participation, hostId),
+						payments.payment(participation.getMember().getId()).orElse(null)))
 				.toList();
 		List<OrderItem> items = participations.stream().flatMap(participation -> participation.getItems().stream())
 				.toList();
@@ -41,26 +59,47 @@ public record PurchaseSheetResponse(Long recruitmentId, RecruitmentStatus status
 		boolean nothingToDeliver = recruitment.isPurchaseConfirmed()
 				&& PurchaseConditions.nothingToDeliver(hostId, participations);
 		return new PurchaseSheetResponse(recruitment.getId(), recruitment.getStatus(), participants,
-				items.stream().mapToInt(OrderItem::getQuantity).sum(), totalActualQuantity, blockers, nothingToDeliver);
+				items.stream().mapToInt(OrderItem::getQuantity).sum(), totalActualQuantity, blockers, nothingToDeliver,
+				excluded, participants.size());
 	}
 
 	/**
 	 * 자동 0원(전량 미구매 비담당 참여자)은 저장하지 않고 0으로 응답한다(보완 1). 담당자의 금액은 항상 null이다.
 	 * {@code referenceAmount}는 기록된 실제 수량 × 스냅샷 한 잔 가격의 합인 참고값이며 저장하지 않는다(G2, I6).
+	 * {@code paidAmount}는 결제 필수 모집의 결제 금액으로 요청 금액의 상한이다(D6, 구매 진행 중에는 환불 예약이 없다).
+	 * {@code partialCancelable}이 false면 차액 환불을 할 수 없어 요청 금액이 결제 금액보다 작으면 정산이 보류된다(D7).
+	 * 결제가 없는 참여자(담당자, 결제 필수가 아닌 모집)는 둘 다 null이다.
 	 */
 	public record Participant(Long participationId, String nickname, boolean host, List<Item> items,
 			@Nullable Integer requestedAmount, boolean autoZeroAmount, boolean amountRecheckRequired,
-			long referenceAmount) {
+			long referenceAmount, @Nullable Integer paidAmount, @Nullable Boolean partialCancelable) {
 
-		static Participant of(Participation participation, boolean host) {
+		static Participant of(Participation participation, boolean host, @Nullable Payment payment) {
 			boolean autoZero = !host && participation.isFullyUnpurchased();
 			return new Participant(participation.getId(), participation.getMember().getNickname(), host,
 					participation.getItems().stream().map(Item::from).toList(),
 					autoZero ? Integer.valueOf(0) : participation.getRequestedAmount(), autoZero,
 					participation.isAmountRecheckRequired(),
-					participation.getItems().stream().mapToLong(OrderItem::purchasedAmount).sum());
+					participation.getItems().stream().mapToLong(OrderItem::purchasedAmount).sum(),
+					payment == null ? null : payment.getAmount(),
+					payment == null ? null : payment.getPartialCancelable());
 		}
 
+	}
+
+	/** 결제 미완료로 구매에서 제외된 참여자의 주문 이력(D4, D17). 품목은 실제 수량 0, 사유 "결제 미완료"로 기록돼 있다. */
+	public record ExcludedParticipant(Long participationId, String nickname, List<Item> items, ExclusionReason reason) {
+
+		static ExcludedParticipant of(Participation participation) {
+			return new ExcludedParticipant(participation.getId(), participation.getMember().getNickname(),
+					participation.getItems().stream().map(Item::from).toList(), ExclusionReason.UNPAID);
+		}
+
+	}
+
+	public enum ExclusionReason {
+		/** 구매 시작 때 결제를 마치지 않음. */
+		UNPAID
 	}
 
 	@Schema(name = "PurchaseSheetResponseItem")

@@ -1,7 +1,9 @@
 package com.miri.backend.payment.domain;
 
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -34,16 +36,25 @@ public final class PurchaseTargets {
 	 * @param cancels 이 모집 결제의 환불 거래 전체
 	 */
 	public static Set<Long> memberIds(Long hostId, Collection<Payment> payments, Collection<PaymentCancel> cancels) {
+		Set<Long> targets = new HashSet<>(payments(payments, cancels).keySet());
+		targets.add(hostId);
+		return targets;
+	}
+
+	/**
+	 * 구매 대상 참여자의 결제(회원 ID → 결제). 참여자 직접 취소가 진행 중·완료가 아닌 PAID 결제다. 회원당 유효 결제는 하나뿐이고
+	 * 참여자 취소가 완료된 결제는 제외되므로 회원마다 하나다(취소 후 다시 결제했으면 새 결제). 담당자는 결제가 없어 들어 있지 않다.
+	 */
+	public static Map<Long, Payment> payments(Collection<Payment> payments, Collection<PaymentCancel> cancels) {
 		Set<Long> participantCancelled = cancels.stream()
 				.filter(cancel -> cancel.getReasonType() == PaymentCancelReason.PARTICIPANT_CANCELLED
 						&& (cancel.isPending() || cancel.isDone()))
 				.map(cancel -> cancel.getPayment().getId()).collect(Collectors.toSet());
-		Set<Long> targets = new HashSet<>();
-		targets.add(hostId);
+		Map<Long, Payment> targets = new HashMap<>();
 		payments.stream()
 				.filter(payment -> payment.getStatus() == PaymentStatus.PAID
 						&& !participantCancelled.contains(payment.getId()))
-				.forEach(payment -> targets.add(payment.getMember().getId()));
+				.forEach(payment -> targets.put(payment.getMember().getId(), payment));
 		return targets;
 	}
 

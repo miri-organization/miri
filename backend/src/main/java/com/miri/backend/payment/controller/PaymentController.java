@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.miri.backend.global.security.MemberPrincipal;
 import com.miri.backend.payment.dto.ConfirmPaymentRequest;
 import com.miri.backend.payment.dto.MyPaymentResponse;
+import com.miri.backend.payment.dto.PaymentStatusResponse;
 import com.miri.backend.payment.dto.PaymentSyncResponse;
 import com.miri.backend.payment.dto.PreparePaymentResponse;
 import com.miri.backend.payment.service.PaymentService;
@@ -72,9 +73,32 @@ public class PaymentController {
 		return paymentService.getMine(principal.memberId(), recruitmentId);
 	}
 
-	@Operation(summary = "결제 상태 재동기화", description = "결과 미확정(결제 확인 중) 시도를 결제 서비스 조회로 정리한다. 담당자는 모집 전체, 참여자는 본인 것만. 화면 진입 시와 사용자의 명시적 요청으로만 호출한다.")
+	@Operation(summary = "결제 취소", description = "비담당 참여자만. 구매 시작 전(OPEN·CLOSED)에 결제를 취소하고 남은 금액 전체를 환불받는다(테스트 결제). 응답은 내 결제 상태이며 취소 처리 중(REFUND_PENDING), 실패(refundFailed), 완료(REFUNDED)가 보인다. 취소가 완료로 확인돼야 주문 잠금이 풀린다. 처리 중이면 다시 호출해도 새 취소를 만들지 않는다.")
+	@ApiResponse(responseCode = "200", description = "취소 요청 처리(결과는 본문 상태)")
+	@ApiResponse(responseCode = "404", description = "`RECRUITMENT_NOT_FOUND`, `PARTICIPATION_NOT_FOUND`")
+	@ApiResponse(responseCode = "409", description = "`PAYMENT_NOT_REQUIRED`, `PAYMENT_NOT_CANCELLABLE`, `PAYMENT_IN_PROGRESS`")
+	@ApiResponse(responseCode = "503", description = "`PAYMENT_PROVIDER_UNAVAILABLE`")
+	@PostMapping("/me/cancel")
+	public MyPaymentResponse cancelMine(@AuthenticationPrincipal MemberPrincipal principal,
+			@PathVariable Long recruitmentId) {
+		return paymentService.cancelMine(principal.memberId(), recruitmentId);
+	}
+
+	@Operation(summary = "결제 현황", description = "담당자만. 참여자별 결제·환불·모의 정산 상태와 합계. 구매 대상과 결제 미완료 제외 참여자를 나눈다. 외부 결제 서비스를 호출하지 않는다. 테스트 결제·모의 정산이며 실제 지급은 없다.")
+	@ApiResponse(responseCode = "200", description = "성공")
+	@ApiResponse(responseCode = "403", description = "`ACCESS_DENIED`")
+	@ApiResponse(responseCode = "404", description = "`RECRUITMENT_NOT_FOUND`")
+	@ApiResponse(responseCode = "409", description = "`PAYMENT_NOT_REQUIRED`")
+	@GetMapping
+	public PaymentStatusResponse getStatus(@AuthenticationPrincipal MemberPrincipal principal,
+			@PathVariable Long recruitmentId) {
+		return paymentService.getStatus(principal.memberId(), recruitmentId);
+	}
+
+	@Operation(summary = "결제 상태 재동기화", description = "결과 미확정(결제 확인 중) 승인과 진행 중·미확정 환불을 결제 서비스로 정리한다. 모집이 취소됐으면 다시 생긴 환불 가능 금액도 환불을 요청한다. 담당자는 모집 전체, 참여자는 본인 것만. 화면 진입 시와 사용자의 명시적 요청으로만 호출한다.")
 	@ApiResponse(responseCode = "200", description = "성공")
 	@ApiResponse(responseCode = "404", description = "`RECRUITMENT_NOT_FOUND`, `PARTICIPATION_NOT_FOUND`")
+	@ApiResponse(responseCode = "503", description = "`PAYMENT_PROVIDER_UNAVAILABLE`")
 	@PostMapping("/sync")
 	public PaymentSyncResponse sync(@AuthenticationPrincipal MemberPrincipal principal,
 			@PathVariable Long recruitmentId) {

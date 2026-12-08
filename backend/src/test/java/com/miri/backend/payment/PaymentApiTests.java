@@ -220,6 +220,8 @@ class PaymentApiTests {
 	@Test
 	void rejectsPaymentAfterPurchaseStarted() throws Exception {
 		String orderId = prepareOrderId(leeId);
+		// 구매를 시작하려면 결제를 마친 참여자가 한 명 이상 있어야 한다(D4).
+		confirm(parkId, prepareOrderId(parkId), "tgen_park", 3000).andExpect(status().isOk());
 		mockMvc.perform(post(base() + "/close").with(asActor(hostId)).with(csrf())).andExpect(status().isOk());
 		mockMvc.perform(post(base() + "/purchase/start").with(asActor(hostId)).with(csrf()))
 				.andExpect(status().isOk());
@@ -227,7 +229,7 @@ class PaymentApiTests {
 		confirm(leeId, orderId, "tgen_lee", 3000)
 				.andExpectAll(status().isConflict(), jsonPath("$.code").value("PAYMENT_NOT_OPEN"));
 		prepare(parkId).andExpectAll(status().isConflict(), jsonPath("$.code").value("PAYMENT_NOT_OPEN"));
-		assertThat(gateway.calls()).isEmpty();
+		assertThat(gateway.calls()).extracting(FakePaymentGateway.ConfirmCall::paymentKey).containsExactly("tgen_park");
 	}
 
 	// CLOSED(마감 후 구매 시작 전)에도 결제할 수 있다(D2).

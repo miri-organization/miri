@@ -60,6 +60,9 @@ public class FakePaymentGateway implements PaymentGateway {
 		/** 취소 불가({@code NOT_CANCELABLE_PAYMENT})로 확정 실패한다. */
 		REJECT,
 
+		/** 한 번만 확정 실패하고 다음 요청(새 멱등키)은 정상 처리된다. */
+		REJECT_ONCE,
+
 		/** PG에서는 취소됐지만 응답이 유실된다(결과 미확정). 같은 키 재요청은 첫 응답을, 조회는 취소된 결제를 돌려준다. */
 		SUCCEED_THEN_LOSE_RESPONSE,
 
@@ -271,7 +274,10 @@ public class FakePaymentGateway implements PaymentGateway {
 		if (payment == null || !(payment.isDone() || payment.status().endsWith("CANCELED"))) {
 			return remember(idempotencyKey, new CancelResult.Rejected("NOT_FOUND_PAYMENT"));
 		}
-		if (behavior == CancelBehavior.REJECT) {
+		if (behavior == CancelBehavior.REJECT || behavior == CancelBehavior.REJECT_ONCE) {
+			if (behavior == CancelBehavior.REJECT_ONCE) {
+				cancelBehaviors.put(paymentKey, CancelBehavior.SUCCEED);
+			}
 			return remember(idempotencyKey, new CancelResult.Rejected("NOT_CANCELABLE_PAYMENT"));
 		}
 		if (cancelAmount < 1 || cancelAmount > payment.balanceAmount()) {
