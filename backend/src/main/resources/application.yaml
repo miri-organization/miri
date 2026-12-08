@@ -42,6 +42,14 @@ miri:
   # 결제 필수 모집(Task 9). true면 새 모집이 결제 필수가 된다. 기존 모집은 생성 시점 값을 유지한다.
   payment:
     enabled: ${MIRI_PAYMENT_ENABLED:false}
+    # fake: PG를 호출하지 않음(기본, 자동 테스트). toss: 토스페이먼츠 테스트 API(시연). 라이브 키는 기동을 막는다.
+    provider: ${MIRI_PAYMENT_PROVIDER:fake}
+    toss:
+      base-url: ${MIRI_TOSS_BASE_URL:https://api.tosspayments.com}
+      # 테스트 시크릿 키(test_sk_). 값은 저장소에 두지 않고 실행 환경변수로만 넣는다.
+      secret-key: ${MIRI_TOSS_SECRET_KEY:}
+      connect-timeout: 5s
+      read-timeout: 60s
 
 server:
   port: 8080
