@@ -109,12 +109,17 @@ public class PaymentService {
 			return new ConfirmOutcome(claim.done(), false);
 		}
 		ConfirmResult result = confirmAtGateway(claim);
-		Applied applied = transactionTemplate.execute(status -> apply(recruitmentId, claim.paymentId(), result));
+		// 반영과 응답 본문을 같은 트랜잭션(모집글 행 잠금 아래)에서 만든다. HTTP 상태와 본문이 같은 스냅샷을 쓴다.
+		Settled settled = transactionTemplate.execute(status -> {
+			Applied applied = apply(recruitmentId, claim.paymentId(), result);
+			return new Settled(applied, MyPaymentResponse.of(attempts(recruitmentId, memberId)));
+		});
 		// 응답은 이 요청의 PG 결과가 아니라 반영 후 저장된 상태를 따른다. 다른 경로가 먼저 확정했어도 응답과 DB가 같다.
-		if (applied.status() == PaymentStatus.FAILED) {
-			throw new BusinessException(applied.rejected() ? ErrorCode.PAYMENT_REJECTED : ErrorCode.PAYMENT_FAILED);
+		if (settled.applied().status() == PaymentStatus.FAILED) {
+			throw new BusinessException(
+					settled.applied().rejected() ? ErrorCode.PAYMENT_REJECTED : ErrorCode.PAYMENT_FAILED);
 		}
-		return new ConfirmOutcome(view(recruitmentId, memberId), applied.status() == PaymentStatus.CONFIRMING);
+		return new ConfirmOutcome(settled.view(), settled.applied().status() == PaymentStatus.CONFIRMING);
 	}
 
 	/** 내 결제 상태(A4). 외부 호출을 하지 않는다. 담당자와 결제 필수가 아닌 모집은 결제 대상이 아니다. */
@@ -280,13 +285,12 @@ public class PaymentService {
 	 * 조회가 실패하거나 판단할 수 없는 상태면 미확정으로 둔다.
 	 */
 	private PaymentStatus resolve(Long recruitmentId, Long paymentId) {
-		Claim claim = transactionTemplate.execute(status -> {
-			Payment payment = paymentRepository.findById(paymentId).orElseThrow();
-			return payment.getStatus() == PaymentStatus.CONFIRMING ? Claim.of(payment) : null;
-		});
-		if (claim == null) {
-			return PaymentStatus.CONFIRMING;
+		Payment snapshot = transactionTemplate.execute(status -> paymentRepository.findById(paymentId).orElseThrow());
+		if (snapshot.getStatus() != PaymentStatus.CONFIRMING) {
+			// 대상 선정 뒤 다른 요청이 이미 확정했다. 확인 중이 아니라 실제 상태로 집계한다.
+			return snapshot.getStatus();
 		}
+		Claim claim = Claim.of(snapshot);
 		requireNoTransaction();
 		LookupResult lookup = paymentGateway.findByOrderId(claim.orderId());
 		ConfirmResult result = switch (lookup) {
@@ -337,10 +341,6 @@ public class PaymentService {
 		}
 	}
 
-	private MyPaymentResponse view(Long recruitmentId, Long memberId) {
-		return transactionTemplate.execute(status -> MyPaymentResponse.of(attempts(recruitmentId, memberId)));
-	}
-
 	private List<Payment> attempts(Long recruitmentId, Long memberId) {
 		return paymentRepository.findByRecruitmentIdAndMemberIdOrderById(recruitmentId, memberId);
 	}
@@ -381,6 +381,9 @@ public class PaymentService {
 	}
 
 	private record Applied(PaymentStatus status, boolean rejected) {
+	}
+
+	private record Settled(Applied applied, MyPaymentResponse view) {
 	}
 
 }

@@ -3,6 +3,7 @@ package com.miri.backend.payment;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mockingDetails;
 
@@ -14,10 +15,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.stubbing.Answer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -395,6 +399,63 @@ class PaymentRecoveryAndConcurrencyTests {
 		assertError(() -> paymentService.confirm(leeId, recruitmentId, second, "tgen_second", 3000),
 				ErrorCode.PAYMENT_ALREADY_COMPLETED);
 		assertThat(gateway.calls()).extracting(FakePaymentGateway.ConfirmCall::paymentKey).containsExactly("tgen_first");
+	}
+
+	// 9-2 재검증 P2: A2의 HTTP 상태(202)와 본문은 같은 스냅샷이어야 한다. 반영 직후 본문을 만들기 전에 재동기화가 끼어들어도
+	// 본문만 PAID가 되는 일이 없다(본문은 반영과 같은 트랜잭션·잠금 아래에서 만든다).
+	@Test
+	void confirmStatusAndBodyUseSameSnapshot() throws Exception {
+		String orderId = prepare(leeId);
+		gateway.behave("tgen_lee", Behavior.TIMEOUT_BEFORE_APPROVAL);
+		paymentService.confirm(leeId, recruitmentId, orderId, "tgen_lee", 3000);
+		CLOCK.set(NOW.plusSeconds(31));
+		gateway.behave("tgen_lee", Behavior.APPROVE_THEN_LOSE_RESPONSE);
+		AtomicBoolean armed = new AtomicBoolean(true);
+		Answer<?> real = mockingDetails(paymentRepository).getMockCreationSettings().getDefaultAnswer();
+		doAnswer(invocation -> {
+			if (armed.getAndSet(false)) {
+				// 본문을 만들려는 순간 다른 요청(담당자 재동기화)이 PG 승인을 반영하려 한다. 잠금 아래라면 끝나지 못한다.
+				Future<PaymentSyncResponse> sync = executor.submit(() -> paymentService.sync(hostId, recruitmentId));
+				try {
+					sync.get(3, TimeUnit.SECONDS);
+				}
+				catch (TimeoutException expected) {
+					// 수정 후: 재동기화가 모집글 행 잠금을 기다린다.
+				}
+			}
+			return real.answer(invocation);
+		}).when(paymentRepository).findByRecruitmentIdAndMemberIdOrderById(anyLong(), anyLong());
+
+		ConfirmOutcome outcome = paymentService.confirm(leeId, recruitmentId, orderId, "tgen_lee", 3000);
+
+		assertThat(outcome.pending()).isTrue();
+		assertThat(outcome.payment().state()).isEqualTo(MyPaymentResponse.State.CONFIRMING);
+		executor.shutdown();
+		assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+		assertThat(status(orderId)).isEqualTo("PAID");
+	}
+
+	// 9-2 재검증 P2: 재동기화 대상을 고른 뒤 다른 요청이 확정한 결제는 확인 중이 아니라 실제 상태(결제 완료)로 집계한다.
+	@Test
+	void syncCountsPaymentSettledByAnotherRequestByActualStatus() {
+		String orderId = prepare(leeId);
+		gateway.behave("tgen_lee", Behavior.TIMEOUT_BEFORE_APPROVAL);
+		paymentService.confirm(leeId, recruitmentId, orderId, "tgen_lee", 3000);
+		CLOCK.set(NOW.plusSeconds(31));
+		AtomicBoolean armed = new AtomicBoolean(true);
+		Answer<?> real = mockingDetails(paymentRepository).getMockCreationSettings().getDefaultAnswer();
+		doAnswer(invocation -> {
+			if (armed.getAndSet(false)) {
+				// 재동기화가 시도를 읽기 직전, 참여자의 A2 재요청(다른 스레드·트랜잭션)이 승인을 반영한다.
+				executor.submit(() -> paymentService.confirm(leeId, recruitmentId, orderId, "tgen_lee", 3000))
+						.get(10, TimeUnit.SECONDS);
+			}
+			return real.answer(invocation);
+		}).when(paymentRepository).findById(anyLong());
+
+		assertThat(paymentService.sync(hostId, recruitmentId)).isEqualTo(new PaymentSyncResponse(1, 0, 0));
+		assertThat(gateway.lookups()).isZero();
+		assertThat(status(orderId)).isEqualTo("PAID");
 	}
 
 	// ── 결제 공급자 일치(Codex 9-2 결함 2) ──
