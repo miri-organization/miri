@@ -66,6 +66,10 @@ public class Recruitment extends BaseTimeEntity {
 	@Column(name = "max_quantity", nullable = false)
 	private int maxQuantity;
 
+	/** 결제 필수 모집인지(결제 정책 2장). 생성 시점의 설정으로 정하고 바꾸지 않는다. false면 결제 규칙을 적용하지 않는다. */
+	@Column(name = "payment_required", nullable = false, updatable = false)
+	private boolean paymentRequired;
+
 	/** 주문 품목 수량의 합. 참여·주문 Task가 같은 트랜잭션에서만 갱신한다. */
 	@Column(name = "ordered_quantity", nullable = false)
 	private int orderedQuantity;
@@ -102,16 +106,22 @@ public class Recruitment extends BaseTimeEntity {
 	@Column(name = "notice_updated_at")
 	private @Nullable Instant noticeUpdatedAt;
 
-	private Recruitment(Member host, Cafe cafe, RecruitmentContent content) {
+	private Recruitment(Member host, Cafe cafe, RecruitmentContent content, boolean paymentRequired) {
 		Assert.notNull(host, "host must not be null");
 		this.host = host;
 		this.orderedQuantity = 0;
 		this.status = RecruitmentStatus.OPEN;
+		this.paymentRequired = paymentRequired;
 		apply(cafe, content);
 	}
 
+	/** 결제 없는 모집. 결제 도입 전과 같은 동작이다. */
 	public static Recruitment create(Member host, Cafe cafe, RecruitmentContent content) {
-		return new Recruitment(host, cafe, content);
+		return new Recruitment(host, cafe, content, false);
+	}
+
+	public static Recruitment create(Member host, Cafe cafe, RecruitmentContent content, boolean paymentRequired) {
+		return new Recruitment(host, cafe, content, paymentRequired);
 	}
 
 	/**

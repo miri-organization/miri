@@ -76,7 +76,31 @@ public enum ErrorCode {
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "요청을 처리하지 못했습니다."),
 	RECEIPT_STORAGE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "영수증 파일을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요."),
 	RECEIPT_IMAGE_PROCESSING_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "영수증 이미지 처리 요청이 많습니다. 잠시 후 다시 시도해 주세요."),
-	SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+	SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요."),
+
+	// Task 9 결제·모의 정산(결제 정책 9장). 결제 필수 모집에서만 발생한다.
+	INVALID_PICKUP_ISSUE_REASON(HttpStatus.BAD_REQUEST, "미수령 사유는 1~100자로 줄바꿈 없이 입력해 주세요."),
+	PAYMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "결제 정보를 찾을 수 없습니다."),
+	SETTLEMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "정산 정보를 찾을 수 없습니다."),
+	PAYMENT_NOT_REQUIRED(HttpStatus.CONFLICT, "결제가 필요하지 않은 모집입니다."),
+	PAYMENT_NOT_OPEN(HttpStatus.CONFLICT, "구매가 시작되었거나 종료된 모집은 결제할 수 없습니다."),
+	HOST_PAYMENT_NOT_ALLOWED(HttpStatus.CONFLICT, "구매 담당자 본인 주문은 결제 대상이 아닙니다."),
+	PAYMENT_IN_PROGRESS(HttpStatus.CONFLICT, "결제 승인을 확인하고 있습니다. 잠시 후 다시 확인해 주세요."),
+	PAYMENT_ALREADY_COMPLETED(HttpStatus.CONFLICT, "이미 결제를 완료했습니다."),
+	PAYMENT_AMOUNT_OUT_OF_RANGE(HttpStatus.CONFLICT, "결제 금액은 100원 이상 1,000,000원 이하여야 합니다."),
+	PAYMENT_AMOUNT_MISMATCH(HttpStatus.CONFLICT, "결제 금액이 주문 금액과 다릅니다. 다시 결제해 주세요."),
+	PAYMENT_EXPIRED(HttpStatus.CONFLICT, "결제 요청 시간이 지났습니다. 다시 결제해 주세요."),
+	PAYMENT_ORDER_CHANGED(HttpStatus.CONFLICT, "결제를 준비한 뒤 주문이 바뀌었습니다. 다시 결제해 주세요."),
+	PAYMENT_FAILED(HttpStatus.CONFLICT, "결제가 완료되지 않았습니다. 다시 결제해 주세요."),
+	PAYMENT_REJECTED(HttpStatus.CONFLICT, "결제가 승인되지 않았습니다. 다른 결제 수단으로 다시 시도해 주세요."),
+	PAYMENT_NOT_CANCELLABLE(HttpStatus.CONFLICT, "구매가 시작되었거나 취소할 결제가 없습니다."),
+	PAYMENT_CONFIRMATION_IN_PROGRESS(HttpStatus.CONFLICT, "결제 승인을 확인하고 있는 참여자가 있습니다. 결제 상태를 다시 확인해 주세요."),
+	ORDER_LOCKED_BY_PAYMENT(HttpStatus.CONFLICT, "결제가 진행되었거나 처리 중인 주문은 바꿀 수 없습니다. 결제를 취소한 뒤 다시 시도해 주세요."),
+	NO_PAID_PARTICIPANTS(HttpStatus.CONFLICT, "결제를 완료한 참여자가 없어 구매를 시작할 수 없습니다."),
+	PARTICIPATION_NOT_PAID(HttpStatus.CONFLICT, "결제하지 않아 구매 대상에서 제외된 참여자입니다."),
+	REQUESTED_AMOUNT_EXCEEDS_PAID(HttpStatus.CONFLICT, "요청 금액은 참여자의 결제 금액을 넘을 수 없습니다."),
+	SETTLEMENT_NOT_ACTIONABLE(HttpStatus.CONFLICT, "지금은 수령 확인이나 미수령 신고를 할 수 없습니다."),
+	PAYMENT_GATEWAY_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "결제 서비스에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.");
 
 	private final HttpStatus status;
 
