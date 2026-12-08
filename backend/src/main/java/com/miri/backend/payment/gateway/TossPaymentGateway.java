@@ -4,8 +4,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -46,6 +49,9 @@ public class TossPaymentGateway implements PaymentGateway {
 	private static final String ALREADY_PROCESSED = "ALREADY_PROCESSED_PAYMENT";
 
 	private static final String NOT_FOUND_PAYMENT = "NOT_FOUND_PAYMENT";
+
+	/** 취소에서 결과를 조회로 확인해야 하는 응답(설계서 5.2). 이미 처리됐거나 잔액이 맞지 않는다는 뜻이라 실패로 단정하지 않는다. */
+	private static final Set<String> CANCEL_LOOKUP_CODES = Set.of("ALREADY_CANCELED_PAYMENT", "NOT_CANCELABLE_AMOUNT");
 
 	private final String authorization;
 
@@ -132,6 +138,10 @@ public class TossPaymentGateway implements PaymentGateway {
 			log.warn("TossPayments lookup did not respond for orderId={}: {}", orderId, ex.getClass().getSimpleName());
 			return new LookupResult.Unknown("NETWORK");
 		}
+		return lookupResult(response);
+	}
+
+	private LookupResult lookupResult(Response response) {
 		if (response.status() == 200) {
 			PgPayment payment = parsePayment(response.body());
 			return payment == null ? new LookupResult.Unknown("UNPARSEABLE") : new LookupResult.Found(payment);
@@ -141,6 +151,50 @@ public class TossPaymentGateway implements PaymentGateway {
 			return new LookupResult.NotFound();
 		}
 		return new LookupResult.Unknown(code == null ? "HTTP_" + response.status() : code);
+	}
+
+	@Override
+	public CancelResult cancel(String paymentKey, int cancelAmount, String cancelReason, UUID idempotencyKey) {
+		Response response;
+		try {
+			response = restClient.post().uri("/v1/payments/{paymentKey}/cancel", paymentKey)
+					.header(HttpHeaders.AUTHORIZATION, authorization)
+					.header("Idempotency-Key", idempotencyKey.toString())
+					.contentType(MediaType.APPLICATION_JSON)
+					.body(jsonMapper.writeValueAsString(Map.of("cancelReason", cancelReason, "cancelAmount", cancelAmount)))
+					.exchange((request, clientResponse) -> read(clientResponse.getStatusCode().value(),
+							clientResponse.getBody()));
+		}
+		catch (RestClientException ex) {
+			log.warn("TossPayments cancel did not respond: {}", ex.getClass().getSimpleName());
+			return new CancelResult.Unknown("NETWORK");
+		}
+		if (response.status() == 200) {
+			PgPayment payment = parsePayment(response.body());
+			return payment == null ? new CancelResult.Unknown("UNPARSEABLE") : new CancelResult.Canceled(payment);
+		}
+		String code = errorCode(response.body());
+		if (code == null || response.status() >= 500 || response.status() == 429 || UNKNOWN_CODES.contains(code)
+				|| CANCEL_LOOKUP_CODES.contains(code)) {
+			return new CancelResult.Unknown(code == null ? "HTTP_" + response.status() : code);
+		}
+		return new CancelResult.Rejected(code);
+	}
+
+	@Override
+	public LookupResult findByPaymentKey(String paymentKey) {
+		Response response;
+		try {
+			response = restClient.get().uri("/v1/payments/{paymentKey}", paymentKey)
+					.header(HttpHeaders.AUTHORIZATION, authorization)
+					.exchange((request, clientResponse) -> read(clientResponse.getStatusCode().value(),
+							clientResponse.getBody()));
+		}
+		catch (RestClientException ex) {
+			log.warn("TossPayments lookup by payment key did not respond: {}", ex.getClass().getSimpleName());
+			return new LookupResult.Unknown("NETWORK");
+		}
+		return lookupResult(response);
 	}
 
 	private static Response read(int status, InputStream body) throws IOException {
@@ -157,13 +211,37 @@ public class TossPaymentGateway implements PaymentGateway {
 			return new PgPayment(node.get("paymentKey").asString(), node.get("orderId").asString(),
 					node.get("status").asString(), integer(node, "totalAmount"), integer(node, "balanceAmount"),
 					text(node, "method"),
-					approvedAt == null || approvedAt.isBlank() ? null : OffsetDateTime.parse(approvedAt).toInstant(),
-					node.hasNonNull("isPartialCancelable") && node.get("isPartialCancelable").asBoolean());
+					instant(approvedAt),
+					node.hasNonNull("isPartialCancelable") && node.get("isPartialCancelable").asBoolean(),
+					cancels(node));
 		}
 		catch (RuntimeException ex) {
 			log.warn("TossPayments response could not be parsed: {}", ex.getClass().getSimpleName());
 			return null;
 		}
+	}
+
+	/** 취소 이력. 거래 키가 없는 항목은 완료 판정에 쓸 수 없으므로 버린다. */
+	private static List<PgPayment.PgCancel> cancels(JsonNode node) {
+		List<PgPayment.PgCancel> cancels = new ArrayList<>();
+		JsonNode array = node.get("cancels");
+		if (array == null || !array.isArray()) {
+			return cancels;
+		}
+		for (JsonNode cancel : array) {
+			String transactionKey = text(cancel, "transactionKey");
+			if (transactionKey == null || transactionKey.isBlank()) {
+				continue;
+			}
+			String status = text(cancel, "cancelStatus");
+			cancels.add(new PgPayment.PgCancel(transactionKey, integer(cancel, "cancelAmount"),
+					status == null ? "" : status, instant(text(cancel, "canceledAt"))));
+		}
+		return cancels;
+	}
+
+	private static @Nullable Instant instant(@Nullable String value) {
+		return value == null || value.isBlank() ? null : OffsetDateTime.parse(value).toInstant();
 	}
 
 	private @Nullable String errorCode(String body) {

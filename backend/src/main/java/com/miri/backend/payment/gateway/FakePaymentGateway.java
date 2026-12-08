@@ -21,6 +21,10 @@ import com.miri.backend.payment.domain.PaymentProvider;
  * 다시 승인하면 {@code ALREADY_PROCESSED_PAYMENT}다. 같은 키의 요청이 아직 처리 중이면 두 번째 요청은 기다리지 않고
  * {@code IDEMPOTENT_REQUEST_PROCESSING}(결과 미확정)을 받는다. 결제 키별로 {@link Behavior}를 지정해 거절, 응답 유실,
  * 타임아웃을 재현한다.
+ *
+ * <p>취소는 PG의 잔액과 취소 이력을 흉내 낸다. 같은 멱등키의 재요청은 첫 응답을 그대로 돌려주고, 잔액보다 큰 취소는
+ * {@code NOT_CANCELABLE_AMOUNT}다. 부분 취소 뒤에는 잔액이 0이 돼도 상태가 {@code PARTIAL_CANCELED}로 남는다(PoC P9).
+ * 결제 키별로 {@link CancelBehavior}를 지정한다.
  */
 public class FakePaymentGateway implements PaymentGateway {
 
@@ -45,6 +49,27 @@ public class FakePaymentGateway implements PaymentGateway {
 		/** {@link #release(String)}를 부를 때까지 응답을 멈춘 뒤 승인한다. 동시성 테스트용이다. */
 		BLOCK_THEN_APPROVE
 
+	}
+
+	/** 결제 키별 취소 동작. */
+	public enum CancelBehavior {
+
+		/** 취소한다. */
+		SUCCEED,
+
+		/** 취소 불가({@code NOT_CANCELABLE_PAYMENT})로 확정 실패한다. */
+		REJECT,
+
+		/** PG에서는 취소됐지만 응답이 유실된다(결과 미확정). 같은 키 재요청은 첫 응답을, 조회는 취소된 결제를 돌려준다. */
+		SUCCEED_THEN_LOSE_RESPONSE,
+
+		/** PG에 닿기 전에 타임아웃(결과 미확정). 다음 요청은 정상 처리된다. */
+		TIMEOUT_BEFORE_CANCEL
+
+	}
+
+	/** 취소 호출 기록. {@code inTransaction}은 항상 false여야 한다. */
+	public record CancelCall(String paymentKey, int amount, UUID idempotencyKey, boolean inTransaction) {
 	}
 
 	/**
@@ -75,6 +100,17 @@ public class FakePaymentGateway implements PaymentGateway {
 
 	private final List<ConfirmCall> calls = new ArrayList<>();
 
+	private final Map<String, Boolean> partialCancelable = new ConcurrentHashMap<>();
+
+	private final Map<String, CancelBehavior> cancelBehaviors = new ConcurrentHashMap<>();
+
+	/** 멱등키별 첫 취소 응답. 같은 키 재요청은 이 응답을 그대로 받는다. */
+	private final Map<UUID, CancelResult> cancelResponses = new ConcurrentHashMap<>();
+
+	private final List<CancelCall> cancelCalls = new ArrayList<>();
+
+	private int transactionSequence;
+
 	private volatile boolean lookupUnavailable;
 
 	private volatile int lookups;
@@ -96,9 +132,27 @@ public class FakePaymentGateway implements PaymentGateway {
 		}
 	}
 
+	/** 승인할 결제의 부분 취소 가능 여부(기본 true). 승인 전에 지정한다. */
+	public void partialCancelable(String paymentKey, boolean cancelable) {
+		partialCancelable.put(paymentKey, cancelable);
+	}
+
+	public void behaveOnCancel(String paymentKey, CancelBehavior behavior) {
+		cancelBehaviors.put(paymentKey, behavior);
+	}
+
+	public synchronized List<CancelCall> cancelCalls() {
+		return List.copyOf(cancelCalls);
+	}
+
+	/** PG에 기록된 결제(승인·취소 반영 상태). */
+	public synchronized PgPayment pgPayment(String orderId) {
+		return payments.get(orderId);
+	}
+
 	/** 구매자 인증만 된 결제를 PG에 둔다(승인 전 조회가 IN_PROGRESS를 돌려주게). */
 	public void authenticate(String paymentKey, String orderId, int amount) {
-		payments.putIfAbsent(orderId, payment(paymentKey, orderId, amount, PgPayment.IN_PROGRESS, null));
+		payments.putIfAbsent(orderId, payment(paymentKey, orderId, amount, PgPayment.IN_PROGRESS, null, true));
 	}
 
 	/** {@link Behavior#BLOCK_THEN_APPROVE} 호출이 PG 단계에 들어왔을 때까지 기다린다. */
@@ -131,6 +185,11 @@ public class FakePaymentGateway implements PaymentGateway {
 		approvedKeys.clear();
 		inFlight.clear();
 		calls.clear();
+		partialCancelable.clear();
+		cancelBehaviors.clear();
+		cancelResponses.clear();
+		cancelCalls.clear();
+		transactionSequence = 0;
 		lookupUnavailable = false;
 		lookups = 0;
 	}
@@ -194,16 +253,80 @@ public class FakePaymentGateway implements PaymentGateway {
 		return payment == null ? new LookupResult.NotFound() : new LookupResult.Found(payment);
 	}
 
+	@Override
+	public synchronized CancelResult cancel(String paymentKey, int cancelAmount, String cancelReason,
+			UUID idempotencyKey) {
+		cancelCalls.add(new CancelCall(paymentKey, cancelAmount, idempotencyKey,
+				TransactionSynchronizationManager.isActualTransactionActive()));
+		CancelResult replay = cancelResponses.get(idempotencyKey);
+		if (replay != null) {
+			return replay;
+		}
+		CancelBehavior behavior = cancelBehaviors.getOrDefault(paymentKey, CancelBehavior.SUCCEED);
+		if (behavior == CancelBehavior.TIMEOUT_BEFORE_CANCEL) {
+			cancelBehaviors.put(paymentKey, CancelBehavior.SUCCEED);
+			return new CancelResult.Unknown("NETWORK");
+		}
+		PgPayment payment = byPaymentKey(paymentKey);
+		if (payment == null || !(payment.isDone() || payment.status().endsWith("CANCELED"))) {
+			return remember(idempotencyKey, new CancelResult.Rejected("NOT_FOUND_PAYMENT"));
+		}
+		if (behavior == CancelBehavior.REJECT) {
+			return remember(idempotencyKey, new CancelResult.Rejected("NOT_CANCELABLE_PAYMENT"));
+		}
+		if (cancelAmount < 1 || cancelAmount > payment.balanceAmount()) {
+			// 토스 게이트웨이는 이 코드를 조회 확인이 필요한 결과 미확정으로 돌려준다.
+			return new CancelResult.Unknown("NOT_CANCELABLE_AMOUNT");
+		}
+		if (!payment.partialCancelable() && cancelAmount < payment.balanceAmount()) {
+			// MIRI는 부분 취소 불가 결제에 부분 취소를 요청하지 않는다(D7). 요청하면 확정 오류다.
+			return remember(idempotencyKey, new CancelResult.Rejected("NOT_CANCELABLE_PAYMENT"));
+		}
+		List<PgPayment.PgCancel> cancels = new ArrayList<>(payment.cancels());
+		cancels.add(new PgPayment.PgCancel("fake-tx-" + (++transactionSequence), cancelAmount, PgPayment.DONE,
+				Instant.now(clock)));
+		int balance = payment.balanceAmount() - cancelAmount;
+		// PoC P9: 부분 취소 이력이 있으면 잔액이 0이 돼도 PARTIAL_CANCELED로 남는다.
+		String status = balance == 0 && cancels.size() == 1 ? "CANCELED" : "PARTIAL_CANCELED";
+		PgPayment canceled = new PgPayment(payment.paymentKey(), payment.orderId(), status, payment.totalAmount(),
+				balance, payment.method(), payment.approvedAt(), payment.partialCancelable(), cancels);
+		payments.put(payment.orderId(), canceled);
+		CancelResult result = remember(idempotencyKey, new CancelResult.Canceled(canceled));
+		return behavior == CancelBehavior.SUCCEED_THEN_LOSE_RESPONSE ? new CancelResult.Unknown("NETWORK") : result;
+	}
+
+	@Override
+	public synchronized LookupResult findByPaymentKey(String paymentKey) {
+		lookups++;
+		if (lookupUnavailable) {
+			return new LookupResult.Unknown("NETWORK");
+		}
+		PgPayment payment = byPaymentKey(paymentKey);
+		return payment == null ? new LookupResult.NotFound() : new LookupResult.Found(payment);
+	}
+
+	private @org.jspecify.annotations.Nullable PgPayment byPaymentKey(String paymentKey) {
+		return payments.values().stream().filter(payment -> payment.paymentKey().equals(paymentKey)).findFirst()
+				.orElse(null);
+	}
+
+	private CancelResult remember(UUID idempotencyKey, CancelResult result) {
+		cancelResponses.put(idempotencyKey, result);
+		return result;
+	}
+
 	private PgPayment approve(String paymentKey, String orderId, int amount, UUID idempotencyKey) {
-		PgPayment approved = payment(paymentKey, orderId, amount, PgPayment.DONE, Instant.now(clock));
+		PgPayment approved = payment(paymentKey, orderId, amount, PgPayment.DONE, Instant.now(clock),
+				partialCancelable.getOrDefault(paymentKey, true));
 		payments.put(orderId, approved);
 		approvedKeys.put(orderId, idempotencyKey);
 		return approved;
 	}
 
 	private static PgPayment payment(String paymentKey, String orderId, int amount, String status,
-			Instant approvedAt) {
-		return new PgPayment(paymentKey, orderId, status, amount, amount, "간편결제", approvedAt, true);
+			@org.jspecify.annotations.Nullable Instant approvedAt, boolean partialCancelable) {
+		return new PgPayment(paymentKey, orderId, status, amount, amount, "간편결제", approvedAt, partialCancelable,
+				List.of());
 	}
 
 	private void awaitRelease(String paymentKey) {

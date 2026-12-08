@@ -155,6 +155,62 @@ class TossPaymentGatewayTests {
 		assertThat(pg.isDone()).isFalse();
 	}
 
+	// ── 취소(9-3) ──
+
+	// 부분 취소: 고정 멱등키와 서버가 정한 금액·사유를 보내고, 잔액과 취소 이력을 그대로 받는다(완료 판정은 서비스가 한다).
+	@Test
+	void cancelsWithIdempotencyKeyAndServerAmount() {
+		server.expect(requestTo(BASE + "/v1/payments/tgen_pk/cancel")).andExpect(method(HttpMethod.POST))
+				.andExpect(header("Idempotency-Key", KEY.toString()))
+				.andExpect(content().json("{\"cancelReason\":\"구매 확정 차액 환불\",\"cancelAmount\":4000}", true))
+				.andRespond(withSuccess(canceled("PARTIAL_CANCELED", 10000, 6000,
+						cancel("tx-1", 4000, "DONE", "2026-12-08T15:00:00+09:00")), MediaType.APPLICATION_JSON));
+
+		CancelResult result = gateway.cancel("tgen_pk", 4000, "구매 확정 차액 환불", KEY);
+
+		assertThat(result).isInstanceOfSatisfying(CancelResult.Canceled.class, canceled -> {
+			PgPayment pg = canceled.payment();
+			assertThat(pg.balanceAmount()).isEqualTo(6000);
+			assertThat(pg.doneCancelAmount()).isEqualTo(4000);
+			assertThat(pg.cancels()).singleElement().isEqualTo(new PgPayment.PgCancel("tx-1", 4000, "DONE",
+					Instant.parse("2026-12-08T06:00:00Z")));
+		});
+		server.verify();
+	}
+
+	@ParameterizedTest
+	@CsvSource({ "403, NOT_CANCELABLE_PAYMENT", "403, FORBIDDEN_REQUEST", "404, NOT_FOUND_PAYMENT" })
+	void mapsDefinitiveCancelErrorsToRejected(int status, String code) {
+		respondError(HttpMethod.POST, "/v1/payments/tgen_pk/cancel", status, code);
+
+		assertThat(gateway.cancel("tgen_pk", 4000, "사유", KEY)).isEqualTo(new CancelResult.Rejected(code));
+	}
+
+	// 이미 취소됐거나 금액이 맞지 않는다는 응답, 처리 중 멱등 요청, 5xx는 실패로 단정하지 않고 조회로 확인한다(설계서 5.2).
+	@ParameterizedTest
+	@CsvSource({ "400, ALREADY_CANCELED_PAYMENT", "403, NOT_CANCELABLE_AMOUNT", "409, IDEMPOTENT_REQUEST_PROCESSING",
+			"500, FAILED_INTERNAL_SYSTEM_PROCESSING", "400, PROVIDER_ERROR" })
+	void mapsUncertainCancelErrorsToUnknown(int status, String code) {
+		respondError(HttpMethod.POST, "/v1/payments/tgen_pk/cancel", status, code);
+
+		assertThat(gateway.cancel("tgen_pk", 4000, "사유", KEY)).isEqualTo(new CancelResult.Unknown(code));
+	}
+
+	@Test
+	void looksUpByPaymentKeyWithCancels() {
+		server.expect(requestTo(BASE + "/v1/payments/tgen_pk")).andExpect(method(HttpMethod.GET))
+				.andRespond(withSuccess(canceled("PARTIAL_CANCELED", 10000, 0,
+						cancel("tx-1", 4000, "DONE", "2026-12-08T15:00:00+09:00"),
+						cancel("tx-2", 6000, "DONE", "2026-12-08T15:01:00+09:00")), MediaType.APPLICATION_JSON));
+		PgPayment pg = ((LookupResult.Found) gateway.findByPaymentKey("tgen_pk")).payment();
+		assertThat(pg.doneCancelAmount()).isEqualTo(10000);
+		assertThat(pg.balanceAmount()).isZero();
+
+		server.reset();
+		respondError(HttpMethod.GET, "/v1/payments/tgen_pk", 404, "NOT_FOUND_PAYMENT");
+		assertThat(gateway.findByPaymentKey("tgen_pk")).isInstanceOf(LookupResult.NotFound.class);
+	}
+
 	// 라이브 키·빈 키·클라이언트 키는 기동을 막는다. 메시지에 값을 넣지 않는다.
 	@ParameterizedTest
 	@ValueSource(strings = { "live_sk_abc", "test_ck_abc", "test_gsk_abc", "test_sk_", "  ", "" })
@@ -221,6 +277,17 @@ class TossPaymentGatewayTests {
 		server.expect(requestTo(BASE + path)).andExpect(method(httpMethod))
 				.andRespond(withStatus(HttpStatus.valueOf(status)).contentType(MediaType.APPLICATION_JSON)
 						.body("{\"code\":\"" + code + "\",\"message\":\"메시지\"}"));
+	}
+
+	private static String canceled(String status, int total, int balance, String... cancels) {
+		return payment(status, total, balance, "2026-12-08T14:10:39+09:00")
+				.replace("\"cancels\":[]", "\"cancels\":[" + String.join(",", cancels) + "]");
+	}
+
+	private static String cancel(String transactionKey, int amount, String status, String canceledAt) {
+		return """
+				{"transactionKey":"%s","cancelReason":"사유","cancelAmount":%d,"cancelStatus":"%s","canceledAt":"%s",
+				"refundableAmount":0}""".formatted(transactionKey, amount, status, canceledAt);
 	}
 
 	private static String payment(String status, int total, int balance, String approvedAt) {
