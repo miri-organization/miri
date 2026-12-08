@@ -95,6 +95,7 @@ public enum ErrorCode {
 	PAYMENT_REJECTED(HttpStatus.CONFLICT, "결제가 승인되지 않았습니다. 다른 결제 수단으로 다시 시도해 주세요."),
 	PAYMENT_NOT_CANCELLABLE(HttpStatus.CONFLICT, "구매가 시작되었거나 취소할 결제가 없습니다."),
 	PAYMENT_CONFIRMATION_IN_PROGRESS(HttpStatus.CONFLICT, "결제 승인을 확인하고 있는 참여자가 있습니다. 결제 상태를 다시 확인해 주세요."),
+	PAYMENT_REFUND_IN_PROGRESS(HttpStatus.CONFLICT, "결제 취소(환불)를 처리하고 있는 참여자가 있습니다. 결제 상태를 다시 확인해 주세요."),
 	ORDER_LOCKED_BY_PAYMENT(HttpStatus.CONFLICT, "결제가 진행되었거나 처리 중인 주문은 바꿀 수 없습니다. 결제를 취소한 뒤 다시 시도해 주세요."),
 	NO_PAID_PARTICIPANTS(HttpStatus.CONFLICT, "결제를 완료한 참여자가 없어 구매를 시작할 수 없습니다."),
 	PARTICIPATION_NOT_PAID(HttpStatus.CONFLICT, "결제하지 않아 구매 대상에서 제외된 참여자입니다."),

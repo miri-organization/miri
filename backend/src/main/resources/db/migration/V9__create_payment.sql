@@ -61,8 +61,10 @@ CREATE TABLE payment (
     OR (status = 'FAILED'     AND approved_at IS NULL AND failed_at IS NOT NULL))
 ) ENGINE = InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
--- 환불 거래. 토스 취소 요청 하나와 대응하며 행마다 고정 멱등키를 쓴다. 같은 사유의 환불은 결제당 한 번이다.
+-- 환불 거래. 토스 취소 요청 하나와 대응하며 행마다 고정 멱등키를 쓴다.
 -- PENDING과 DONE 금액은 payment.refund_reserved_amount에, DONE 금액은 payment.refunded_amount에 합산한다.
+-- 같은 사유의 진행 중·완료 환불은 결제당 하나다(active_reason_type). 확정 실패(FAILED)한 사유는 새 행으로 다시 요청할 수 있다.
+-- 결과 미확정(PENDING)은 새 행을 만들지 않고 같은 행의 멱등키로 재요청하므로 이중 환불이 생기지 않는다.
 CREATE TABLE payment_cancel (
   id                BIGINT       NOT NULL AUTO_INCREMENT,
   payment_id        BIGINT       NOT NULL,
@@ -74,10 +76,12 @@ CREATE TABLE payment_cancel (
   last_error_code   VARCHAR(64)  CHARACTER SET ascii COLLATE ascii_bin NULL,
   transaction_key   VARCHAR(64)  CHARACTER SET ascii COLLATE ascii_bin NULL,
   canceled_at       DATETIME(6)  NULL,
+  active_reason_type VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin GENERATED ALWAYS AS (
+    CASE WHEN status IN ('PENDING', 'DONE') THEN reason_type ELSE NULL END) STORED,
   created_at        DATETIME(6)  NOT NULL,
   updated_at        DATETIME(6)  NOT NULL,
   PRIMARY KEY (id),
-  UNIQUE KEY uk_payment_cancel_reason (payment_id, reason_type),
+  UNIQUE KEY uk_payment_cancel_reason (payment_id, active_reason_type),
   UNIQUE KEY uk_payment_cancel_idempotency (idempotency_key),
   UNIQUE KEY uk_payment_cancel_transaction (transaction_key),
   KEY idx_payment_cancel_status (status),
@@ -95,10 +99,11 @@ CREATE TABLE payment_cancel (
 ) ENGINE = InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
 -- 모의 정산 몫. 구매 확정 시 요청 금액이 있는 결제 참여자마다 하나다. 실제 지급은 하지 않는다.
--- 수령 확인과 해당 결제의 환불 완료가 모두 있어야 RELEASED가 된다(D20).
+-- 모집은 결제에서 도출한다(payment.recruitment_id). 모집 컬럼을 따로 두지 않아 결제와 다른 모집에 연결될 수 없다.
+-- 수령 확인과 필요한 환불(결제 금액 − 정산 금액)의 완료가 모두 있어야 RELEASED가 된다(D20).
+-- 환불 완료 여부처럼 행을 넘는 조건은 CHECK로 표현할 수 없어 도메인(Settlement)과 서비스가 보장한다.
 CREATE TABLE settlement (
   id               BIGINT       NOT NULL AUTO_INCREMENT,
-  recruitment_id   BIGINT       NOT NULL,
   payment_id       BIGINT       NOT NULL,
   amount           INT          NOT NULL,
   status           VARCHAR(10)  CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -111,9 +116,6 @@ CREATE TABLE settlement (
   updated_at       DATETIME(6)  NOT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uk_settlement_payment (payment_id),
-  KEY idx_settlement_recruitment (recruitment_id),
-  CONSTRAINT fk_settlement_recruitment FOREIGN KEY (recruitment_id)
-    REFERENCES recruitment (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT fk_settlement_payment FOREIGN KEY (payment_id)
     REFERENCES payment (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT ck_settlement_status CHECK (status IN ('WAITING', 'ON_HOLD', 'RELEASED')),

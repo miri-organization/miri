@@ -155,9 +155,9 @@ class PaymentPersistenceTests {
 		paymentRepository.save(payment);
 		PaymentCancel rejected = paymentCancelRepository.save(
 				PaymentCancel.rejectedPartialCancel(payment, PaymentCancelReason.PURCHASE_ADJUSTMENT, 4500));
-		Settlement settlement = settlementRepository.save(Settlement.waiting(recruitment, payment, 4500));
+		Settlement settlement = settlementRepository.save(Settlement.waiting(payment, 4500));
 		settlement.holdForRefundFailure(NOW);
-		settlement.confirmReceipt(NOW, false);
+		settlement.confirmReceipt(NOW);
 		settlementRepository.flush();
 
 		entityManager.clear();
@@ -166,7 +166,28 @@ class PaymentPersistenceTests {
 		assertThat(reloaded.getReceivedAt()).isEqualTo(NOW);
 		assertThat(paymentCancelRepository.findById(rejected.getId()).orElseThrow().getStatus())
 				.isEqualTo(PaymentCancelStatus.FAILED);
-		assertThat(settlementRepository.findByRecruitmentIdOrderById(1L)).hasSize(1);
+		assertThat(settlementRepository.findByPaymentRecruitmentIdOrderById(1L)).hasSize(1);
+		// Codex 9-1 결함 1: 정산의 모집은 결제에서 도출한다.
+		assertThat(reloaded.getRecruitment().getId()).isEqualTo(1L);
+	}
+
+	// Codex 9-1 결함 1: 다른 모집 결제의 정산은 그 결제의 모집으로만 조회된다.
+	@Test
+	void findsSettlementsThroughPaymentRecruitment() {
+		jdbcTemplate.update("INSERT INTO recruitment (id, host_id, cafe_id, title, pickup_place, deadline_at, "
+				+ "expected_return_at, max_quantity, ordered_quantity, payment_required, status, created_at, updated_at) "
+				+ "SELECT 2, host_id, cafe_id, '다른 모집', pickup_place, deadline_at, expected_return_at, max_quantity, 0, "
+				+ "TRUE, 'OPEN', created_at, updated_at FROM recruitment WHERE id = 1");
+		Recruitment other = recruitmentRepository.findById(2L).orElseThrow();
+		Payment payment = Payment.ready(other, member, PaymentProvider.TOSS, 9000, new byte[32]);
+		payment.startConfirming("tgen_other", NOW);
+		payment.markPaid(9000, NOW, "카드", true);
+		paymentRepository.save(payment);
+		settlementRepository.saveAndFlush(Settlement.waiting(payment, 9000));
+
+		assertThat(settlementRepository.findByPaymentRecruitmentIdOrderById(1L)).isEmpty();
+		assertThat(settlementRepository.findByPaymentRecruitmentIdOrderById(2L)).hasSize(1)
+				.allSatisfy(settlement -> assertThat(settlement.getRecruitment().getId()).isEqualTo(2L));
 	}
 
 	private Payment ready() {

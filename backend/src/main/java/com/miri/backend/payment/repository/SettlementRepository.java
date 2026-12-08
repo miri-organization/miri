@@ -9,7 +9,8 @@ import com.miri.backend.payment.domain.Settlement;
 
 public interface SettlementRepository extends JpaRepository<Settlement, Long> {
 
-	List<Settlement> findByRecruitmentIdOrderById(Long recruitmentId);
+	/** 정산의 모집은 결제에서 도출한다(정산에 모집 컬럼 없음). {@code idx_payment_recruitment_status}로 결제를 찾는다. */
+	List<Settlement> findByPaymentRecruitmentIdOrderById(Long recruitmentId);
 
 	Optional<Settlement> findByPaymentId(Long paymentId);
 

@@ -195,16 +195,44 @@ class PaymentSchemaTests {
 				.hasMessageMatching("(?s).*Check constraint 'ck_settlement_(hold_reason|state)' is violated.*");
 	}
 
-	// 같은 사유의 환불은 결제당 한 번이다.
+	// 같은 사유의 진행 중·완료 환불은 결제당 하나다(이중 환불 방지).
 	@Test
-	void allowsOneRefundPerReason() {
+	void allowsOneActiveRefundPerReason() {
 		long paid = insertPayment(memberId, 9000, PAID.formatted("1"));
 		insertCancel(paid, "PURCHASE_ADJUSTMENT", 1000, "'PENDING', NULL, NULL, NULL");
 
 		assertThatThrownBy(() -> insertCancel(paid, "PURCHASE_ADJUSTMENT", 500, "'PENDING', NULL, NULL, NULL"))
 				.isInstanceOf(DataAccessException.class).hasMessageContaining("uk_payment_cancel_reason");
+		assertThatThrownBy(() -> insertCancel(paid, "PURCHASE_ADJUSTMENT", 500,
+				"'DONE', 'tx-dup', '2026-12-01 05:20:00', NULL"))
+				.isInstanceOf(DataAccessException.class).hasMessageContaining("uk_payment_cancel_reason");
 		assertThatCode(() -> insertCancel(paid, "RECRUITMENT_CANCELLED", 8000, "'PENDING', NULL, NULL, NULL"))
 				.doesNotThrowAnyException();
+	}
+
+	// Codex 9-1 결함 3: 확정 실패한 참여자 취소는 새 행으로 다시 요청할 수 있고, 완료된 뒤에는 다시 만들 수 없다.
+	@Test
+	void allowsParticipantCancellationRetryOnlyAfterFailure() {
+		long paid = insertPayment(memberId, 9000, PAID.formatted("1"));
+		insertCancel(paid, "PARTICIPANT_CANCELLED", 9000, "'FAILED', NULL, NULL, 'NOT_CANCELABLE_PAYMENT'");
+		insertCancel(paid, "PARTICIPANT_CANCELLED", 9000, "'FAILED', NULL, NULL, 'NOT_CANCELABLE_PAYMENT'");
+
+		long retry = insertCancel(paid, "PARTICIPANT_CANCELLED", 9000, "'PENDING', NULL, NULL, NULL");
+		assertThatThrownBy(() -> insertCancel(paid, "PARTICIPANT_CANCELLED", 9000, "'PENDING', NULL, NULL, NULL"))
+				.isInstanceOf(DataAccessException.class).hasMessageContaining("uk_payment_cancel_reason");
+
+		jdbcTemplate.update("UPDATE payment_cancel SET status = 'DONE', transaction_key = 'tx-retry', "
+				+ "canceled_at = '2026-12-01 05:20:00' WHERE id = ?", retry);
+		assertThatThrownBy(() -> insertCancel(paid, "PARTICIPANT_CANCELLED", 9000, "'PENDING', NULL, NULL, NULL"))
+				.isInstanceOf(DataAccessException.class).hasMessageContaining("uk_payment_cancel_reason");
+	}
+
+	// Codex 9-1 결함 1: 정산은 모집 컬럼을 두지 않고 결제에서 모집을 도출한다.
+	@Test
+	void derivesSettlementRecruitmentFromPayment() {
+		assertThat(jdbcTemplate.queryForList("SELECT column_name FROM information_schema.columns "
+				+ "WHERE table_schema = DATABASE() AND table_name = 'settlement'", String.class))
+				.doesNotContain("recruitment_id").contains("payment_id");
 	}
 
 	// (status, transaction_key, canceled_at, last_error_code)
@@ -297,16 +325,17 @@ class PaymentSchemaTests {
 		return jdbcTemplate.queryForObject("SELECT active_member_id FROM payment WHERE id = ?", Long.class, paymentId);
 	}
 
-	private void insertCancel(long paymentId, String reason, int amount, String state) {
+	private long insertCancel(long paymentId, String reason, int amount, String state) {
 		jdbcTemplate.update("INSERT INTO payment_cancel (payment_id, reason_type, amount, idempotency_key, status, "
 				+ "transaction_key, canceled_at, last_error_code, created_at, updated_at) VALUES (?, ?, ?, "
 				+ "UNHEX(REPLACE(UUID(), '-', '')), " + state + ", UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))", paymentId,
 				reason, amount);
+		return jdbcTemplate.queryForObject("SELECT MAX(id) FROM payment_cancel", Long.class);
 	}
 
 	private void insertSettlement(long paymentId, int amount, String state) {
-		jdbcTemplate.update("INSERT INTO settlement (recruitment_id, payment_id, amount, status, hold_reason, "
-				+ "issue_reason, received_at, held_at, released_at, created_at, updated_at) VALUES (1, ?, ?, " + state
+		jdbcTemplate.update("INSERT INTO settlement (payment_id, amount, status, hold_reason, "
+				+ "issue_reason, received_at, held_at, released_at, created_at, updated_at) VALUES (?, ?, " + state
 				+ ", UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))", paymentId, amount);
 	}
 

@@ -148,6 +148,7 @@ public class Payment extends BaseTimeEntity {
 	/** 승인 선점(READY → CONFIRMING). 이 변경을 커밋한 뒤에 PG 승인을 호출한다. */
 	public void startConfirming(String paymentKey, Instant now) {
 		requireStatus(PaymentStatus.READY);
+		Assert.notNull(now, "now must not be null");
 		if (paymentKey == null || paymentKey.isEmpty() || paymentKey.length() > MAX_PAYMENT_KEY_LENGTH
 				|| !paymentKey.chars().allMatch(c -> c > 0x20 && c < 0x7f)) {
 			throw new IllegalArgumentException("paymentKey must be 1-200 visible ASCII characters");
@@ -160,6 +161,7 @@ public class Payment extends BaseTimeEntity {
 	/** PG 승인 확인(CONFIRMING → PAID). PG가 돌려준 금액은 저장 금액과 같아야 한다. */
 	public void markPaid(int approvedAmount, Instant approvedAt, @Nullable String method, boolean partialCancelable) {
 		requireStatus(PaymentStatus.CONFIRMING);
+		Assert.notNull(approvedAt, "approvedAt must not be null");
 		if (approvedAmount != amount) {
 			throw new IllegalArgumentException("approved amount differs from the stored amount");
 		}
@@ -175,6 +177,8 @@ public class Payment extends BaseTimeEntity {
 			throw new IllegalStateException("payment cannot fail from " + status);
 		}
 		Assert.hasText(failureCode, "failureCode must not be empty");
+		Assert.isTrue(failureCode.length() <= 64, "failureCode is too long");
+		Assert.notNull(now, "now must not be null");
 		this.failureCode = failureCode;
 		this.failedAt = now;
 		this.status = PaymentStatus.FAILED;
