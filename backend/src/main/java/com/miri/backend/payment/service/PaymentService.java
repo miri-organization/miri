@@ -19,6 +19,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.Assert;
 
+import com.miri.backend.contribution.service.ContributionPointService;
 import com.miri.backend.global.error.BusinessException;
 import com.miri.backend.global.error.ErrorCode;
 import com.miri.backend.participation.domain.Participation;
@@ -86,6 +87,8 @@ public class PaymentService {
 	private final SettlementRepository settlementRepository;
 
 	private final RefundService refundService;
+
+	private final ContributionPointService contributionPointService;
 
 	private final PaymentGateway paymentGateway;
 
@@ -204,12 +207,17 @@ public class PaymentService {
 	 *
 	 * <p>검증 순서: 잠금·존재(404) → 논리 상태 PURCHASE_CONFIRMED·COMPLETED(409) → 본인 정산 몫(404) → 최초 확인(409)
 	 * → 정산 상태(409). 환불 반영과 같은 모집글 행 잠금으로 직렬화되므로 "수령 확인 AND 환불 완료"는 나중에 온 쪽이 완료시킨다.
+	 *
+	 * <p>최초 수령 저장과 같은 트랜잭션에서 기여 포인트 예약을 확정하고 담당자에게 1P를 적립한다(Task 10-1). 예약이 만료·반환됐거나
+	 * 없으면 포인트만 바뀌지 않는다. 포인트 기록이 실패하면 수령 확인도 롤백된다. 적립받을 담당자 계정이 아직 없으면 이
+	 * 트랜잭션을 롤백하고 계정을 만든 뒤 다시 실행한다.
 	 */
 	public MyPaymentResponse confirmPickup(Long memberId, Long recruitmentId) {
-		return transactionTemplate.execute(status -> {
+		return contributionPointService.executeWithAccounts(status -> {
 			Settlement settlement = lockOwnSettlement(memberId, recruitmentId);
 			settlement.confirmReceipt(now());
-			// 최초 수령 저장 지점. 같은 트랜잭션에서 수령 기반 후속 처리(Task 10 포인트 확정·적립)를 연결할 수 있다.
+			// 최초 수령 저장 지점. 중복 확인은 위에서 409로 끝나므로 확정·적립은 한 번만 일어난다.
+			contributionPointService.captureOnReceipt(settlement.getRecruitment(), memberId);
 			return view(recruitmentId, memberId);
 		});
 	}

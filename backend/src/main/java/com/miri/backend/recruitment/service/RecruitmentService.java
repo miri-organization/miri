@@ -14,6 +14,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.miri.backend.cafe.domain.Cafe;
 import com.miri.backend.cafe.repository.CafeRepository;
+import com.miri.backend.contribution.service.ContributionPointService;
 import com.miri.backend.global.error.BusinessException;
 import com.miri.backend.global.error.ErrorCode;
 import com.miri.backend.member.domain.Member;
@@ -69,6 +70,8 @@ public class RecruitmentService {
 	private final PurchasePaymentService purchasePaymentService;
 
 	private final RefundService refundService;
+
+	private final ContributionPointService contributionPointService;
 
 	private final TransactionTemplate transactionTemplate;
 
@@ -153,6 +156,7 @@ public class RecruitmentService {
 	/**
 	 * 모집 취소. 결제 필수 모집은 상태를 바꾸기 전에 승인 처리 중(409)과 결제 공급자 일치(503)를 확인하고, 같은 트랜잭션에서 유효 결제의
 	 * 남은 금액 전액 환불을 예약한다(설계서 9.5.7). 커밋한 뒤 트랜잭션 밖에서 환불을 실행하며, 환불 결과와 관계없이 취소는 유지된다.
+	 * 기여 포인트 예약은 같은 트랜잭션에서 반환한다(Task 10-1). PG 환불 성공 여부와 무관하다.
 	 */
 	public RecruitmentResponse cancel(Long memberId, Long recruitmentId, CancelRequest request) {
 		String reason = RecruitmentPolicy.cancelReason(request.reason());
@@ -187,6 +191,7 @@ public class RecruitmentService {
 			recruitment.cancel(reason, now);
 		}
 		List<Long> refunds = purchasePaymentService.reserveOnCancel(recruitment);
+		contributionPointService.returnOnCancel(recruitment);
 		return new Cancelled(RecruitmentResponse.of(recruitment, ViewerRole.HOST, now), refunds);
 	}
 

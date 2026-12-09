@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.miri.backend.contribution.service.ContributionPointService;
 import com.miri.backend.global.error.BusinessException;
 import com.miri.backend.global.error.ErrorCode;
 import com.miri.backend.participation.domain.OrderItem;
@@ -65,6 +66,8 @@ public class PurchaseService {
 
 	private final RefundService refundService;
 
+	private final ContributionPointService contributionPointService;
+
 	private final TransactionTemplate transactionTemplate;
 
 	private final Clock clock;
@@ -91,8 +94,11 @@ public class PurchaseService {
 		}
 		recruitment.startPurchase(now, hasOtherParticipants);
 		if (payments.paymentRequired()) {
-			purchasePaymentService.excludeUnpaid(payments,
-					participationRepository.findAllWithMemberAndItems(recruitmentId));
+			List<Participation> participations = participationRepository.findAllWithMemberAndItems(recruitmentId);
+			purchasePaymentService.excludeUnpaid(payments, participations);
+			// 구매 대상에서 제외된 참여의 기여 포인트 예약을 같은 트랜잭션에서 반환한다(Task 10-1).
+			contributionPointService.returnUnpaid(recruitment, participations.stream()
+					.filter(participation -> !payments.isTarget(participation.getMember().getId())).toList());
 		}
 		return RecruitmentResponse.of(recruitment, ViewerRole.HOST, now);
 	}
@@ -196,6 +202,8 @@ public class PurchaseService {
 			Instant now = now();
 			recruitment.confirmPurchase(now);
 			List<Long> refunds = purchasePaymentService.reserveOnConfirm(payments, participations, now);
+			// 정산 몫이 생기지 않은(요청 금액 0원) 참여의 기여 포인트 예약을 반환한다. 양수 몫은 A7까지 유지한다(Task 10-1).
+			contributionPointService.returnWithoutSettlement(recruitment, participations);
 			return new Confirmed(PurchaseSheetResponse.of(recruitment, participations, payments), refunds);
 		});
 		refundService.execute(recruitmentId, confirmed.refunds());

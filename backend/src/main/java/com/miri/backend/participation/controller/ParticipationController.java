@@ -36,18 +36,18 @@ public class ParticipationController {
 
 	private final ParticipationQueryService participationQueryService;
 
-	@Operation(summary = "내 주문 전체 교체(참여)", description = "OPEN에서만. 처음이면 참여하고, 이미 참여했으면 보낸 내용으로 내 주문 전체를 바꾼다. 가격은 서버가 계산한다. 같은 메뉴·옵션 조합은 한 줄로 보낸다. 담당자도 본인 주문을 넣을 수 있다.")
+	@Operation(summary = "내 주문 전체 교체(참여)", description = "OPEN에서만. 처음이면 참여하고, 이미 참여했으면 보낸 내용으로 내 주문 전체를 바꾼다. 가격은 서버가 계산한다. 같은 메뉴·옵션 조합은 한 줄로 보낸다. 담당자도 본인 주문을 넣을 수 있다. 결제 필수 모집에 담당자가 아닌 회원이 새로 참여하면 기여 포인트 1P를 예약한다(기존 주문 수정은 예약하지 않는다).")
 	@ApiResponse(responseCode = "200", description = "성공")
 	@ApiResponse(responseCode = "400", description = "`INVALID_INPUT`, `INVALID_ORDER_ITEMS`, `INVALID_MENU_OPTION`, `INVALID_MENU`, `INVALID_OPTION_SELECTION`, `ORDER_PRICE_OUT_OF_RANGE`")
 	@ApiResponse(responseCode = "404", description = "`RECRUITMENT_NOT_FOUND` 없는 모집글")
-	@ApiResponse(responseCode = "409", description = "`RECRUITMENT_NOT_OPEN`, `CAFE_NOT_ORDERABLE`, `ORDER_QUANTITY_EXCEEDED`")
+	@ApiResponse(responseCode = "409", description = "`RECRUITMENT_NOT_OPEN`, `CAFE_NOT_ORDERABLE`, `ORDER_QUANTITY_EXCEEDED`, `INSUFFICIENT_CONTRIBUTION_POINTS` 결제 필수 모집에 새로 참여할 기여 포인트가 없음")
 	@PutMapping("/participations/me")
 	public MyOrderResponse replaceMyOrder(@AuthenticationPrincipal MemberPrincipal principal,
 			@PathVariable Long recruitmentId, @Valid @RequestBody OrderRequest request) {
 		return participationService.replaceMyOrder(principal.memberId(), recruitmentId, request);
 	}
 
-	@Operation(summary = "참여 철회", description = "OPEN에서만. 내 참여와 주문 품목을 지운다.")
+	@Operation(summary = "참여 철회", description = "OPEN에서만. 내 참여와 주문 품목을 지운다. 이 참여에 예약된 기여 포인트는 돌려준다.")
 	@ApiResponse(responseCode = "204", description = "철회 성공")
 	@ApiResponse(responseCode = "404", description = "`RECRUITMENT_NOT_FOUND`, `PARTICIPATION_NOT_FOUND`")
 	@ApiResponse(responseCode = "409", description = "`RECRUITMENT_NOT_OPEN` 모집 중이 아님")

@@ -11,6 +11,7 @@ import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.miri.backend.contribution.service.ContributionPointService;
 import com.miri.backend.global.error.BusinessException;
 import com.miri.backend.global.error.ErrorCode;
 import com.miri.backend.member.repository.MemberRepository;
@@ -47,16 +48,24 @@ public class ParticipationService {
 
 	private final PaymentGuard paymentGuard;
 
+	private final ContributionPointService contributionPointService;
+
 	private final Clock clock;
 
 	/**
 	 * 검증 순서: 요청 규칙(400) → 잠금·존재(404) → 논리 상태(409) → 늘어나는 조합의 카페 판매 여부(409)와 메뉴·옵션(400)
-	 * → 정원(409). 처음 주문하면 참여가 생긴다(BP-03).
+	 * → 정원(409) → (결제 필수 모집의 비담당 신규 참여) 기여 포인트(409). 처음 주문하면 참여가 생긴다(BP-03).
+	 *
+	 * <p>기여 포인트 1P 예약은 참여 저장과 같은 트랜잭션에서 한다(Task 10-1). 예약이 실패하면 주문도 롤백되고, 주문 저장이
+	 * 실패하면 예약도 롤백된다. 포인트 계정이 아직 없으면 이 트랜잭션을 롤백하고 계정을 만든 뒤 다시 실행한다.
 	 */
-	@Transactional
 	public MyOrderResponse replaceMyOrder(Long memberId, Long recruitmentId, OrderRequest request) {
 		List<OrderLine> lines = request.toLines();
 		OrderRequestPolicy.validate(lines);
+		return contributionPointService.executeWithAccounts(status -> replaceInTransaction(memberId, recruitmentId, lines));
+	}
+
+	private MyOrderResponse replaceInTransaction(Long memberId, Long recruitmentId, List<OrderLine> lines) {
 		Recruitment recruitment = lock(recruitmentId);
 		recruitment.requireOpen(now());
 		// 결제 필수 모집에서 결제·승인·취소 처리 중이면 주문을 바꿀 수 없다(결제 정책 3장, D5).
@@ -97,7 +106,8 @@ public class ParticipationService {
 				created.add(choices.create(line));
 			}
 		}
-		if (participation == null) {
+		boolean newParticipation = participation == null;
+		if (newParticipation) {
 			participation = Participation.create(recruitment, memberRepository.getReferenceById(memberId));
 			participation.replaceItems(kept, created);
 			participationRepository.save(participation);
@@ -107,10 +117,14 @@ public class ParticipationService {
 		}
 		// 새 품목의 ID를 응답하기 위해 반영한다.
 		participationRepository.flush();
+		if (newParticipation) {
+			// 새 참여만 예약한다. 기존 주문 수정·재결제와 철회 전 참여는 다시 예약하지 않는다(설계 §7).
+			contributionPointService.reserveForNewParticipation(recruitment, participation);
+		}
 		return MyOrderResponse.of(recruitmentId, participation);
 	}
 
-	/** 철회는 참여와 품목을 지운다(P3). 판매 중단 카페에서도 할 수 있다. */
+	/** 철회는 참여와 품목을 지운다(P3). 판매 중단 카페에서도 할 수 있다. 이 참여의 기여 포인트 예약은 같은 트랜잭션에서 반환한다. */
 	@Transactional
 	public void withdraw(Long memberId, Long recruitmentId) {
 		Recruitment recruitment = lock(recruitmentId);
@@ -119,6 +133,7 @@ public class ParticipationService {
 		Participation participation = participationRepository.findWithItems(recruitmentId, memberId)
 				.orElseThrow(() -> new BusinessException(ErrorCode.PARTICIPATION_NOT_FOUND));
 		recruitment.changeOrderedQuantity(recruitment.getOrderedQuantity() - participation.totalQuantity());
+		contributionPointService.returnOnWithdraw(recruitment, participation);
 		participationRepository.delete(participation);
 	}
 
