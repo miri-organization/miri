@@ -77,7 +77,7 @@ export function useMyPaymentActions({ id, r, payment, order, initialNotice, onSt
 
   const current = () => mounted.current && Boolean(session?.isCurrent());
   const data = payment.data;
-  const canPay = Boolean(r && data && order && order.items.length > 0 && data.paymentRequired && data.state === 'UNPAID' && beforePurchase(r.status));
+  const canPay = Boolean(r && data && order && order.items.length > 0 && data.paymentRequired && payableState(data) && beforePurchase(r.status));
 
   /** 요청 하나만 보낸다. 결과를 모르는 실패나 상태 충돌이면 서버 상태를 다시 읽는다 */
   async function run(kind: Exclude<Busy, null>, action: () => Promise<void>) {
@@ -187,6 +187,12 @@ export function useMyPaymentActions({ id, r, payment, order, initialNotice, onSt
   return { busy, notice, pay, cancel, recheck, canPay };
 }
 
+/**
+ * 새 결제 시도(A1)를 열 수 있는 결제 상태. 서버는 유효 결제(승인 확인 중·결제 완료·환불 처리 중·부분 환불)가 없으면 허용한다.
+ * 결제한 적 없음(UNPAID)과 전액 환불 완료(REFUNDED, 주문 잠금 없음)가 그렇다. 모집 단계(구매 시작 전)는 따로 본다.
+ */
+const payableState = (data: MyPayment) => data.state === 'UNPAID' || (data.state === 'REFUNDED' && !data.orderLocked);
+
 /** 참여자 결제 카드. 결제 필수 모집의 참여자에게만 보인다 */
 export function MyPaymentSection({ r, payment, order, actions }: {
   r: RecruitmentDetail;
@@ -224,10 +230,11 @@ export function MyPaymentSection({ r, payment, order, actions }: {
   const requested = order?.purchase?.requestedAmount ?? null;
   const refundDue = data.amount !== null && requested !== null && afterConfirm(status) ? Math.max(0, data.amount - requested) : null;
   const expected = order?.expectedAmount ?? null;
-  const showExpected = data.state === 'UNPAID' && before;
+  // 전액 환불 뒤 다시 결제할 때도 이전 결제 금액이 아니라 지금 주문의 결제 예정 금액을 보인다.
+  const showExpected = payableState(data) && before;
   const outOfRange = showExpected && expected !== null && (expected < MIN_PAYMENT_AMOUNT || expected > MAX_PAYMENT_AMOUNT);
   const pending = data.state === 'CONFIRMING' || data.state === 'REFUND_PENDING';
-  const finalAmount = data.amount !== null && data.refundedAmount > 0 && data.refundPendingAmount === 0 ? data.amount - data.refundedAmount : null;
+  const finalAmount = !showExpected && data.amount !== null && data.refundedAmount > 0 && data.refundPendingAmount === 0 ? data.amount - data.refundedAmount : null;
 
   return (
     <Section title="내 결제" tone="private">
@@ -360,7 +367,8 @@ function PaymentGuide({ data, status, refundDue, outOfRange }: { data: MyPayment
       if (before) {
         return (
           <Callout tone="muted" icon="check" title="결제를 취소했어요">
-            테스트 환불이 완료됐어요. {status === 'OPEN' ? '마감 전까지 주문을 바꾸거나 다시 결제할 수 있어요.' : '다시 결제하지 않으면 구매 대상에서 제외돼요.'}
+            테스트 환불이 완료됐어요. {status === 'OPEN' ? '마감 전까지 주문을 바꾸거나 다시 결제할 수 있어요.' : '구매 시작 전까지 다시 결제할 수 있고, 다시 결제하지 않으면 구매 대상에서 제외돼요.'}
+            {outOfRange && ` 테스트 결제는 ${won(MIN_PAYMENT_AMOUNT)}~${won(MAX_PAYMENT_AMOUNT)}만 할 수 있어요.`}
           </Callout>
         );
       }
