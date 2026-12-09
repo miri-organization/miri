@@ -103,7 +103,10 @@ public enum ErrorCode {
 	SETTLEMENT_NOT_ACTIONABLE(HttpStatus.CONFLICT, "지금은 수령 확인이나 미수령 신고를 할 수 없습니다."),
 	PICKUP_ALREADY_CONFIRMED(HttpStatus.CONFLICT, "이미 수령을 확인했습니다."),
 	PAYMENT_GATEWAY_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "결제 서비스에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요."),
-	PAYMENT_PROVIDER_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "이 결제를 처리한 결제 서비스를 지금 사용할 수 없습니다. 관리자에게 문의해 주세요.");
+	PAYMENT_PROVIDER_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "이 결제를 처리한 결제 서비스를 지금 사용할 수 없습니다. 관리자에게 문의해 주세요."),
+
+	// Task 10-1 기여 포인트(feedback-improvement-design §6). 결제 필수 모집의 비담당 신규 참여에서만 발생한다.
+	INSUFFICIENT_CONTRIBUTION_POINTS(HttpStatus.CONFLICT, "기여 포인트가 부족해 새로 참여할 수 없습니다.");
 
 	private final HttpStatus status;
 
