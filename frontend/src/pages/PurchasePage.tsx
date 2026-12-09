@@ -40,6 +40,7 @@ import {
   PaymentAmountGuide,
   PurchaseRefundPanel,
 } from '../payment/PurchasePayment';
+import { HostSettlementSummary } from '../payment/Settlement';
 import { useApiQuery } from '../api/useApiQuery';
 import { useAuth } from '../auth/AuthContext';
 import { AuthPending } from '../auth/routes';
@@ -538,7 +539,9 @@ function PurchaseView({ id }: { id: number }) {
             <ExcludedParticipantsSection sheet={sheet} />
             {paymentRequired && !editing && (
               <PurchaseRefundPanel sheet={sheet} status={paymentStatus} onRecheck={() => void paymentSync.recheck()}
-                rechecking={paymentSync.busy} recheckError={paymentSync.error} />
+                rechecking={paymentSync.busy} recheckError={paymentSync.error}>
+                {paymentStatus.data && <HostSettlementSummary data={paymentStatus.data} />}
+              </PurchaseRefundPanel>
             )}
           </div>
 

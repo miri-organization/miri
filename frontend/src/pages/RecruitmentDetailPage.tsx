@@ -8,6 +8,7 @@ import { HostPaymentSection, StartGuide, useHostPaymentSync, type HostPaymentSyn
 import { MyPaymentSection, useMyPaymentActions, type MyPaymentActions } from '../payment/MyPayment';
 import { PaymentRequiredFlag, TestPaymentBadge } from '../payment/PaymentParts';
 import { paymentStateLabel } from '../payment/labels';
+import { HostSettlementSummary, MyPickupSection } from '../payment/Settlement';
 import type { PayReturnState } from './PaymentReturnPage';
 import {
   cancelRecruitment,
@@ -684,6 +685,7 @@ function RoleSections({ r, role, now, deadlinePending, orderBlocked, myOrder, ho
           </div>
         )} />
         {payment && <MyPaymentSection r={r} payment={payment.mine} order={myOrder.data} actions={payment.actions} />}
+        {payment && <MyPickupSection r={r} payment={payment.mine} onStale={onStale} />}
         {(st === 'CLOSED' || st === 'PURCHASING') && (
           <Callout tone="muted" icon="clock" title="구매 결과는 확정 후에 보여요">
             담당자가 구매를 확정하면 실제로 산 수량, 사지 못한 이유, 요청 금액이 여기에 표시돼요.
@@ -711,7 +713,8 @@ function RoleSections({ r, role, now, deadlinePending, orderBlocked, myOrder, ho
         </> : <Button variant="secondary" icon="plus" disabled={orderBlocked || !r.cafe.active || r.remainingQuantity <= 0} onClick={() => onOpen('order')}>내 주문 담기</Button>}
       </div>} />
       <HostOrderSection query={hostOrders} maxQuantity={r.maxQuantity} />
-      {payment && <HostPaymentSection r={r} status={payment.host} sync={payment.hostSync} />}
+      {payment && <HostPaymentSection r={r} status={payment.host} sync={payment.hostSync}
+        settlement={(data) => <HostSettlementSummary data={data} />} />}
       {isActive(st) && (
         <Section title="모집 관리" tone="host">
           <div className={s.manage}>
