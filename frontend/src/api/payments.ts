@@ -32,10 +32,10 @@ export interface SettlementView {
   /** 정산 몫 = 확정 요청 금액 */
   amount: number;
   holdReason: SettlementHoldReason | null;
-  /** 참여자가 처음 수령을 확인한 시각(A7, Task 9-4). 9-4 이전 서버에는 필드가 없다 */
-  receivedAt?: string | null;
-  /** 본인이 신고한 미수령 사유(A8, Task 9-4). 수령 확인으로 보류가 풀리면 null */
-  issueReason?: string | null;
+  /** 참여자가 처음 수령을 확인한 시각(A7). 확인 전이면 null. 환불 상태와 독립이다 */
+  receivedAt: string | null;
+  /** 본인이 신고한 미수령 사유(A8). 수령 확인으로 보류가 풀리면 null */
+  issueReason: string | null;
 }
 
 /** 내 결제 상태(A4). A2·A5·A7·A8 응답도 같은 형태다 */
@@ -83,8 +83,8 @@ export interface PaymentStatusRow {
   settlementStatus: SettlementStatus | null;
   settlementAmount: number | null;
   holdReason: SettlementHoldReason | null;
-  /** 참여자가 수령을 확인한 시각(Task 9-4). 9-4 이전 서버에는 필드가 없다 */
-  receivedAt?: string | null;
+  /** 참여자가 수령을 확인한 시각. 담당자의 모집 완료와 별개다. 미수령 신고 사유는 담당자에게 오지 않는다 */
+  receivedAt: string | null;
 }
 
 /** 담당자 결제 현황(A6). 구매 시작 전에는 현재 결제 상태로 구매 대상·제외를 나눈 값이다 */
@@ -99,8 +99,8 @@ export interface PaymentStatus {
   onHoldTotal: number;
   releasedTotal: number;
   confirmingCount: number;
-  /** 정산 몫이 있지만 수령을 확인하지 않은 참여자 수(Task 9-4) */
-  receiptPendingCount?: number;
+  /** 정산 몫이 있지만 수령을 확인하지 않은 참여자 수 */
+  receiptPendingCount: number;
 }
 
 /** 재동기화 결과(A10). 건수만 오므로 화면은 이어서 A4 또는 A6을 다시 읽는다 */
