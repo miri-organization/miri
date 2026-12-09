@@ -566,13 +566,14 @@ CREATE TABLE settlement (
 
 | 검사 | 오류 |
 |---|---|
+| A8 사유 없음 / 1~100자·줄바꿈 불가 위반(잠금 전 검사) | 400 `INVALID_INPUT` / 400 `INVALID_PICKUP_ISSUE_REASON` |
 | 논리 상태 PURCHASE_CONFIRMED·COMPLETED | 409 `SETTLEMENT_NOT_ACTIONABLE` |
-| 본인 정산 몫 존재 | 404 `SETTLEMENT_NOT_FOUND` |
-| A7: WAITING 또는 ON_HOLD(NON_RECEIPT) | 409 `SETTLEMENT_NOT_ACTIONABLE` |
-| A8: WAITING이고 수령 확인 전 | 409 `SETTLEMENT_NOT_ACTIONABLE` |
-| A8 사유 1~100자, 줄바꿈 불가 | 400 `INVALID_PICKUP_ISSUE_REASON` |
+| 본인 정산 몫 존재(담당자·미결제 제외자·요청 금액 0원은 없음) | 404 `SETTLEMENT_NOT_FOUND` |
+| A7: 수령 확인 전(최초 확인) | 409 `PICKUP_ALREADY_CONFIRMED`(9-4 확정, 상태·데이터 불변) |
+| A7: WAITING, ON_HOLD(NON_RECEIPT), ON_HOLD(REFUND_INCOMPLETE) | 409 `SETTLEMENT_NOT_ACTIONABLE`(RELEASED는 수령 확인 후에만 생기므로 실제로는 위 행에서 걸린다) |
+| A8: WAITING이고 수령 확인 전 | 409 `SETTLEMENT_NOT_ACTIONABLE`(중복 신고, 수령 확인 후, 환불 실패 보류 포함) |
 
-A7은 `received_at`을 기록하고 `NON_RECEIPT` 보류를 지운다. 환불이 모두 DONE이면 RELEASED, 아니면 WAITING. `REFUND_INCOMPLETE` 보류에서는 `received_at`만 기록한다.
+A7은 `received_at`을 기록하고 `NON_RECEIPT` 보류를 지운다. 환불이 모두 DONE이면 RELEASED, 아니면 WAITING. `REFUND_INCOMPLETE` 보류에서는 `received_at`만 기록하고 보류를 유지한다(수령 사실은 환불 상태와 독립, 9-4에서 표의 허용 상태에 명시). 응답은 A4(200)이며 `settlement`에 `receivedAt`·`issueReason`이 있다.
 
 #### A10 재동기화
 
@@ -612,7 +613,7 @@ A7은 `received_at`을 기록하고 `NON_RECEIPT` 보류를 지운다. 환불이
 |---|---|
 | 400 | `INVALID_PICKUP_ISSUE_REASON` |
 | 404 | `PAYMENT_NOT_FOUND`, `SETTLEMENT_NOT_FOUND` |
-| 409 | `PAYMENT_NOT_REQUIRED`, `PAYMENT_NOT_OPEN`, `HOST_PAYMENT_NOT_ALLOWED`, `PAYMENT_IN_PROGRESS`, `PAYMENT_ALREADY_COMPLETED`, `PAYMENT_AMOUNT_OUT_OF_RANGE`, `PAYMENT_AMOUNT_MISMATCH`, `PAYMENT_EXPIRED`, `PAYMENT_ORDER_CHANGED`, `PAYMENT_FAILED`, `PAYMENT_REJECTED`, `PAYMENT_NOT_CANCELLABLE`, `PAYMENT_CONFIRMATION_IN_PROGRESS`, `PAYMENT_REFUND_IN_PROGRESS`, `ORDER_LOCKED_BY_PAYMENT`, `NO_PAID_PARTICIPANTS`, `PARTICIPATION_NOT_PAID`, `REQUESTED_AMOUNT_EXCEEDS_PAID`, `SETTLEMENT_NOT_ACTIONABLE` |
+| 409 | `PAYMENT_NOT_REQUIRED`, `PAYMENT_NOT_OPEN`, `HOST_PAYMENT_NOT_ALLOWED`, `PAYMENT_IN_PROGRESS`, `PAYMENT_ALREADY_COMPLETED`, `PAYMENT_AMOUNT_OUT_OF_RANGE`, `PAYMENT_AMOUNT_MISMATCH`, `PAYMENT_EXPIRED`, `PAYMENT_ORDER_CHANGED`, `PAYMENT_FAILED`, `PAYMENT_REJECTED`, `PAYMENT_NOT_CANCELLABLE`, `PAYMENT_CONFIRMATION_IN_PROGRESS`, `PAYMENT_REFUND_IN_PROGRESS`, `ORDER_LOCKED_BY_PAYMENT`, `NO_PAID_PARTICIPANTS`, `PARTICIPATION_NOT_PAID`, `REQUESTED_AMOUNT_EXCEEDS_PAID`, `SETTLEMENT_NOT_ACTIONABLE`, `PICKUP_ALREADY_CONFIRMED`(9-4) |
 | 503 | `PAYMENT_GATEWAY_UNAVAILABLE`, `PAYMENT_PROVIDER_UNAVAILABLE`(20.1) |
 
 ---
@@ -1415,4 +1416,33 @@ Codex 독립 검증 FAIL(결함 2건, 비차단 2건)을 반영했다.
 - 정산이 생긴 뒤 새 환불을 만들지 않는다는 규칙을 서비스에서 유지한다(현재 확정 이후 환불 생성 경로는 확정 Tx뿐).
 - `REFUND_INCOMPLETE` 보류는 해제 경로가 없다(운영자 기능 제외). 화면 문구로 안내한다.
 - 9-5 프론트: 구매 시트의 `excludedParticipants`·`paidAmount`·`partialCancelable`, A5 버튼과 상태 표시, A6 현황, 409 `PAYMENT_*`·503 처리, 실제 토스 테스트 환경에서 승인·취소 1회 수동 확인.
+
+## 22. Task 9-4 구현 결과 (2026.12.09)
+
+선행 수정: 결제 필수 모집은 담당자만 있어도 구매 시작이 409 `NO_PAID_PARTICIPANTS`다(결제 필수가 아니면 기존 `NO_OTHER_PARTICIPANTS`). 7.1 A10 응답 예시를 환불 건수를 포함한 계약으로 고쳤다.
+
+| 구분 | 내용 |
+|---|---|
+| A7 수령 확인 | `POST /api/recruitments/{id}/participations/me/pickup-confirmation`, 본문 없음. 모집글 행 잠금 → 논리 상태 PURCHASE_CONFIRMED·COMPLETED → 본인 정산 몫 → `Settlement.confirmReceipt`. 응답 A4(200) |
+| A8 미수령 신고 | `POST .../participations/me/pickup-issue` `{"reason": "..."}`. 사유 검사(400) → 잠금 → 상태 → 본인 몫 → `reportNonReceipt`. 그 몫만 NON_RECEIPT 보류, 환불·분쟁 처리 없음. 응답 A4(200) |
+| 최초·중복 구분 | 수령 시각은 최초 확인 때 한 번만 기록한다. 이미 기록돼 있으면 409 `PICKUP_ALREADY_CONFIRMED`이며 상태·시각·보류를 바꾸지 않는다. 모집글 행 잠금으로 직렬화돼 동시 두 요청 중 하나만 성공한다 |
+| 정산 완료 | RELEASED = 수령 확인 AND 필요한 환불(결제 − 정산) 완료 누계 일치 AND 진행 중 환불 없음. 수령 확인과 환불 완료 반영(`RefundService.apply`)은 같은 모집글 행 잠금 아래에서 일어나므로 나중에 온 쪽이 완료시킨다 |
+| 환불 미완료·실패 | 환불 PENDING이면 수령 확인 후에도 WAITING. 환불 FAILED(REFUND_INCOMPLETE)는 수령 시각만 기록하고 보류 유지(해제 경로 없음). 이 상태에서 A8은 409 |
+| 모집 완료와 구분 | 담당자의 `POST /complete`(모집 단위 픽업 완료)는 정산·수령 시각을 바꾸지 않는다. 완료 뒤에도 참여자가 A7을 할 수 있다 |
+| 환불 생성 제한 | A7·A8은 환불을 만들거나 바꾸지 않는다. 정산이 생긴 뒤 새 환불은 여전히 확정 트랜잭션의 차액 환불뿐이다 |
+| A4 | `settlement`: `status`, `amount`, `holdReason`, `receivedAt`, `issueReason`(본인 사유) |
+| A6 | 행에 `receivedAt`(신고 사유는 응답하지 않음), 합계에 `receiptPendingCount`(정산 몫이 있고 수령 미확인 인원) |
+| 검증 | `PickupSettlementTests` 14(완료 전이 3경로, REFUND_INCOMPLETE 수령, 중복·동시 수령, 신고 후 수령, 사유 규칙, A7/A8 동시, 환불 완료와 수령 확인 경쟁, 권한·상태, 모집 완료 구분, 매 테스트 I5 불변식), `PaymentApiTests` +1(HTTP), `PaymentRefundAndPurchaseTests` +1(선행 수정), 도메인 테스트 중복 코드 갱신. 영향 범위 `payment.*`·`purchase.*`·`OpenApiDocsTests` 419건 통과. 전체 백엔드는 Task 9 통합 검증 때 실행 |
+
+**9-4에서 정한 사항(검토 요청):**
+1. 중복 수령 확인 전용 오류 코드 `PICKUP_ALREADY_CONFIRMED`(409)를 추가했다(설계 표는 `SETTLEMENT_NOT_ACTIONABLE`). 최초 확인과 재요청을 Task 10과 프론트가 구분하기 위해서다.
+2. `REFUND_INCOMPLETE`에서 A7을 허용(수령 시각 기록, 보류 유지)한다. 설계 본문과 9-1 도메인 동작을 표에 반영한 것이며 표와 본문의 불일치를 해소했다.
+3. A8은 환불 실패 보류 중에는 409다. 보류 사유가 하나뿐이라 신고로 `REFUND_INCOMPLETE`를 덮어쓰지 않기 위해서다.
+4. A6에는 참여자의 미수령 신고 사유를 넣지 않았다(설계 A6 필드 목록에 없음). 담당자가 사유를 봐야 하면 추가 결정이 필요하다.
+
+**Task 10 연계:** 최초 수령 저장은 `PaymentService.confirmPickup` 트랜잭션 안의 `settlement.confirmReceipt(now)` 직후다(주석으로 표시). 같은 트랜잭션에서 포인트 확정·적립을 호출하면 수령과 포인트가 함께 커밋·롤백된다. 중복 요청은 그 전에 409로 끝나므로 적립이 두 번 일어나지 않는다. 잠금 순서는 모집글 행 → (Task 10) 포인트 계정 행으로 Task 10 설계 §8과 맞다. 픽업 실적은 `settlement.received_at IS NOT NULL`로 셀 수 있고, `REFUND_INCOMPLETE`에서도 기록되므로 환불 상태와 독립이다.
+
+**9-F 프론트 연동 계약:** 결제 필수 모집 상세에서 A4의 `settlement`가 있고 `receivedAt`이 없으면 "받았어요"(A7)·"받지 못했어요"(A8) 버튼을 보인다. A8은 `holdReason`이 없을 때만. 409 `PICKUP_ALREADY_CONFIRMED`는 A4를 다시 읽어 완료 표시로 바꾼다. `settlement.status`·`holdReason`으로 "정산 대기"·"정산 보류(미수령 신고/환불 실패)"·"모의 정산 완료"를 표시하고 "모의 정산 · 실제 지급 없음"을 함께 쓴다. 담당자 화면은 A6 `receiptPendingCount`로 "수령 확인 대기 N명", 행의 `receivedAt`으로 참여자별 확인 여부를 보인다.
+
+**남은 위험:** A7·A8 HTTP 동작은 MockMvc로, 동시성은 서비스 계층 스레드 경쟁으로 검증했다(잠금 순서를 고정한 결정적 재현은 아님). 전체 백엔드 테스트는 실행하지 않았다(공통 설정·스키마 변경 없음, `ErrorCode`에 항목 하나 추가).
 

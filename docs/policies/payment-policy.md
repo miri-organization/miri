@@ -95,8 +95,8 @@
 | A4 | `GET /payments/me` | 참여자 | 내 결제·환불·정산 상태. 참여하지 않았거나 철회했으면 시도 이력이 있어도 404 `PARTICIPATION_NOT_FOUND`(A10의 참여자 경로도 같다) | 9-2 |
 | A5 | `POST /payments/me/cancel` | 참여자 | 구매 시작 전 결제 취소(남은 금액 전체). 응답은 A4(200)이며 처리 중 `REFUND_PENDING`, 확정 실패 `refundFailed: true`, 완료 `REFUNDED` | 9-3 |
 | A6 | `GET /payments` | 담당자 | 참여자별 결제·환불·정산 현황과 합계. 구매 대상(`participants`)과 결제 미완료(`excludedParticipants`)를 나눈다. 비담당자 403, 결제 필수 아님 409 | 9-3 |
-| A7 | `POST /participations/me/pickup-confirmation` | 참여자 | 수령 확인 | 9-4 |
-| A8 | `POST /participations/me/pickup-issue` | 참여자 | 미수령 신고 `{"reason"}` 1~100자, 줄바꿈 불가 | 9-4 |
+| A7 | `POST /participations/me/pickup-confirmation` | 본인 정산 몫이 있는 참여자 | 수령 확인. 최초 한 번 수령 시각 기록, 중복 409 `PICKUP_ALREADY_CONFIRMED`(변경 없음). 환불 실패 보류에서도 수령 사실은 기록하고 보류 유지. 응답 A4 | 9-4 |
+| A8 | `POST /participations/me/pickup-issue` | 본인 정산 몫이 있는 참여자 | 미수령 신고 `{"reason"}` 1~100자, 줄바꿈 불가. 수령 확인 전 정산 대기에서만, 그 몫만 보류. 자동 환불 없음. 응답 A4 | 9-4 |
 | A10 | `POST /payments/sync` | 담당자·참여자 | 미확정 승인(선점 후 30초 경과)·진행 중·미확정 환불 재동기화. 취소된 모집은 다시 생긴 환불 가능 잔액도 모집 취소 환불로 요청. 응답 `{paid, failed, confirming, refunded, refundFailed, refundPending}` | 9-2(승인)·9-3(환불) |
 
 기존 API 변경(결제 필수 모집만): 주문 PUT·DELETE 잠금(409 `ORDER_LOCKED_BY_PAYMENT`), 구매 시작·모집 취소 제한, 구매 시트 응답(D17), 제외 참여자 품목 수정 409 `PARTICIPATION_NOT_PAID`, 일괄 반영에서 제외, 요청 금액 상한 409 `REQUESTED_AMOUNT_EXCEEDS_PAID`, 확정 시 환불·정산 생성, 모집 취소 시 전액 환불. 모집 생성·상세 응답의 `paymentRequired`는 모든 모집에 있다(9-1).
@@ -127,6 +127,7 @@
 | 409 | `PARTICIPATION_NOT_PAID` | 결제 미완료로 제외된 참여자의 품목 수정 |
 | 409 | `REQUESTED_AMOUNT_EXCEEDS_PAID` | 요청 금액이 결제 금액 초과 |
 | 409 | `SETTLEMENT_NOT_ACTIONABLE` | 현재 상태에서 수령 확인·신고 불가 |
+| 409 | `PICKUP_ALREADY_CONFIRMED` | 이미 수령을 확인함(상태·데이터 변경 없음) |
 | 503 | `PAYMENT_GATEWAY_UNAVAILABLE` | PG 호출 자체 불가 |
 | 503 | `PAYMENT_PROVIDER_UNAVAILABLE` | 결제 시도에 저장된 공급자와 현재 설정된 공급자가 다름(상태 변경 없음) |
 
@@ -150,6 +151,7 @@
 |---|---|
 | 2026.12.08 | D1~D21과 PoC 결과를 정책으로 정리(Task 9-1) |
 | 2026.12.08 | Task 9-2: A1·A2·A4·A10(승인) 구현, 결제 공급자 기본값 Fake, A10 응답을 건수로 확정, 주문 잠금과 승인 처리 중 구매 시작·모집 취소 제한 연결 |
+| 2026.12.09 | Task 9-4: A7·A8, 중복 수령 확인 409 `PICKUP_ALREADY_CONFIRMED`, 환불 실패 보류에서의 수령 확인 허용 명시, A4 `receivedAt`·`issueReason`, A6 `receivedAt`·`receiptPendingCount`. 선행 수정: 결제 필수 모집은 담당자만 있어도 `NO_PAID_PARTICIPANTS` |
 | 2026.12.08 | Task 9-3: 게이트웨이 취소, A5·A6·A10(환불), 구매 시작 미결제 제외·`NO_PAID_PARTICIPANTS`, 구매 시트 D17, 요청 금액 상한, 확정 차액 환불·정산 생성(부분 취소 불가 시 보류), 모집 취소 환불과 참여자 취소 실패 후 잔액 재환불, 구매 확정·모집 취소의 공급자 불일치 사전 503, A4에 `refundFailed`·`settlement` |
 | 2026.12.08 | Task 9-2 독립 검증 반영: 승인 기한 경과만으로 실패를 확정하지 않고 같은 멱등키 재승인에 대한 PG의 답으로만 확정, A2 응답을 저장 상태 기준으로 통일, 결제 공급자 일치 규칙(503 `PAYMENT_PROVIDER_UNAVAILABLE`), 철회한 참여자의 A4·A10 404, 승인 처리 중 409 문구에 확인 중 인원 수 |
 | 2026.12.08 | Task 9-1 독립 검증 반영: 참여자 직접 취소 잔액 전체·결과별 처리·재시도, 구매 시작의 취소 미확정 제한, 정산 완료 조건을 실제 환불 누계로 판단, 정산의 모집을 결제에서 도출, 책임 구분 |
