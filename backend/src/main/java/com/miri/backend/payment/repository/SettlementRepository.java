@@ -14,4 +14,7 @@ public interface SettlementRepository extends JpaRepository<Settlement, Long> {
 
 	Optional<Settlement> findByPaymentId(Long paymentId);
 
+	/** 본인 정산 몫. 회원당 구매 대상 결제는 하나뿐이라 많아야 하나다. */
+	Optional<Settlement> findByPaymentRecruitmentIdAndPaymentMemberId(Long recruitmentId, Long memberId);
+
 }

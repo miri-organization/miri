@@ -125,12 +125,16 @@ public class Settlement extends BaseTimeEntity {
 	}
 
 	/**
-	 * 참여자 수령 확인. 대기 또는 미수령 신고 보류에서 가능하다. 필요한 환불이 완료됐으면 바로 모의 정산 완료, 아니면 대기로 남는다.
-	 * 환불 실패 보류에서는 수령 시각만 기록하고 보류를 유지한다.
+	 * 참여자 수령 확인(A7). 대기, 미수령 신고 보류, 환불 실패 보류에서 가능하다. 수령 시각은 최초 확인 때 한 번만 기록하며 다시
+	 * 확인하면 409 {@code PICKUP_ALREADY_CONFIRMED}로 아무것도 바꾸지 않는다. 수령 사실은 환불 상태와 독립이다. 필요한 환불이
+	 * 완료됐으면 바로 모의 정산 완료, 아니면 대기로 남는다. 환불 실패 보류에서는 수령 시각만 기록하고 보류를 유지한다.
 	 */
 	public void confirmReceipt(Instant now) {
 		Assert.notNull(now, "now must not be null");
-		if (status == SettlementStatus.RELEASED || receivedAt != null) {
+		if (receivedAt != null) {
+			throw new BusinessException(ErrorCode.PICKUP_ALREADY_CONFIRMED);
+		}
+		if (status == SettlementStatus.RELEASED) {
 			throw new BusinessException(ErrorCode.SETTLEMENT_NOT_ACTIONABLE);
 		}
 		this.receivedAt = now;
@@ -183,7 +187,7 @@ public class Settlement extends BaseTimeEntity {
 	}
 
 	/** 앞뒤 공백 제거 후 1~100자, 줄바꿈(LF·CR·U+2028·U+2029)과 제어 문자 불가. 구매 정책 G7과 같은 규칙이다. */
-	static String issueReason(@Nullable String reason) {
+	public static String issueReason(@Nullable String reason) {
 		if (reason == null || reason.chars().anyMatch(c -> Character.isISOControl(c) || c == 0x2028 || c == 0x2029)) {
 			throw new BusinessException(ErrorCode.INVALID_PICKUP_ISSUE_REASON);
 		}

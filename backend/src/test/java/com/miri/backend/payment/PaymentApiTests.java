@@ -7,6 +7,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -411,6 +412,43 @@ class PaymentApiTests {
 				jsonPath("$.excludedParticipants[0].items[0].shortageReason").value("결제 미완료"));
 	}
 
+	// ── Task 9-4: A7·A8 ──
+
+	// A7: 최초 확인 200(A4 본문에 수령 시각), 중복 409 PICKUP_ALREADY_CONFIRMED. A8: 사유 없음 400 INVALID_INPUT,
+	// 규칙 위반 400 INVALID_PICKUP_ISSUE_REASON. 담당자는 정산 몫이 없다.
+	@Test
+	void confirmsPickupAndReportsIssueOverHttp() throws Exception {
+		confirm(leeId, prepareOrderId(leeId), "tgen_lee", 3000).andExpect(status().isOk());
+		confirm(parkId, prepareOrderId(parkId), "tgen_park", 3000).andExpect(status().isOk());
+		pickup(leeId).andExpectAll(status().isConflict(), jsonPath("$.code").value("SETTLEMENT_NOT_ACTIONABLE"));
+		mockMvc.perform(post(base() + "/close").with(asActor(hostId)).with(csrf())).andExpect(status().isOk());
+		mockMvc.perform(post(base() + "/purchase/start").with(asActor(hostId)).with(csrf())).andExpect(status().isOk());
+		mockMvc.perform(post(base() + "/purchase/apply-all").with(asActor(hostId)).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("{\"overwrite\":false}")).andExpect(status().isOk());
+		String amounts = "{\"amounts\":[{\"participationId\":%d,\"requestedAmount\":3000},{\"participationId\":%d,\"requestedAmount\":3000}]}"
+				.formatted(participationId(leeId), participationId(parkId));
+		mockMvc.perform(patch(base() + "/purchase/amounts").with(asActor(hostId)).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(amounts)).andExpect(status().isOk());
+		mockMvc.perform(post(base() + "/purchase/confirm").with(asActor(hostId)).with(csrf()))
+				.andExpect(status().isOk());
+
+		pickup(leeId).andExpectAll(status().isOk(), jsonPath("$.settlement.status").value("RELEASED"),
+				jsonPath("$.settlement.amount").value(3000), jsonPath("$.settlement.receivedAt").isNotEmpty(),
+				header().string("X-Miri-Actor", Long.toString(leeId)));
+		pickup(leeId).andExpectAll(status().isConflict(), jsonPath("$.code").value("PICKUP_ALREADY_CONFIRMED"));
+		pickup(hostId).andExpectAll(status().isNotFound(), jsonPath("$.code").value("SETTLEMENT_NOT_FOUND"));
+
+		issue(parkId, "{}").andExpectAll(status().isBadRequest(), jsonPath("$.code").value("INVALID_INPUT"));
+		issue(parkId, "{\"reason\":\"줄\\n바꿈\"}").andExpectAll(status().isBadRequest(),
+				jsonPath("$.code").value("INVALID_PICKUP_ISSUE_REASON"));
+		issue(parkId, "{\"reason\":\"아직 못 받았어요\"}").andExpectAll(status().isOk(),
+				jsonPath("$.settlement.status").value("ON_HOLD"), jsonPath("$.settlement.holdReason").value("NON_RECEIPT"),
+				jsonPath("$.settlement.issueReason").value("아직 못 받았어요"));
+		mockMvc.perform(get(base() + "/payments").with(asActor(hostId))).andExpectAll(status().isOk(),
+				jsonPath("$.receiptPendingCount").value(1), jsonPath("$.releasedTotal").value(3000),
+				jsonPath("$.onHoldTotal").value(3000), jsonPath("$.participants[2].issueReason").doesNotExist());
+	}
+
 	// ── 요청 계약 ──
 
 	@Test
@@ -468,6 +506,21 @@ class PaymentApiTests {
 
 	private ResultActions getMine(long memberId) throws Exception {
 		return mockMvc.perform(get(base() + "/payments/me").with(asActor(memberId)));
+	}
+
+	private ResultActions pickup(long memberId) throws Exception {
+		return mockMvc.perform(post(base() + "/participations/me/pickup-confirmation").with(asActor(memberId))
+				.with(csrf()));
+	}
+
+	private ResultActions issue(long memberId, String body) throws Exception {
+		return mockMvc.perform(post(base() + "/participations/me/pickup-issue").with(asActor(memberId)).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(body));
+	}
+
+	private long participationId(long memberId) {
+		return jdbcTemplate.queryForObject("SELECT id FROM participation WHERE recruitment_id = ? AND member_id = ?",
+				Long.class, recruitmentId, memberId);
 	}
 
 	private ResultActions cancelMine(long memberId) throws Exception {

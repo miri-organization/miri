@@ -101,6 +101,7 @@ public enum ErrorCode {
 	PARTICIPATION_NOT_PAID(HttpStatus.CONFLICT, "결제하지 않아 구매 대상에서 제외된 참여자입니다."),
 	REQUESTED_AMOUNT_EXCEEDS_PAID(HttpStatus.CONFLICT, "요청 금액은 참여자의 결제 금액을 넘을 수 없습니다."),
 	SETTLEMENT_NOT_ACTIONABLE(HttpStatus.CONFLICT, "지금은 수령 확인이나 미수령 신고를 할 수 없습니다."),
+	PICKUP_ALREADY_CONFIRMED(HttpStatus.CONFLICT, "이미 수령을 확인했습니다."),
 	PAYMENT_GATEWAY_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "결제 서비스에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요."),
 	PAYMENT_PROVIDER_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "이 결제를 처리한 결제 서비스를 지금 사용할 수 없습니다. 관리자에게 문의해 주세요.");
 

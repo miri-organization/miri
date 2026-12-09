@@ -198,6 +198,37 @@ public class PaymentService {
 	}
 
 	/**
+	 * 수령 확인(A7). 본인 정산 몫의 수령 시각을 처음 한 번 기록한다. 담당자의 모집 완료(픽업 완료)와 별개인 참여자 본인의 확인이다.
+	 * 필요한 환불(결제 − 정산)이 완료돼 있으면 모의 정산 완료, 아니면 대기로 남고 환불 완료가 반영될 때 완료된다. 환불 실패
+	 * 보류에서도 수령 사실은 기록하며 보류는 유지한다. 이미 확인했으면 409 {@code PICKUP_ALREADY_CONFIRMED}로 아무것도 바꾸지 않는다.
+	 *
+	 * <p>검증 순서: 잠금·존재(404) → 논리 상태 PURCHASE_CONFIRMED·COMPLETED(409) → 본인 정산 몫(404) → 최초 확인(409)
+	 * → 정산 상태(409). 환불 반영과 같은 모집글 행 잠금으로 직렬화되므로 "수령 확인 AND 환불 완료"는 나중에 온 쪽이 완료시킨다.
+	 */
+	public MyPaymentResponse confirmPickup(Long memberId, Long recruitmentId) {
+		return transactionTemplate.execute(status -> {
+			Settlement settlement = lockOwnSettlement(memberId, recruitmentId);
+			settlement.confirmReceipt(now());
+			// 최초 수령 저장 지점. 같은 트랜잭션에서 수령 기반 후속 처리(Task 10 포인트 확정·적립)를 연결할 수 있다.
+			return view(recruitmentId, memberId);
+		});
+	}
+
+	/**
+	 * 미수령 신고(A8). 수령 확인 전의 정산 대기에서만, 그 몫만 보류한다(D9). 자동 환불·분쟁 처리는 하지 않는다. 신고 뒤에도 참여자가
+	 * 수령을 확인하면 보류가 풀린다. 검증 순서: 사유 규칙(400) → 잠금·존재(404) → 논리 상태(409) → 본인 정산 몫(404)
+	 * → 대기·수령 확인 전(409).
+	 */
+	public MyPaymentResponse reportPickupIssue(Long memberId, Long recruitmentId, @Nullable String reason) {
+		String issue = Settlement.issueReason(reason);
+		return transactionTemplate.execute(status -> {
+			Settlement settlement = lockOwnSettlement(memberId, recruitmentId);
+			settlement.reportNonReceipt(issue, now());
+			return view(recruitmentId, memberId);
+		});
+	}
+
+	/**
 	 * 담당자 결제 현황(A6). 외부 호출을 하지 않는다. 담당자만 볼 수 있고(403), 결제 필수 모집이어야 한다(409).
 	 */
 	public PaymentStatusResponse getStatus(Long memberId, Long recruitmentId) {
@@ -233,7 +264,8 @@ public class PaymentService {
 					settlementTotal(settlements, SettlementStatus.WAITING),
 					settlementTotal(settlements, SettlementStatus.ON_HOLD),
 					settlementTotal(settlements, SettlementStatus.RELEASED),
-					(int) payments.stream().filter(payment -> payment.getStatus() == PaymentStatus.CONFIRMING).count());
+					(int) payments.stream().filter(payment -> payment.getStatus() == PaymentStatus.CONFIRMING).count(),
+					(int) settlements.values().stream().filter(share -> share.getReceivedAt() == null).count());
 		});
 	}
 
@@ -458,6 +490,17 @@ public class PaymentService {
 		}
 	}
 
+	/** 모집글 행을 잠그고 수령 확인·미수령 신고가 가능한 단계의 본인 정산 몫을 찾는다. 담당자와 비결제 참여자는 몫이 없다(404). */
+	private Settlement lockOwnSettlement(Long memberId, Long recruitmentId) {
+		Recruitment recruitment = lock(recruitmentId);
+		RecruitmentStatus state = recruitment.statusAt(now());
+		if (state != RecruitmentStatus.PURCHASE_CONFIRMED && state != RecruitmentStatus.COMPLETED) {
+			throw new BusinessException(ErrorCode.SETTLEMENT_NOT_ACTIONABLE);
+		}
+		return settlementRepository.findByPaymentRecruitmentIdAndPaymentMemberId(recruitmentId, memberId)
+				.orElseThrow(() -> new BusinessException(ErrorCode.SETTLEMENT_NOT_FOUND));
+	}
+
 	/** A4 응답. 시도, 그 시도들의 환불, 보이는 결제의 정산 몫을 같은 트랜잭션에서 읽는다. */
 	private MyPaymentResponse view(Long recruitmentId, Long memberId) {
 		return MyPaymentResponse.of(attempts(recruitmentId, memberId),
@@ -470,7 +513,7 @@ public class PaymentService {
 		String nickname = participation.getMember().getNickname();
 		if (host) {
 			return new PaymentStatusResponse.Row(participation.getId(), nickname, true,
-					MyPaymentResponse.State.NOT_REQUIRED, null, 0, 0, false, null, null, null, null);
+					MyPaymentResponse.State.NOT_REQUIRED, null, 0, 0, false, null, null, null, null, null);
 		}
 		MyPaymentResponse view = MyPaymentResponse.of(attempts, cancels, payment -> settlements.get(payment.getId()));
 		Payment shown = MyPaymentResponse.shown(attempts);
@@ -479,7 +522,7 @@ public class PaymentService {
 				view.refundedAmount(), view.refundPendingAmount(), view.refundFailed(),
 				shown == null ? null : shown.getPartialCancelable(),
 				settlement == null ? null : settlement.status(), settlement == null ? null : settlement.amount(),
-				settlement == null ? null : settlement.holdReason());
+				settlement == null ? null : settlement.holdReason(), settlement == null ? null : settlement.receivedAt());
 	}
 
 	private static int settlementTotal(Map<Long, Settlement> settlements, SettlementStatus status) {

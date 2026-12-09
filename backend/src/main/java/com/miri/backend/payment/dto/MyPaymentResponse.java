@@ -20,7 +20,7 @@ import com.miri.backend.payment.domain.SettlementStatus;
  *
  * @param orderLocked 유효 결제(승인 처리 중이거나 환불 완료 금액 &lt; 결제 금액)가 있어 주문을 바꿀 수 없는지
  * @param refundFailed 이 결제의 가장 최근 환불 요청이 확정 실패로 끝났는지(결제 취소 실패·환불 실패 표시)
- * @param settlement 구매 확정으로 생긴 모의 정산 몫. 없으면 null. 수령 확인은 Task 9-4다
+ * @param settlement 구매 확정으로 생긴 모의 정산 몫. 없으면 null
  */
 public record MyPaymentResponse(
 		boolean paymentRequired,
@@ -36,12 +36,19 @@ public record MyPaymentResponse(
 		boolean refundFailed,
 		@Nullable SettlementView settlement) {
 
-	/** 모의 정산 몫(실제 지급 없음). */
-	public record SettlementView(SettlementStatus status, int amount, @Nullable SettlementHoldReason holdReason) {
+	/**
+	 * 모의 정산 몫(실제 지급 없음).
+	 *
+	 * @param receivedAt 참여자가 수령을 처음 확인한 시각(A7). 확인 전이면 null. 환불 상태와 독립이다
+	 * @param issueReason 본인이 신고한 미수령 사유(A8). 수령 확인으로 보류가 풀리면 null
+	 */
+	public record SettlementView(SettlementStatus status, int amount, @Nullable SettlementHoldReason holdReason,
+			@Nullable Instant receivedAt, @Nullable String issueReason) {
 
 		public static @Nullable SettlementView of(@Nullable Settlement settlement) {
 			return settlement == null ? null
-					: new SettlementView(settlement.getStatus(), settlement.getAmount(), settlement.getHoldReason());
+					: new SettlementView(settlement.getStatus(), settlement.getAmount(), settlement.getHoldReason(),
+							settlement.getReceivedAt(), settlement.getIssueReason());
 		}
 
 	}

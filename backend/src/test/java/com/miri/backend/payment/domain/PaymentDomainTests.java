@@ -452,7 +452,7 @@ class PaymentDomainTests {
 			settlement.confirmReceipt(NOW);
 			assertThat(settlement.getStatus()).isEqualTo(SettlementStatus.RELEASED);
 			assertThatThrownBy(() -> settlement.confirmReceipt(NOW)).isInstanceOf(BusinessException.class)
-					.extracting("errorCode").isEqualTo(ErrorCode.SETTLEMENT_NOT_ACTIONABLE);
+					.extracting("errorCode").isEqualTo(ErrorCode.PICKUP_ALREADY_CONFIRMED);
 		}
 
 		// D8: 수령 확인이 없으면 대기를 유지한다.
