@@ -1389,7 +1389,7 @@ Codex 독립 검증 FAIL(결함 2건, 비차단 2건)을 반영했다.
 | A10 (환불) | 범위 안의 PENDING 환불을 같은 멱등키로 재요청. 취소된 모집은 잔액이 다시 생긴 PAID 결제(이전 모집 취소 환불 확정 실패 포함)에 새 모집 취소 환불을 예약해 실행. 공급자 불일치가 하나라도 있으면 아무것도 바꾸거나 호출하지 않고 503 |
 | A6 | 담당자만(403), 결제 필수(409). 행: 상태·금액·환불·환불 실패·부분 취소 가능·정산 상태·금액·보류 사유. 합계: `paidTotal`, `refundTotal`, `refundPendingTotal`, `waitingTotal`, `onHoldTotal`, `releasedTotal`, `confirmingCount`. 구매 시작 전에는 현재 결제 상태로 나눈다 |
 | A4 추가 | `refundFailed`(보이는 결제의 가장 최근 환불이 FAILED), `settlement`(상태·금액·보류 사유) |
-| 검증 | `PaymentRefundAndPurchaseTests` 22(필수 시나리오 13개 전부, 매 테스트 후 I1·I2 환불 누계 불변식과 PG 취소의 트랜잭션 밖 호출 확인), `PaymentApiTests` +3(A5·A6·D17 HTTP), `TossPaymentGatewayTests` +10(취소·결제 키 조회 계약), `PaymentRecoveryAndConcurrencyTests` +2(P2). 실제 토스 API 호출 없음 |
+| 검증 | `PaymentRefundAndPurchaseTests` 22(필수 시나리오 13개 전부, 매 테스트 후 I1·I2 환불 누계 불변식과 PG 취소의 트랜잭션 밖 호출 확인), `PaymentApiTests` +3(A5·A6·D17 HTTP), `TossPaymentGatewayTests` +10(취소·결제 키 조회 계약), `PaymentRecoveryAndConcurrencyTests` +2(P2). 전체 백엔드 1,239건 통과(2026.12.09). 실제 토스 API 호출 없음 |
 
 **9-3에서 정한 세부 사항(설계서에 명시가 없던 것, 검토 요청):**
 1. A5는 환불이 처리 중이거나 확정 실패해도 200과 A4 본문으로 응답한다(설계 7.1 "응답은 A4"). 실패는 `refundFailed`로 보인다.
