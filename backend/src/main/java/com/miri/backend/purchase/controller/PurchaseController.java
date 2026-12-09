@@ -40,7 +40,7 @@ public class PurchaseController {
 	@ApiResponse(responseCode = "200", description = "성공")
 	@ApiResponse(responseCode = "403", description = "`ACCESS_DENIED` 담당자가 아님")
 	@ApiResponse(responseCode = "404", description = "`RECRUITMENT_NOT_FOUND` 없는 모집글")
-	@ApiResponse(responseCode = "409", description = "`RECRUITMENT_NOT_CLOSED`, `NO_OTHER_PARTICIPANTS`. 결제 필수 모집: `PAYMENT_CONFIRMATION_IN_PROGRESS`(message에 확인 중 인원 수), `PAYMENT_REFUND_IN_PROGRESS`, `NO_PAID_PARTICIPANTS`")
+	@ApiResponse(responseCode = "409", description = "`RECRUITMENT_NOT_CLOSED`, `NO_OTHER_PARTICIPANTS`. 결제 필수 모집: `PAYMENT_CONFIRMATION_IN_PROGRESS`(message에 확인 중 인원 수), `PAYMENT_REFUND_IN_PROGRESS`, `NO_PAID_PARTICIPANTS`(담당자만 있어도 같다)")
 	@PostMapping("/purchase/start")
 	public RecruitmentResponse start(@AuthenticationPrincipal MemberPrincipal principal,
 			@PathVariable Long recruitmentId) {

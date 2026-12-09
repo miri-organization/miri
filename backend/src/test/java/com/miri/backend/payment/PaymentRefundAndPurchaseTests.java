@@ -317,6 +317,18 @@ class PaymentRefundAndPurchaseTests {
 		assertThat(recruitmentStatus()).isEqualTo("CLOSED");
 	}
 
+	// 결제 필수 모집은 담당자만 남아도 NO_OTHER_PARTICIPANTS가 아니라 NO_PAID_PARTICIPANTS다(9-3 검증 지적).
+	@Test
+	void rejectsHostOnlyPurchaseStartWithNoPaidParticipants() {
+		for (long member : List.of(leeId, parkId, kimId, choiId)) {
+			participationService.withdraw(member, recruitmentId);
+		}
+		recruitmentService.close(hostId, recruitmentId);
+
+		assertError(() -> purchaseService.start(hostId, recruitmentId), ErrorCode.NO_PAID_PARTICIPANTS);
+		assertThat(recruitmentStatus()).isEqualTo("CLOSED");
+	}
+
 	// 요청 금액은 결제 금액을 넘을 수 없다(D6).
 	@Test
 	void capsRequestedAmountAtPaidAmount() {

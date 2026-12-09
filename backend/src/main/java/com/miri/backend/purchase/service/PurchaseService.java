@@ -71,7 +71,7 @@ public class PurchaseService {
 
 	/**
 	 * 검증 순서: 잠금·존재(404) → 담당자(403) → 논리 상태 CLOSED(409) → (결제 필수) 승인 처리 중·참여자 취소 미확정(409)
-	 * → 담당자 외 참여자(409) → (결제 필수) 결제 완료 참여자(409 {@code NO_PAID_PARTICIPANTS}).
+	 * → (결제 필수) 결제 완료 비담당 참여자(409 {@code NO_PAID_PARTICIPANTS}, 담당자만 있어도 같다) → 담당자 외 참여자(409).
 	 */
 	@Transactional
 	public RecruitmentResponse start(Long memberId, Long recruitmentId) {
@@ -85,7 +85,8 @@ public class PurchaseService {
 		boolean hasOtherParticipants = participationRepository.existsByRecruitmentIdAndMemberIdNot(recruitmentId,
 				memberId);
 		PurchasePayments payments = purchasePaymentService.load(recruitment);
-		if (closed && hasOtherParticipants) {
+		// 결제 필수 모집은 담당자만 있어도 결제 완료 참여자 없음으로 본다(D4). 결제 필수가 아니면 기존 NO_OTHER_PARTICIPANTS.
+		if (closed) {
 			purchasePaymentService.requirePaidParticipants(payments);
 		}
 		recruitment.startPurchase(now, hasOtherParticipants);

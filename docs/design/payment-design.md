@@ -583,7 +583,13 @@ A7은 `received_at`을 기록하고 `NON_RECEIPT` 보류를 지운다. 환불이
 
 - 호출 시점(D18): 화면 진입 시 A4·A6 결과에 CONFIRMING·PENDING이 있으면 **한 번** 호출, 사용자가 "상태 다시 확인"을 누를 때, 담당자가 구매 시작에서 409 `PAYMENT_CONFIRMATION_IN_PROGRESS`를 받았을 때. 주기적 자동 폴링은 하지 않는다.
 - 한 번에 최대 30건(정원 상한).
-- 응답(9-2 구현): `{paid, failed, confirming}` 건수. 화면은 이어서 A4(참여자)를 다시 조회한다. 담당자 현황 A6와 환불 재동기화는 9-3에서 추가한다(설계 초안의 "응답은 A4 또는 A6"을 역할별로 응답 형태가 달라지지 않도록 건수로 통일).
+- 응답(9-3 구현): 건수만 돌려준다. 화면은 이어서 A4(참여자) 또는 A6(담당자)를 다시 조회한다(설계 초안의 "응답은 A4 또는 A6"을 역할별로 응답 형태가 달라지지 않도록 건수로 통일).
+
+```json
+{ "paid": 1, "failed": 0, "confirming": 0, "refunded": 2, "refundFailed": 0, "refundPending": 1 }
+```
+
+`paid`·`failed`·`confirming`은 이번에 처리한 승인 시도의 결과, `refunded`·`refundFailed`·`refundPending`은 이번에 처리한 환불(모집 취소 뒤 다시 생긴 잔액의 새 환불 포함)의 결과다. 대상 선정 뒤 다른 요청이 먼저 확정한 시도는 확정된 상태로 센다.
 
 ### 7.2 기존 API 변경 (결제 필수 모집만, 그 밖은 기존 동작)
 
@@ -1380,7 +1386,7 @@ Codex 독립 검증 FAIL(결함 2건, 비차단 2건)을 반영했다.
 | 환불 실행 (`RefundService`) | 예약은 호출한 쪽 트랜잭션에서 커밋. 환불마다 읽기 Tx → 트랜잭션 밖 PG 호출(저장된 멱등키) → 그 행과 결제 누계·정산만 바꾸는 반영 Tx(모집글 잠금, PENDING일 때만). 한 환불의 실패가 다른 환불의 완료를 되돌리지 않는다 |
 | 완료 판정 (5.2) | 응답의 취소 이력에 DB에 없는 이 금액의 DONE 건이 있고 잔액 = 결제 − (DB 완료 합계 + 이 금액)이면 DONE. 아니거나 미확정이면 결제 조회: 완료 합계·잔액이 "DB + 이 금액"과 맞으면 DONE, "DB"(요청 전) 그대로면 PENDING 유지, 그 밖은 `BALANCE_MISMATCH` 기록 후 PENDING 유지. FAILED는 확정 오류 응답에서만 |
 | A5 참여자 결제 취소 | OPEN·CLOSED, 비담당, 승인 처리 중 아님, PAID 유효 결제. 진행 중 취소가 있으면 같은 행 재요청, 확정 실패 뒤에는 새 행. 응답은 A4(200) |
-| 구매 시작 (D4) | 결제 필수 모집은 결제를 마친 비담당 참여자가 없으면 409 `NO_PAID_PARTICIPANTS`(담당자 외 참여자 자체가 없으면 기존 `NO_OTHER_PARTICIPANTS`). 시작 시 미결제자 품목을 실제 수량 0·"결제 미완료"로 기록 |
+| 구매 시작 (D4) | 결제 필수 모집은 결제를 마친 비담당 참여자가 없으면 409 `NO_PAID_PARTICIPANTS`(9-4 선행 수정: 담당자만 있어도 같다. 결제 필수가 아닌 모집은 기존 `NO_OTHER_PARTICIPANTS`). 시작 시 미결제자 품목을 실제 수량 0·"결제 미완료"로 기록 |
 | 구매 시트 (D17) | `participants` 구매 대상만(담당자 포함), `excludedParticipants`(사유 `UNPAID`), `targetParticipantCount`, 수량 합계·확정 조건·전달할 음료 없음은 대상 기준. 참여자에 `paidAmount`(결제 금액), `partialCancelable`. 제외자 품목 수정 409 `PARTICIPATION_NOT_PAID`, 일괄 반영은 제외자를 건너뛰고 예외 결과 확인에서도 뺀다. 결제 필수가 아니면 기존과 같다 |
 | 요청 금액 상한 (D6) | 요청 금액 > 결제 금액(환불 예약 전 금액)이면 409 `REQUESTED_AMOUNT_EXCEEDS_PAID` |
 | 구매 확정 (D7·D20) | 확정 조건은 구매 대상만으로 평가. 상태 변경 전 공급자 확인(503). 같은 Tx에서 참여자마다 요청 0이면 전액 환불(정산 없음), 요청 = 결제면 정산 대기만, 그 사이는 차액 환불 + 정산 대기. 부분 취소 불가면 PG 미호출 FAILED(`NOT_PARTIAL_CANCELABLE`) + 정산 보류(`REFUND_INCOMPLETE`). 커밋 후 환불 실행, 환불 결과와 관계없이 확정 유지. 환불 확정 실패 시 그 정산만 보류 |
