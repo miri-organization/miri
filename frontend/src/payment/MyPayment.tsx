@@ -255,7 +255,7 @@ export function MyPaymentSection({ r, payment, order, actions }: {
           { label: '환불 완료', amount: data.refundedAmount > 0 ? data.refundedAmount : null },
           { label: '환불 처리 중', amount: data.refundPendingAmount > 0 ? data.refundPendingAmount : null },
           { label: '확정 요청 금액', amount: afterConfirm(status) && data.amount !== null ? requested : null },
-          { label: '차액 환불 예정', amount: refundDue !== null && refundDue > 0 && data.refundedAmount < refundDue ? refundDue : null },
+          { label: data.refundFailed ? '환불하지 못한 차액' : '차액 환불 예정', amount: refundDue !== null && refundDue > 0 && data.refundedAmount < refundDue ? refundDue - data.refundedAmount : null },
           { label: '최종 부담 금액', amount: finalAmount, total: true },
         ]} />
 
