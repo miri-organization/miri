@@ -8,6 +8,7 @@ import { LoginPage, SignupPage } from './pages/AuthPages';
 import { MePage } from './pages/MePage';
 import { NewRecruitmentPage } from './pages/NewRecruitmentPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { PaymentFailPage, PaymentSuccessPage } from './pages/PaymentReturnPage';
 import { PurchasePage } from './pages/PurchasePage';
 import { RecruitmentDetailPage } from './pages/RecruitmentDetailPage';
 
@@ -35,6 +36,16 @@ export function App() {
               </RequireAuth>
             }
           />
+          {/* 토스 결제창 복귀 경로(Task 9). 승인은 서버 A2가 하고 결과는 모집 상세로 돌려보낸다 */}
+          <Route
+            path="r/:id/pay/success"
+            element={
+              <RequireAuth title="결제 확인" message="결제를 시작한 계정으로 로그인하면 결제 승인을 이어서 확인해요.">
+                <PaymentSuccessPage />
+              </RequireAuth>
+            }
+          />
+          <Route path="r/:id/pay/fail" element={<PaymentFailPage />} />
           <Route
             path="new"
             element={

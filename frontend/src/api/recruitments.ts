@@ -43,6 +43,11 @@ export interface RecruitmentDetail extends RecruitmentSummary {
   cancelReason: string | null;
   /** HOST·PARTICIPANT에게만 값이 있다 */
   notice: Notice | null;
+  /**
+   * 결제 필수 모집인지(Task 9, 생성 시 서버 설정으로 고정). 결제 기능이 없는 서버는 필드가 없으며,
+   * false·없음이면 결제 화면을 하나도 보이지 않고 기존 흐름 그대로다.
+   */
+  paymentRequired?: boolean;
 }
 
 export interface RecruitmentPage {
