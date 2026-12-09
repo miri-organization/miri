@@ -1,8 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useLocation, useNavigate, useParams } from 'react-router';
 import { ApiError, errorMessage, isAccountChanged } from '../api/client';
 import { fetchHostOrders, fetchMyOrder, replaceMyOrder, withdrawMyOrder, type HostOrders, type MyOrder, type OrderLineRequest } from '../api/orders';
+import { fetchMyPayment, fetchPaymentStatus, paymentErrorMessage, type MyPayment, type PaymentStatus } from '../api/payments';
 import { completePickup, fetchPurchaseSheet, startPurchase, type PurchaseSheet } from '../api/purchase';
+import { HostPaymentSection, StartGuide, useHostPaymentSync, type HostPaymentSync } from '../payment/HostPayment';
+import { MyPaymentSection, useMyPaymentActions, type MyPaymentActions } from '../payment/MyPayment';
+import { PaymentRequiredFlag, TestPaymentBadge } from '../payment/PaymentParts';
+import { paymentStateLabel } from '../payment/labels';
+import { HostSettlementSummary, MyPickupSection } from '../payment/Settlement';
+import type { PayReturnState } from './PaymentReturnPage';
 import {
   cancelRecruitment,
   changeExpectedReturn,
@@ -21,6 +28,7 @@ import { Sheet } from '../components/Sheet';
 import { Badge, CapacityMeter, StatusChip, StepProgress, TimePair } from '../components/status';
 import { useToast } from '../components/toast';
 import { Button, Callout, Field, InfoRow, Section } from '../components/ui';
+import { won } from '../domain/format';
 import { STATUS_LABEL } from '../domain/labels';
 import { addHours, isHm, hmSeoul, minutesLeft, needsDeadlineCheck, nextOccurrence, remainText, SOON_MINUTES, toSeoulIso, whenSeoul } from '../domain/time';
 import type { RecruitmentStatus, Role } from '../domain/types';
@@ -87,6 +95,33 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
   const hostSheet = useApiQuery((signal) => fetchPurchaseSheet(id, signal), [id, r?.status], {
     session, enabled: memberCanRead && r?.viewerRole === 'HOST' && (r.status === 'PURCHASE_CONFIRMED' || r.status === 'COMPLETED') && !query.loading,
   });
+  // ── 결제 필수 모집(Task 9). 결제가 없는 모집·서버에서는 조회하지 않고 기존 화면 그대로다 ──
+  const paymentRequired = r?.paymentRequired === true;
+  const location = useLocation();
+  const navigate = useNavigate();
+  // 결제창 복귀 화면이 넘긴 일회성 안내. 읽은 뒤 history에서 지워 새로고침·뒤로 가기에 다시 보이지 않게 한다.
+  const [payNotice] = useState(() => (location.state as PayReturnState | null)?.payNotice ?? null);
+  useEffect(() => {
+    if ((location.state as PayReturnState | null)?.payNotice) navigate(location.pathname + location.search, { replace: true, state: null });
+    // 처음 한 번만 지운다.
+  }, []);
+  const myPayment = useApiQuery((signal) => fetchMyPayment(id, signal), [id, r?.status], {
+    session, enabled: memberCanRead && paymentRequired && r?.viewerRole === 'PARTICIPANT', refetchOnVisible: true,
+  });
+  const hostPayment = useApiQuery((signal) => fetchPaymentStatus(id, signal), [id, r?.status], {
+    session, enabled: memberCanRead && paymentRequired && r?.viewerRole === 'HOST', refetchOnVisible: true,
+  });
+  const payActions = useMyPaymentActions({
+    id, r, payment: myPayment, order: myOrder.data, initialNotice: payNotice,
+    onStale: () => { query.reload(); myOrder.reload(); },
+  });
+  const hostSync = useHostPaymentSync({ id, status: hostPayment, onStale: () => { query.reload(); hostOrders.reload(); } });
+  const participantPayment = paymentRequired && r?.viewerRole === 'PARTICIPANT';
+  // 유효 결제·승인 확인 중·결제 취소 처리 중이면 서버가 주문을 잠근다(409 ORDER_LOCKED_BY_PAYMENT). 화면도 같은 기준으로 막는다.
+  const orderLocked = participantPayment && myPayment.data?.orderLocked === true;
+  // 결제 상태를 아직 모르면 주문 변경을 열지 않는다. 조회가 실패하면 서버의 잠금 검사에 맡긴다.
+  const paymentUnknown = participantPayment && myPayment.data === undefined && !myPayment.error;
+
   const checkedDenial = useRef(false);
   const orderInFlight = useRef(false);
   const viewMounted = useRef(false);
@@ -118,7 +153,7 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
   const orderInconsistent = Boolean(r && ((r.viewerRole === 'PARTICIPANT' && myOrder.data === null) || (r.viewerRole === 'MEMBER' && Boolean(myOrder.data))
     || (myOrder.data?.totalQuantity ?? 0) > r.orderedQuantity));
   const orderBlocked = deadlinePending || query.loading || Boolean(query.error) || !memberCanRead || myOrder.loading || Boolean(myOrder.error)
-    || myOrder.data === undefined || orderInconsistent;
+    || myOrder.data === undefined || orderInconsistent || orderLocked || paymentUnknown;
 
   /** 변경 응답을 바로 반영하거나, 상태가 바뀌었을 수 있는 오류면 다시 읽는다 */
   const onUpdated = (next: RecruitmentDetail, message: string) => {
@@ -131,6 +166,8 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
     query.reload();
     myOrder.reload();
     if (r?.viewerRole === 'HOST') hostOrders.reload();
+    if (participantPayment) myPayment.reload();
+    if (paymentRequired && r?.viewerRole === 'HOST') hostPayment.reload();
   };
 
   const openSheet = (kind: SheetKind) => {
@@ -243,6 +280,7 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
                 {!deadlinePending && (soon ? <Badge tone="soon">마감 임박</Badge> : status === 'OPEN' && full ? <Badge tone="full">정원 도달</Badge> : null)}
                 {role === 'HOST' && <Badge tone="mine">내가 담당</Badge>}
                 {role === 'PARTICIPANT' && <Badge tone="mine">참여 중</Badge>}
+                {paymentRequired && <PaymentRequiredFlag />}
               </div>
               <h1 className={s.title}>{r.title}</h1>
               <p className={s.byline}>
@@ -276,14 +314,16 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
           <aside className={L.splitAside}>
             <SummaryPanel r={r} now={now} deadlinePending={deadlinePending} />
             <DetailActions r={r} role={role} full={full} deadlinePending={deadlinePending} orderBlocked={orderBlocked} onOpen={openSheet}
-              pickupReady={!hostSheet.loading} />
+              pickupReady={!hostSheet.loading}
+              pay={participantPayment ? { actions: payActions, payment: myPayment.data, expectedAmount: myOrder.data?.expectedAmount ?? null } : undefined} />
           </aside>
 
           {/* ── 본문: 역할별 섹션 ── */}
           <div className={L.splitBody}>
             <RoleSections r={r} role={role} now={now} deadlinePending={deadlinePending} orderBlocked={orderBlocked}
               myOrder={myOrder} hostOrders={query.loading ? { ...hostOrders, loading: true } : hostOrders}
-              onOpen={openSheet} onUpdated={onUpdated} onStale={query.reload} />
+              onOpen={openSheet} onUpdated={onUpdated} onStale={query.reload}
+              payment={paymentRequired ? { mine: myPayment, actions: payActions, host: hostPayment, hostSync } : undefined} />
           </div>
         </div>
       </div>
@@ -299,6 +339,7 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
         onStale={query.reload}
         onToast={(message) => showToast(message)}
         hostSheet={hostSheet.data}
+        payment={paymentRequired && role === 'HOST' ? { status: hostPayment.data, loading: hostPayment.loading, sync: hostSync, reload: hostPayment.reload } : undefined}
       />
       {sheet === 'withdraw' && status === 'OPEN' && !deadlinePending && (
         <Sheet open title="주문을 철회할까요?" onClose={() => { if (!withdrawing) setSheet(null); }}
@@ -408,7 +449,7 @@ function SummaryPanel({ r, now, deadlinePending }: { r: RecruitmentDetail; now: 
 }
 
 // ── 핵심 행동 ─────────────────────────────────────
-function DetailActions({ r, role, full, deadlinePending, orderBlocked, onOpen, pickupReady }: {
+function DetailActions({ r, role, full, deadlinePending, orderBlocked, onOpen, pickupReady, pay }: {
   r: RecruitmentDetail;
   role: Role;
   full: boolean;
@@ -417,6 +458,8 @@ function DetailActions({ r, role, full, deadlinePending, orderBlocked, onOpen, p
   onOpen: (k: SheetKind) => void;
   /** 픽업 완료 문구를 정할 구매 시트 조회가 끝났는지 */
   pickupReady: boolean;
+  /** 결제 필수 모집의 참여자 결제(Task 9). 없으면 기존 행동 그대로다 */
+  pay?: { actions: MyPaymentActions; payment: MyPayment | null | undefined; expectedAmount: number | null };
 }) {
   const st = r.status;
   if (role === 'GUEST') {
@@ -453,6 +496,33 @@ function DetailActions({ r, role, full, deadlinePending, orderBlocked, onOpen, p
     );
   }
   if (role === 'PARTICIPANT') {
+    // 결제 필수 모집: 구매 시작 전 미결제면 결제하기가 주된 행동이다. 마감(CLOSED)도 결제할 수 있다(D2).
+    if (pay && (st === 'OPEN' || st === 'CLOSED')) {
+      const { actions, payment, expectedAmount } = pay;
+      if (actions.canPay) {
+        return (
+          <ActionBar note={<>구매 시작 전까지 결제하지 않으면 구매 대상에서 제외돼요. <TestPaymentBadge /></>}>
+            {st === 'OPEN' && (
+              <Button size="lg" variant="secondary" icon="edit" disabled={orderBlocked || Boolean(actions.busy)} onClick={() => onOpen('order')}>
+                주문 수정
+              </Button>
+            )}
+            <Button size="lg" block={st !== 'OPEN'} icon="check" disabled={Boolean(actions.busy)} aria-busy={actions.busy === 'pay'} onClick={() => void actions.pay()}>
+              {actions.busy === 'pay' ? '결제창을 여는 중…' : expectedAmount !== null ? `${won(expectedAmount)} 결제하기` : '결제하기'}
+            </Button>
+          </ActionBar>
+        );
+      }
+      if (st === 'OPEN' && payment?.orderLocked) {
+        return (
+          <ActionBar note="결제한 주문은 바꿀 수 없어요. 바꾸려면 내 결제에서 결제를 취소해 주세요.">
+            <Button size="lg" block disabled>
+              {paymentStateLabel(payment.state, st, payment.refundFailed).text}
+            </Button>
+          </ActionBar>
+        );
+      }
+    }
     if (st === 'OPEN')
       return (
         <ActionBar>
@@ -542,9 +612,16 @@ interface SectionProps {
   onOpen: (k: SheetKind) => void;
   onUpdated: (next: RecruitmentDetail, message: string) => void;
   onStale: () => void;
+  /** 결제 필수 모집(Task 9)의 결제 조회와 행동. 없으면 결제 화면을 보이지 않는다 */
+  payment?: {
+    mine: QueryState<MyPayment | null>;
+    actions: MyPaymentActions;
+    host: QueryState<PaymentStatus>;
+    hostSync: HostPaymentSync;
+  };
 }
 
-function RoleSections({ r, role, now, deadlinePending, orderBlocked, myOrder, hostOrders, onOpen, onUpdated, onStale }: SectionProps) {
+function RoleSections({ r, role, now, deadlinePending, orderBlocked, myOrder, hostOrders, onOpen, onUpdated, onStale, payment }: SectionProps) {
   const st = r.status;
 
   if (role === 'GUEST' || role === 'MEMBER') {
@@ -566,11 +643,25 @@ function RoleSections({ r, role, now, deadlinePending, orderBlocked, myOrder, ho
               <b>담당자가 대신 구매</b>
               <span>마감되면 담당자가 카페에서 모인 주문을 한 번에 사요.</span>
             </li>
-            <li>
-              <b>결과 확인 후 픽업</b>
-              <span>실제로 산 수량과 요청 금액을 확인하고 픽업 장소에서 받아요. 결제는 담당자와 직접 해요.</span>
-            </li>
+            {payment ? (
+              <>
+                <li>
+                  <b>구매 시작 전에 테스트 결제</b>
+                  <span>서버가 계산한 주문 금액을 미리 결제해요. 결제하지 않으면 구매 대상에서 제외되고, 결제한 주문은 바꿀 수 없어요.</span>
+                </li>
+                <li>
+                  <b>결과 확인 후 픽업</b>
+                  <span>실제로 산 금액이 결제 금액보다 적으면 차액을 환불해요. 음료를 받으면 직접 수령을 확인해요.</span>
+                </li>
+              </>
+            ) : (
+              <li>
+                <b>결과 확인 후 픽업</b>
+                <span>실제로 산 수량과 요청 금액을 확인하고 픽업 장소에서 받아요. 결제는 담당자와 직접 해요.</span>
+              </li>
+            )}
           </ol>
+          {payment && <TestPaymentBadge />}
         </Section>
         {role === 'GUEST' && st === 'OPEN' && (
           <Callout tone="info" icon="user" title="로그인하면 바로 주문할 수 있어요" action={<Button size="sm" variant="secondary" to="/signup">처음이면 가입하기</Button>}>
@@ -588,7 +679,13 @@ function RoleSections({ r, role, now, deadlinePending, orderBlocked, myOrder, ho
         {st === 'COMPLETED' && <CompletedBlock r={r} now={now} />}
         {(st === 'PURCHASE_CONFIRMED' || st === 'COMPLETED') && <PickupInfo r={r} now={now} />}
         <NoticeView r={r} now={now} />
-        <MyOrderSection query={myOrder} />
+        <MyOrderSection query={myOrder} actions={payment && st === 'OPEN' && payment.actions.canPay && (
+          <div className={s.orderActions}>
+            <Button variant="ghost" disabled={orderBlocked} onClick={() => onOpen('withdraw')}>철회</Button>
+          </div>
+        )} />
+        {payment && <MyPaymentSection r={r} payment={payment.mine} order={myOrder.data} actions={payment.actions} />}
+        {payment && <MyPickupSection r={r} payment={payment.mine} onStale={onStale} />}
         {(st === 'CLOSED' || st === 'PURCHASING') && (
           <Callout tone="muted" icon="clock" title="구매 결과는 확정 후에 보여요">
             담당자가 구매를 확정하면 실제로 산 수량, 사지 못한 이유, 요청 금액이 여기에 표시돼요.
@@ -616,6 +713,8 @@ function RoleSections({ r, role, now, deadlinePending, orderBlocked, myOrder, ho
         </> : <Button variant="secondary" icon="plus" disabled={orderBlocked || !r.cafe.active || r.remainingQuantity <= 0} onClick={() => onOpen('order')}>내 주문 담기</Button>}
       </div>} />
       <HostOrderSection query={hostOrders} maxQuantity={r.maxQuantity} />
+      {payment && <HostPaymentSection r={r} status={payment.host} sync={payment.hostSync}
+        settlement={(data) => <HostSettlementSummary data={data} />} />}
       {isActive(st) && (
         <Section title="모집 관리" tone="host">
           <div className={s.manage}>
@@ -775,6 +874,7 @@ function ActionSheets({
   onStale,
   onToast,
   hostSheet,
+  payment,
 }: {
   kind: ManagementSheet;
   onClose: () => void;
@@ -785,11 +885,15 @@ function ActionSheets({
   onToast: (message: string) => void;
   /** 담당자 구매 시트(확정 이후). 픽업 완료 문구에 쓴다 */
   hostSheet: PurchaseSheet | undefined;
+  /** 결제 필수 모집의 담당자 결제 현황(A6). 구매 시작·모집 취소 안내와 재동기화에 쓴다 */
+  payment?: { status: PaymentStatus | undefined; loading: boolean; sync: HostPaymentSync; reload: () => void };
 }) {
   const navigate = useNavigate();
   const [reason, setReason] = useState('');
   const [backHm, setBackHm] = useState(hmSeoul(r.expectedReturnAt));
   const [error, setError] = useState<string | null>(null);
+  /** 결제 확인 중·결제 취소 처리 중이라 서버가 막은 경우 "결제 상태 다시 확인"을 함께 보여 준다 */
+  const [paymentBlocked, setPaymentBlocked] = useState(false);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
 
@@ -808,6 +912,7 @@ function ActionSheets({
     inFlight.current = true;
     setBusy(true);
     setError(null);
+    setPaymentBlocked(false);
     try {
       const next = await action();
       if (next) onUpdated(next, message);
@@ -819,7 +924,13 @@ function ActionSheets({
       onClose();
       after?.();
     } catch (err) {
-      setError(errorMessage(err));
+      // 결제 관련 409·503은 다음 행동을 알려 주는 문구로 바꾼다. 그 밖의 코드는 서버 메시지 그대로다.
+      setError(paymentErrorMessage(err));
+      const code = err instanceof ApiError ? err.code : '';
+      if (payment && (code === 'PAYMENT_CONFIRMATION_IN_PROGRESS' || code === 'PAYMENT_REFUND_IN_PROGRESS' || code === 'NO_PAID_PARTICIPANTS')) {
+        setPaymentBlocked(code !== 'NO_PAID_PARTICIPANTS');
+        payment.reload();
+      }
       if (shouldReload(err)) onStale();
     } finally {
       inFlight.current = false;
@@ -858,6 +969,11 @@ function ActionSheets({
       body: (
         <div className={s.sheetStack}>
           <p className={s.sheetText}>취소한 모집은 다시 열 수 없어요. 참여자에게 취소 사유가 보여요.</p>
+          {payment && (
+            <p className={s.sheetText}>
+              결제를 마친 참여자에게는 남은 결제 금액 전체를 테스트 환불해요. 결제 승인을 확인 중인 참여자가 있으면 지금은 취소할 수 없어요. <TestPaymentBadge />
+            </p>
+          )}
           <Field
             label="취소 사유"
             multiline
@@ -917,9 +1033,14 @@ function ActionSheets({
     start: {
       title: '구매를 시작할까요?',
       body: (
-        <p className={s.sheetText}>
-          카페에 도착했다면 구매를 시작하세요. 시작한 뒤에는 구매 관리에서 실제로 산 수량과 요청 금액을 기록해요.
-        </p>
+        <div className={s.sheetStack}>
+          <p className={s.sheetText}>
+            카페에 도착했다면 구매를 시작하세요. 시작한 뒤에는 구매 관리에서 실제로 산 수량과 요청 금액을 기록해요.
+          </p>
+          {payment && (payment.status
+            ? <StartGuide data={payment.status} compact />
+            : <p className={s.sheetText} role="status">{payment.loading ? '참여자 결제 현황을 확인하고 있어요.' : '참여자 결제 현황을 불러오지 못했어요. 구매를 시작하면 서버가 결제 상태를 다시 확인해요.'}</p>)}
+        </div>
       ),
       cta: (
         <Button block size="lg" disabled={busy} aria-busy={busy}
@@ -955,7 +1076,12 @@ function ActionSheets({
       footer={
         <>
           {error && (
-            <Callout tone="danger" icon="alert">
+            <Callout tone="danger" icon="alert" action={paymentBlocked && payment ? (
+              <Button size="sm" variant="secondary" disabled={payment.sync.busy} aria-busy={payment.sync.busy}
+                onClick={() => void payment.sync.recheck().then(() => { setError(null); setPaymentBlocked(false); })}>
+                {payment.sync.busy ? '확인하는 중…' : '결제 상태 다시 확인'}
+              </Button>
+            ) : undefined}>
               {error}
             </Callout>
           )}
