@@ -7,7 +7,7 @@
  * - 담당자의 픽업 완료(모집 완료)와 참여자의 수령 확인은 별개다. 정산은 참여자 확인과 필요한 환불 완료가 모두 있어야 끝난다.
  * - 버튼은 요청 하나가 끝날 때까지 막고, 실패한 쓰기는 자동으로 다시 보내지 않는다.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError, isAccountChanged } from '../api/client';
 import {
   confirmPickupReceipt,
@@ -18,6 +18,7 @@ import {
   reportPickupIssue,
   type MyPayment,
   type PaymentStatus,
+  type PaymentStatusRow,
   type SettlementView,
 } from '../api/payments';
 import type { RecruitmentDetail } from '../api/recruitments';
@@ -236,7 +237,11 @@ function PickupGuide({ settle, status }: { settle: SettlementView; status: Recru
 }
 
 /** 담당자 모의 정산 요약(A6). 구매 확정 이후 결제 현황과 구매 관리 화면에 함께 쓴다 */
-export function HostSettlementSummary({ data }: { data: PaymentStatus }) {
+export function HostSettlementSummary({ data, rowAction }: {
+  data: PaymentStatus;
+  /** 정산 몫 행 끝에 붙일 행동(모집 상세의 거래 신고, Task 10-3). 없으면 표시만 한다 */
+  rowAction?: (row: PaymentStatusRow) => ReactNode;
+}) {
   const now = new Date();
   // 정산 몫은 구매 대상에게만 생기지만, 목록 구분과 무관하게 몫이 있는 행은 모두 보인다.
   const shares = [...data.participants, ...data.excludedParticipants].filter((row) => !row.host && row.settlementStatus !== null);
@@ -277,6 +282,7 @@ export function HostSettlementSummary({ data }: { data: PaymentStatus }) {
                       {settlementText({ status: row.settlementStatus, holdReason: row.holdReason })}
                     </StateTag>
                   )}
+                  {rowAction?.(row)}
                 </div>
               </li>
             ))}
