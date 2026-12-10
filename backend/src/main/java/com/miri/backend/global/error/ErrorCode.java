@@ -106,7 +106,12 @@ public enum ErrorCode {
 	PAYMENT_PROVIDER_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "이 결제를 처리한 결제 서비스를 지금 사용할 수 없습니다. 관리자에게 문의해 주세요."),
 
 	// Task 10-1 기여 포인트(feedback-improvement-design §6). 결제 필수 모집의 비담당 신규 참여에서만 발생한다.
-	INSUFFICIENT_CONTRIBUTION_POINTS(HttpStatus.CONFLICT, "기여 포인트가 부족해 새로 참여할 수 없습니다.");
+	INSUFFICIENT_CONTRIBUTION_POINTS(HttpStatus.CONFLICT, "기여 포인트가 부족해 새로 참여할 수 없습니다."),
+
+	// 일반 거래 신고(Task 10-3)
+	TRADE_NOT_FOUND(HttpStatus.NOT_FOUND, "신고할 수 있는 거래를 찾을 수 없습니다."),
+	TRADE_REPORT_NOT_ACTIONABLE(HttpStatus.CONFLICT, "지금은 이 거래를 신고할 수 없습니다."),
+	TRADE_REPORT_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 이 거래를 신고했습니다.");
 
 	private final HttpStatus status;
 

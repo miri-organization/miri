@@ -38,6 +38,7 @@ public record RecruitmentFixture(JdbcTemplate jdbcTemplate) {
 
 	/** FK가 RESTRICT이므로 정산·환불·결제, 주문, 참여, 모집, 카탈로그, 회원 순으로 지운다. */
 	public void deleteAll() {
+		jdbcTemplate.update("DELETE FROM trade_report");
 		// 원장은 자기 참조 FK(원본 예약)가 있어 나중 행부터 지운다.
 		jdbcTemplate.update("DELETE FROM point_ledger ORDER BY id DESC");
 		jdbcTemplate.update("DELETE FROM point_account");

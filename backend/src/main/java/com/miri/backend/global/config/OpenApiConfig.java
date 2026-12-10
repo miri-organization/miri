@@ -148,7 +148,8 @@ public class OpenApiConfig {
 						tag("영수증", "영수증 이미지 등록·교체·조회"), tag("결제", "결제 필수 모집의 토스페이먼츠 테스트 결제(실제 돈 이동 없음)"),
 						tag("내 활동", "작성하거나 참여한 모집 목록"),
 						tag("기여 포인트", "결제 필수 모집 참여 예약과 구매 담당자 적립(현금성 없음)"),
-						tag("픽업 실적", "수령 확인 기준 픽업 제공·수령 누적 횟수")))
+						tag("픽업 실적", "수령 확인 기준 픽업 제공·수령 누적 횟수"),
+						tag("거래 신고", "결제 거래 당사자 사이의 일반 신고 접수(심사·제재 없음)")))
 				.components(new Components()
 						.addSecuritySchemes(SESSION, new SecurityScheme().type(SecurityScheme.Type.APIKEY)
 								.in(SecurityScheme.In.COOKIE).name("JSESSIONID")
