@@ -303,7 +303,12 @@ class PaymentRefundAndPurchaseTests {
 				List.of(new PurchaseItemsRequest.Item(kimItem, 1, null)))), ErrorCode.PARTICIPATION_NOT_PAID);
 		sheet = purchaseService.applyAll(hostId, recruitmentId, new ApplyAllRequest(false));
 		assertThat(sheet.totalActualQuantity()).isEqualTo(3);
-		assertThat(sheet.blockers()).extracting(Enum::name).containsExactly("REQUESTED_AMOUNT_MISSING");
+		// 요청 금액은 자동 계산(실제 수량 × 스냅샷 가격)되므로 남은 확정 조건이 없다. 정상 구매면 결제 금액과 같다.
+		assertThat(sheet.blockers()).isEmpty();
+		assertThat(sheet.participants()).filteredOn(participant -> !participant.host()).allSatisfy(participant -> {
+			assertThat(participant.requestedAmount()).isEqualTo(participant.paidAmount());
+			assertThat(participant.amountManual()).isFalse();
+		});
 		assertThat(jdbcTemplate.queryForObject("SELECT actual_quantity FROM order_item WHERE id = ?", Integer.class,
 				kimItem)).isZero();
 	}
@@ -387,6 +392,40 @@ class PaymentRefundAndPurchaseTests {
 				.containsExactly("host", "lee", "park", "kim");
 		assertThat(status.excludedParticipants()).extracting(PaymentStatusResponse.Row::nickname)
 				.containsExactly("choi");
+	}
+
+	// 요청 금액을 입력하지 않아도 실제 수량 × 스냅샷 가격으로 자동 계산된 금액으로 확정한다. lee는 2잔(6,000원)을 결제했고
+	// 1잔만 샀으므로 자동 계산 3,000원이 정산 몫이 되고 차액 3,000원을 환불한다. park는 정상 구매라 환불이 없다.
+	@Test
+	void confirmsWithAutoCalculatedAmountsAndRefundsDifference() {
+		participationService.replaceMyOrder(leeId, recruitmentId,
+				new OrderRequest(List.of(new OrderRequest.Item(101L, List.of(), 2))));
+		var prepared = paymentService.prepare(leeId, recruitmentId);
+		assertThat(prepared.amount()).isEqualTo(6000);
+		paymentService.confirm(leeId, recruitmentId, prepared.orderId(), "tgen_" + leeId, prepared.amount());
+		pay(parkId);
+		startPurchase();
+		purchaseService.applyAll(hostId, recruitmentId, new ApplyAllRequest(false));
+		PurchaseSheetResponse sheet = purchaseService.recordItems(hostId, recruitmentId, new PurchaseItemsRequest(
+				List.of(new PurchaseItemsRequest.Item(orderItemId(leeId), 1, "품절"))));
+		assertThat(sheet.participants()).filteredOn(participant -> participant.nickname().equals("lee"))
+				.singleElement().satisfies(lee -> {
+					assertThat(lee.requestedAmount()).isEqualTo(3000);
+					assertThat(lee.paidAmount()).isEqualTo(6000);
+					assertThat(lee.amountManual()).isFalse();
+				});
+		assertThat(sheet.blockers()).isEmpty();
+
+		purchaseService.confirm(hostId, recruitmentId);
+
+		assertThat(cancelRows(leeId)).singleElement().satisfies(row -> assertThat(row)
+				.containsEntry("reason_type", "PURCHASE_ADJUSTMENT").containsEntry("amount", 3000)
+				.containsEntry("status", "DONE"));
+		assertThat(cancelRows(parkId)).isEmpty();
+		assertThat(settlement(leeId)).containsEntry("amount", 3000).containsEntry("status", "WAITING");
+		assertThat(settlement(parkId)).containsEntry("amount", 3000).containsEntry("status", "WAITING");
+		assertThat(jdbcTemplate.queryForObject("SELECT requested_amount FROM participation WHERE id = ?", Integer.class,
+				participationId(leeId))).isEqualTo(3000);
 	}
 
 	// 부분 취소 불가 결제는 PG를 부르지 않고 환불 실패로 기록하며 그 정산 몫을 보류한다(D7).

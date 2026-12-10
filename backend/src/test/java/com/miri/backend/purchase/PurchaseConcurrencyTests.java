@@ -219,37 +219,38 @@ class PurchaseConcurrencyTests {
 			assertThat(results).containsExactly(Optional.empty(), Optional.of(ErrorCode.AMOUNT_RECHECK_REQUIRED));
 			assertThat(status()).isEqualTo("PURCHASING");
 			assertThat(actual(leeItem)).isEqualTo(1);
-			assertThat(amountState(leeItem)).isEqualTo("6000/1");
+			assertThat(amountState(leeItem)).isEqualTo("5500/1");
 		}
 		else {
 			assertThat(results).containsExactly(Optional.of(ErrorCode.PURCHASE_NOT_IN_PROGRESS), Optional.empty());
 			assertThat(status()).isEqualTo("PURCHASE_CONFIRMED");
 			assertThat(actual(leeItem)).isEqualTo(2);
-			assertThat(amountState(leeItem)).isEqualTo("6000/0");
+			assertThat(amountState(leeItem)).isEqualTo("5500/0");
 		}
 	}
 
-	// 누락된 금액 저장이 먼저면 확정은 저장된 금액을 읽어 성공한다. 확정이 먼저면 금액 누락으로 409이고 금액 저장은 성공한다.
+	// 수동 금액 저장이 먼저면 확정은 저장된 수동 금액을 확정 금액으로 쓴다. 확정이 먼저면 자동 계산 금액(6000)이 확정되고
+	// 뒤늦은 금액 저장은 409다. 어느 순서든 확정 금액은 한쪽 결과만 반영한다.
 	@ParameterizedTest
 	@ValueSource(booleans = { true, false })
-	void rechecksConfirmationAfterAmountSave(boolean amountFirst) throws Exception {
+	void confirmsEitherSavedManualAmountOrAutoAmount(boolean amountFirst) throws Exception {
 		startPurchase();
 		purchaseService.applyAll(hostId, recruitmentId, new ApplyAllRequest(false));
-		purchaseService.saveAmounts(hostId, recruitmentId, amounts(participationOf(leeItem), 6000));
 
 		List<Optional<ErrorCode>> results = race(amountFirst,
-				() -> purchaseService.saveAmounts(hostId, recruitmentId, amounts(participationOf(parkItem), 6000)),
+				() -> purchaseService.saveAmounts(hostId, recruitmentId, amounts(participationOf(parkItem), 5000)),
 				() -> purchaseService.confirm(hostId, recruitmentId));
 
-		assertThat(results.get(0)).isEmpty();
-		assertThat(amountState(parkItem)).isEqualTo("6000/0");
+		assertThat(results.get(1)).isEmpty();
+		assertThat(status()).isEqualTo("PURCHASE_CONFIRMED");
+		assertThat(amountState(leeItem)).isEqualTo("6000/0");
 		if (amountFirst) {
-			assertThat(results.get(1)).isEmpty();
-			assertThat(status()).isEqualTo("PURCHASE_CONFIRMED");
+			assertThat(results.get(0)).isEmpty();
+			assertThat(amountState(parkItem)).isEqualTo("5000/0");
 		}
 		else {
-			assertThat(results.get(1)).contains(ErrorCode.REQUESTED_AMOUNT_MISSING);
-			assertThat(status()).isEqualTo("PURCHASING");
+			assertThat(results.get(0)).contains(ErrorCode.PURCHASE_NOT_IN_PROGRESS);
+			assertThat(amountState(parkItem)).isEqualTo("6000/0");
 		}
 	}
 
@@ -266,7 +267,7 @@ class PurchaseConcurrencyTests {
 		assertThat(results.get(1)).isEmpty();
 		assertThat(results.get(0)).isEqualTo(applyFirst ? Optional.empty() : Optional.of(ErrorCode.PURCHASE_NOT_IN_PROGRESS));
 		assertThat(status()).isEqualTo("PURCHASE_CONFIRMED");
-		assertThat(amountState(leeItem)).isEqualTo("6000/0");
+		assertThat(amountState(leeItem)).isEqualTo("5500/0");
 	}
 
 	// 수량 미확인 상태에서 금액을 먼저 입력했다면, 일괄 반영이 먼저일 때 수량이 바뀌어 재확인이 생긴다.
@@ -426,12 +427,13 @@ class PurchaseConcurrencyTests {
 		}
 	}
 
+	/** 모두 정상 구매로 기록하고 두 참여자의 요청 금액을 자동 계산 금액(6000)과 다른 수동 금액(5500)으로 고친 상태. */
 	private void readyToConfirm() {
 		startPurchase();
 		purchaseService.applyAll(hostId, recruitmentId, new ApplyAllRequest(false));
 		purchaseService.saveAmounts(hostId, recruitmentId,
-				new PurchaseAmountsRequest(List.of(new PurchaseAmountsRequest.Item(participationOf(leeItem), 6000),
-						new PurchaseAmountsRequest.Item(participationOf(parkItem), 6000))));
+				new PurchaseAmountsRequest(List.of(new PurchaseAmountsRequest.Item(participationOf(leeItem), 5500),
+						new PurchaseAmountsRequest.Item(participationOf(parkItem), 5500))));
 	}
 
 	private void startPurchase() {

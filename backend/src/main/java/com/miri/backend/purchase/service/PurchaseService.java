@@ -154,7 +154,8 @@ public class PurchaseService {
 
 	/**
 	 * 검증 순서: 요청 규칙(400) → 잠금·존재(404) → 담당자(403) → 논리 상태 PURCHASING(409) → 참여 소속(400)
-	 * → 담당자 본인·자동 0원 대상 아님(409). 한 줄이라도 거부되면 전체가 롤백된다.
+	 * → 담당자 본인·자동 0원 대상 아님(409) → (결제 필수, 수동 금액) 결제 금액 이하(409). 한 줄이라도 거부되면 전체가 롤백된다.
+	 * 금액이 null이면 수동 금액을 지우고 자동 계산 금액으로 되돌린다. 자동 계산 금액은 결제 금액을 넘지 않는다.
 	 */
 	@Transactional
 	public PurchaseSheetResponse saveAmounts(Long memberId, Long recruitmentId, PurchaseAmountsRequest request) {
@@ -173,16 +174,21 @@ public class PurchaseService {
 			if (PurchaseConditions.isHost(participation, memberId)) {
 				throw new BusinessException(ErrorCode.AMOUNT_NOT_EDITABLE);
 			}
+			Integer amount = line.requestedAmount();
+			if (amount == null) {
+				participation.resetRequestedAmount();
+				continue;
+			}
 			// 결제 필수 모집은 요청 금액이 결제 금액을 넘을 수 없다(D6). 초과분은 서비스 밖에서 협의한다.
-			purchasePaymentService.requireWithinPaid(payments, participation, line.requestedAmount());
-			participation.enterRequestedAmount(line.requestedAmount());
+			purchasePaymentService.requireWithinPaid(payments, participation, amount);
+			participation.enterRequestedAmount(amount);
 		}
 		return PurchaseSheetResponse.of(recruitment, participations, payments);
 	}
 
 	/**
-	 * 구매 시트와 같은 평가로 확정 조건을 고정 순서로 검사하고 첫 조건의 오류를 반환한다(G11). 통과하면 자동 0원 참여자의
-	 * 금액에 0을 저장하고 확정한다. 확정 후에는 구매 API와 주문 API가 상태 검사로 모든 변경을 막는다.
+	 * 구매 시트와 같은 평가로 확정 조건을 고정 순서로 검사하고 첫 조건의 오류를 반환한다(G11). 통과하면 비담당 참여자의 적용
+	 * 금액(수동 금액, 없으면 자동 계산 금액. 전량 미구매는 0)을 저장하고 확정한다. 확정 후에는 구매 API와 주문 API가 상태 검사로 모든 변경을 막는다.
 	 *
 	 * <p>결제 필수 모집은 확정 조건을 구매 대상만으로 평가하고, 상태를 바꾸기 전에 결제 공급자 일치를 확인한다(503). 같은 트랜잭션에서
 	 * 차액 환불과 정산 대기를 예약하고, 커밋한 뒤 트랜잭션 밖에서 환불을 실행한다. 환불 결과와 관계없이 확정은 유지된다.
@@ -198,7 +204,7 @@ public class PurchaseService {
 			}
 			purchasePaymentService.requireProviderForConfirm(payments);
 			participations.stream().filter(participation -> !PurchaseConditions.isHost(participation, memberId))
-					.forEach(Participation::settleAutoZeroAmount);
+					.forEach(Participation::settleRequestedAmount);
 			Instant now = now();
 			recruitment.confirmPurchase(now);
 			List<Long> refunds = purchasePaymentService.reserveOnConfirm(payments, participations, now);

@@ -45,7 +45,7 @@ public record PurchaseSheetResponse(Long recruitmentId, RecruitmentStatus status
 				.map(ExcludedParticipant::of).toList();
 		List<Participant> participants = participations.stream()
 				.map(participation -> Participant.of(participation, PurchaseConditions.isHost(participation, hostId),
-						payments.payment(participation.getMember().getId()).orElse(null)))
+						recruitment.isPurchaseConfirmed(), payments.payment(participation.getMember().getId()).orElse(null)))
 				.toList();
 		List<OrderItem> items = participations.stream().flatMap(participation -> participation.getItems().stream())
 				.toList();
@@ -64,24 +64,49 @@ public record PurchaseSheetResponse(Long recruitmentId, RecruitmentStatus status
 	}
 
 	/**
-	 * 자동 0원(전량 미구매 비담당 참여자)은 저장하지 않고 0으로 응답한다(보완 1). 담당자의 금액은 항상 null이다.
-	 * {@code referenceAmount}는 기록된 실제 수량 × 스냅샷 한 잔 가격의 합인 참고값이며 저장하지 않는다(G2, I6).
+	 * {@code requestedAmount}는 적용 금액이다. 구매 진행 중에는 수동 금액이 있으면 그 값, 없으면 자동 계산 금액
+	 * ({@code referenceAmount}와 같다)이고, 자동 계산 금액이 상한(1,000,000원)을 넘으면 null(직접 입력 필요)이다. 자동 0원
+	 * (전량 미구매 비담당 참여자)은 0이다(보완 1). 확정 이후에는 저장된 확정 금액이다. 담당자의 금액은 항상 null이다.
+	 * {@code amountManual}은 담당자가 자동 계산 금액 대신 직접 고친 금액인지다(확정 이후에는 확정 금액이 자동 계산 금액과 다른지).
+	 * {@code referenceAmount}는 기록된 실제 수량 × 스냅샷 한 잔 가격의 합(자동 계산 금액)이며 저장하지 않는다(I6).
 	 * {@code paidAmount}는 결제 필수 모집의 결제 금액으로 요청 금액의 상한이다(D6, 구매 진행 중에는 환불 예약이 없다).
 	 * {@code partialCancelable}이 false면 차액 환불을 할 수 없어 요청 금액이 결제 금액보다 작으면 정산이 보류된다(D7).
 	 * 결제가 없는 참여자(담당자, 결제 필수가 아닌 모집)는 둘 다 null이다.
 	 */
 	public record Participant(Long participationId, String nickname, boolean host, List<Item> items,
-			@Nullable Integer requestedAmount, boolean autoZeroAmount, boolean amountRecheckRequired,
-			long referenceAmount, @Nullable Integer paidAmount, @Nullable Boolean partialCancelable) {
+			@Nullable Integer requestedAmount, boolean autoZeroAmount, boolean amountManual,
+			boolean amountRecheckRequired, long referenceAmount, @Nullable Integer paidAmount,
+			@Nullable Boolean partialCancelable) {
 
-		static Participant of(Participation participation, boolean host, @Nullable Payment payment) {
+		static Participant of(Participation participation, boolean host, boolean confirmed, @Nullable Payment payment) {
 			boolean autoZero = !host && participation.isFullyUnpurchased();
+			long auto = participation.autoRequestedAmount();
+			Integer stored = participation.getRequestedAmount();
+			Integer requested;
+			boolean manual;
+			if (host) {
+				requested = null;
+				manual = false;
+			}
+			else if (confirmed) {
+				requested = stored;
+				manual = stored != null && stored != auto;
+			}
+			else if (autoZero) {
+				requested = 0;
+				manual = false;
+			}
+			else if (stored != null) {
+				requested = stored;
+				manual = true;
+			}
+			else {
+				requested = PurchaseConditions.needsManualAmount(participation) ? null : Math.toIntExact(auto);
+				manual = false;
+			}
 			return new Participant(participation.getId(), participation.getMember().getNickname(), host,
-					participation.getItems().stream().map(Item::from).toList(),
-					autoZero ? Integer.valueOf(0) : participation.getRequestedAmount(), autoZero,
-					participation.isAmountRecheckRequired(),
-					participation.getItems().stream().mapToLong(OrderItem::purchasedAmount).sum(),
-					payment == null ? null : payment.getAmount(),
+					participation.getItems().stream().map(Item::from).toList(), requested, autoZero, manual,
+					participation.isAmountRecheckRequired(), auto, payment == null ? null : payment.getAmount(),
 					payment == null ? null : payment.getPartialCancelable());
 		}
 
