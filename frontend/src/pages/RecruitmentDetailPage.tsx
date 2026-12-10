@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { ApiError, errorMessage, isAccountChanged } from '../api/client';
+import { fetchContributionPoints, POINTS_PER_ORDER } from '../api/contribution';
 import { fetchHostOrders, fetchMyOrder, replaceMyOrder, withdrawMyOrder, type HostOrders, type MyOrder, type OrderLineRequest } from '../api/orders';
 import { fetchMyPayment, fetchPaymentStatus, paymentErrorMessage, type MyPayment, type PaymentStatus } from '../api/payments';
 import { completePickup, fetchPurchaseSheet, startPurchase, type PurchaseSheet } from '../api/purchase';
@@ -9,6 +10,7 @@ import { MyPaymentSection, useMyPaymentActions, type MyPaymentActions } from '..
 import { PaymentRequiredFlag, TestPaymentBadge } from '../payment/PaymentParts';
 import { paymentStateLabel } from '../payment/labels';
 import { HostSettlementSummary, MyPickupSection } from '../payment/Settlement';
+import { orderPointGuide } from '../feedback/ContributionPoints';
 import type { PayReturnState } from './PaymentReturnPage';
 import {
   cancelRecruitment,
@@ -121,6 +123,12 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
   const orderLocked = participantPayment && myPayment.data?.orderLocked === true;
   // 결제 상태를 아직 모르면 주문 변경을 열지 않는다. 조회가 실패하면 서버의 잠금 검사에 맡긴다.
   const paymentUnknown = participantPayment && myPayment.data === undefined && !myPayment.error;
+  // ── 기여 포인트(Task 10-1). 결제 필수 모집에서 담당자가 아닌 회원의 새 참여에만 1P 예약을 안내한다 ──
+  // 철회하면 역할이 MEMBER로 바뀌어 조회가 다시 켜지므로 돌려받은 포인트가 반영된다. 포인트 미배포 서버(null)는 안내하지 않는다.
+  const pointsApply = memberCanRead && paymentRequired && r?.viewerRole === 'MEMBER';
+  const points = useApiQuery((signal) => fetchContributionPoints(signal), [id], { session, enabled: pointsApply, refetchOnVisible: true });
+  const pointGuide = orderPointGuide(pointsApply, points);
+  const pointsShort = pointGuide?.kind === 'ready' && pointGuide.short;
 
   const checkedDenial = useRef(false);
   const orderInFlight = useRef(false);
@@ -168,6 +176,8 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
     if (r?.viewerRole === 'HOST') hostOrders.reload();
     if (participantPayment) myPayment.reload();
     if (paymentRequired && r?.viewerRole === 'HOST') hostPayment.reload();
+    // 포인트 부족(409)·네트워크 오류 뒤에는 잔액도 다시 읽는다.
+    if (pointsApply) points.reload();
   };
 
   const openSheet = (kind: SheetKind) => {
@@ -187,6 +197,8 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
       throw new ApiError(0, 'ORDER_STATE_UNVERIFIED', '최신 모집과 주문 상태를 확인한 뒤 다시 시도해 주세요.');
     }
     orderInFlight.current = true;
+    // 새 참여가 포인트 적용 대상이면 서버가 1P를 예약한다(부족하면 409로 저장되지 않음).
+    const reserving = Boolean(items) && pointGuide?.kind === 'ready';
     try {
       let next: MyOrder | null = null;
       if (items) next = await replaceMyOrder(id, items);
@@ -196,7 +208,7 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
       query.reload();
       if (r.viewerRole === 'HOST') hostOrders.reload();
       openSheet(null);
-      showToast(items ? '주문을 저장했어요' : '주문을 철회했어요');
+      showToast(items ? (reserving ? `주문을 저장했어요. 기여 포인트 ${POINTS_PER_ORDER}P를 예약했어요` : '주문을 저장했어요') : '주문을 철회했어요');
     } catch (error) {
       if (viewMounted.current && session.isCurrent()) {
         if (shouldReload(error) || error instanceof ApiError && (error.isNetworkError || error.status >= 500)) refreshOrders();
@@ -228,7 +240,7 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
     <OrderSheet open={editable} cafe={(r ?? started.recruitment).cafe}
       order={myOrder.data === undefined ? started.order : myOrder.data}
       orderedQuantity={(r ?? started.recruitment).orderedQuantity} maxQuantity={(r ?? started.recruitment).maxQuantity}
-      blocked={orderBlocked} onClose={() => openSheet(null)} onWithdraw={() => openSheet('withdraw')} onSubmit={commitOrder} />
+      blocked={orderBlocked} pointGuide={pointGuide} onClose={() => openSheet(null)} onWithdraw={() => openSheet('withdraw')} onSubmit={commitOrder} />
   );
 
   if (!session || reconciling) return <>{editor}<AuthPending title="모집 상세" back="/" /></>;
@@ -314,7 +326,7 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
           <aside className={L.splitAside}>
             <SummaryPanel r={r} now={now} deadlinePending={deadlinePending} />
             <DetailActions r={r} role={role} full={full} deadlinePending={deadlinePending} orderBlocked={orderBlocked} onOpen={openSheet}
-              pickupReady={!hostSheet.loading}
+              pickupReady={!hostSheet.loading} pointsShort={pointsShort}
               pay={participantPayment ? { actions: payActions, payment: myPayment.data, expectedAmount: myOrder.data?.expectedAmount ?? null } : undefined} />
           </aside>
 
@@ -449,7 +461,7 @@ function SummaryPanel({ r, now, deadlinePending }: { r: RecruitmentDetail; now: 
 }
 
 // ── 핵심 행동 ─────────────────────────────────────
-function DetailActions({ r, role, full, deadlinePending, orderBlocked, onOpen, pickupReady, pay }: {
+function DetailActions({ r, role, full, deadlinePending, orderBlocked, onOpen, pickupReady, pointsShort, pay }: {
   r: RecruitmentDetail;
   role: Role;
   full: boolean;
@@ -458,6 +470,8 @@ function DetailActions({ r, role, full, deadlinePending, orderBlocked, onOpen, p
   onOpen: (k: SheetKind) => void;
   /** 픽업 완료 문구를 정할 구매 시트 조회가 끝났는지 */
   pickupReady: boolean;
+  /** 결제 필수 모집의 새 참여에 쓸 기여 포인트가 부족한지(Task 10-1) */
+  pointsShort?: boolean;
   /** 결제 필수 모집의 참여자 결제(Task 9). 없으면 기존 행동 그대로다 */
   pay?: { actions: MyPaymentActions; payment: MyPayment | null | undefined; expectedAmount: number | null };
 }) {
@@ -486,9 +500,10 @@ function DetailActions({ r, role, full, deadlinePending, orderBlocked, onOpen, p
           </Button>
         </ActionBar>
       );
-    const blocked = orderBlocked || full || !r.cafe.active;
+    const blocked = orderBlocked || full || !r.cafe.active || Boolean(pointsShort);
     return (
-      <ActionBar note={!r.cafe.active ? '판매가 중단된 카페라 새로 주문할 수 없어요.' : full ? '정원이 다 차서 새로 참여할 수 없어요.' : undefined}>
+      <ActionBar note={!r.cafe.active ? '판매가 중단된 카페라 새로 주문할 수 없어요.' : full ? '정원이 다 차서 새로 참여할 수 없어요.'
+        : pointsShort ? '사용할 수 있는 기여 포인트가 없어 새로 참여할 수 없어요. 내 정보에서 예약 포인트를 확인해 주세요.' : undefined}>
         <Button size="lg" block icon="plus" disabled={blocked} onClick={() => onOpen('order')}>
           주문 담기
         </Button>

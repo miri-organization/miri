@@ -9,6 +9,8 @@ import { CapacityMeter } from '../components/status';
 import { Button, Callout, IconButton, Stepper } from '../components/ui';
 import { won } from '../domain/format';
 import { evaluateOrder, orderItemKey, orderKey, type OrderDraftLine } from '../domain/orderDraft';
+import { INSUFFICIENT_POINTS_MESSAGE, isInsufficientPoints } from '../api/contribution';
+import { OrderPointNotice, type OrderPointGuide } from '../feedback/ContributionPoints';
 import s from './OrderSheet.module.css';
 
 type MenuChoice = CafeMenuSummary & { category: string };
@@ -16,7 +18,7 @@ const newLine = (key: number): OrderDraftLine => ({ key, menuId: null, menuName:
 const orderVersion = (order: MyOrder | null) => order?.items.map(({ orderItemId, quantity }) => `${orderItemId}:${quantity}`).join(',') ?? '';
 
 export function OrderSheet({
-  open, cafe, order, orderedQuantity, maxQuantity, blocked, onClose, onWithdraw, onSubmit,
+  open, cafe, order, orderedQuantity, maxQuantity, blocked, pointGuide, onClose, onWithdraw, onSubmit,
 }: {
   open: boolean;
   cafe: { cafeId: number; name: string; active: boolean };
@@ -24,6 +26,8 @@ export function OrderSheet({
   orderedQuantity: number;
   maxQuantity: number;
   blocked: boolean;
+  /** 결제 필수 모집의 새 참여에서만 넘긴다(기여 포인트 1P 예약 안내). 기존 주문 수정에는 보이지 않는다 */
+  pointGuide?: OrderPointGuide | null;
   onClose: () => void;
   onWithdraw: () => void;
   onSubmit: (items: OrderLineRequest[]) => Promise<void>;
@@ -46,12 +50,14 @@ export function OrderSheet({
   const allowed = maxQuantity - others;
   const left = allowed - evaluation.quantity;
   const withdrawing = original !== null && items.length === 0;
+  const points = original === null ? pointGuide ?? null : null;
+  const pointsShort = points?.kind === 'ready' && points.short;
   const update = (key: number, change: (line: OrderDraftLine) => OrderDraftLine) => {
     setItems((current) => current.map((line) => line.key === key ? change(line) : line));
   };
 
   const submit = async () => {
-    if (blocked || orderChanged || inFlight.current) return;
+    if (blocked || orderChanged || inFlight.current || (pointsShort && !withdrawing)) return;
     if (withdrawing) {
       onWithdraw();
       return;
@@ -84,15 +90,20 @@ export function OrderSheet({
             lead={<span className={left < 0 ? s.over : s.leftText}>{left < 0 ? `정원보다 ${-left}잔 많아요` : `담으면 ${left}잔 남아요`}</span>} />
           <div className={s.footCap}><span>예상 금액</span><strong>{evaluation.valid ? won(evaluation.amount) : '—'}</strong></div>
           {orderChanged && <Callout tone="warn" icon="alert">다른 곳에서 내 주문을 바꿨어요. 시트를 닫고 최신 주문을 다시 열어 주세요.</Callout>}
-          {Boolean(error) && <Callout tone="danger" icon="alert" title="주문을 저장하지 못했어요">{errorMessage(error)}</Callout>}
+          {Boolean(error) && !(pointsShort && isInsufficientPoints(error)) && (
+            <Callout tone="danger" icon="alert" title="주문을 저장하지 못했어요">
+              {isInsufficientPoints(error) ? INSUFFICIENT_POINTS_MESSAGE : errorMessage(error)}
+            </Callout>
+          )}
           <Button block size="lg" variant={withdrawing ? 'danger' : 'primary'} aria-busy={busy}
-            disabled={blocked || busy || orderChanged || (!withdrawing && (!evaluation.valid || items.length === 0 || left < 0))}
+            disabled={blocked || busy || orderChanged || (!withdrawing && (pointsShort || !evaluation.valid || items.length === 0 || left < 0))}
             onClick={() => void submit()}>
             {busy ? '저장하는 중…' : withdrawing ? '주문 철회' : original ? `주문 수정 저장 (${evaluation.quantity}잔)` : `주문 담기 (${evaluation.quantity}잔)`}
           </Button>
         </div>
       }>
       <p className={s.capNote}><Icon name="info" size={16} /><span>전체 정원 {maxQuantity}잔 중 다른 참여자가 {others}잔을 담았어요. 내 주문은 최대 <b>{allowed}잔</b>까지 담을 수 있어요.</span></p>
+      {points && <OrderPointNotice guide={points} />}
       {!cafe.active && <Callout tone="warn" title="카페의 판매가 중단됐어요">기존 조합의 수량을 유지하거나 줄일 수 있어요.</Callout>}
       {catalog.loading && <p role="status">메뉴를 불러오고 있어요.</p>}
       {Boolean(catalog.error) && <Callout tone="warn" title="메뉴 목록을 불러오지 못했어요" action={<Button size="sm" onClick={catalog.reload}>목록 다시 조회</Button>}>{errorMessage(catalog.error)}</Callout>}
