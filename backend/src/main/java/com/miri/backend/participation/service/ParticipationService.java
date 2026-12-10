@@ -60,12 +60,14 @@ public class ParticipationService {
 	 * 실패하면 예약도 롤백된다. 포인트 계정이 아직 없으면 이 트랜잭션을 롤백하고 계정을 만든 뒤 다시 실행한다.
 	 */
 	public MyOrderResponse replaceMyOrder(Long memberId, Long recruitmentId, OrderRequest request) {
-		List<OrderLine> lines = request.toLines();
-		OrderRequestPolicy.validate(lines);
-		return contributionPointService.executeWithAccounts(status -> replaceInTransaction(memberId, recruitmentId, lines));
+		return contributionPointService.executeWithAccounts(status -> replaceInTransaction(memberId, recruitmentId, request));
 	}
 
-	private MyOrderResponse replaceInTransaction(Long memberId, Long recruitmentId, List<OrderLine> lines) {
+	private MyOrderResponse replaceInTransaction(Long memberId, Long recruitmentId, OrderRequest request) {
+		// 입력 변환과 검증도 트랜잭션 콜백 안에서 한다. 바깥 트랜잭션에 합류했을 때 잘못된 입력이면 기존 @Transactional처럼
+		// 그 트랜잭션을 롤백 전용으로 표시한다. DB를 쓰지 않으므로 모집글 행 잠금은 여전히 트랜잭션의 첫 DB 동작이다.
+		List<OrderLine> lines = request.toLines();
+		OrderRequestPolicy.validate(lines);
 		Recruitment recruitment = lock(recruitmentId);
 		recruitment.requireOpen(now());
 		// 결제 필수 모집에서 결제·승인·취소 처리 중이면 주문을 바꿀 수 없다(결제 정책 3장, D5).

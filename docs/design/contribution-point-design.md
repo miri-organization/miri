@@ -42,7 +42,7 @@
 | `PurchaseService.confirm` | 환불·정산 예약 직후 | `returnWithoutSettlement` (비담당 요청 금액 0원) |
 | `PaymentService.confirmPickup`(A7) | `settlement.confirmReceipt(now)` 직후 | `captureOnReceipt` 확정 + 담당자 적립, 만료면 반환만 |
 
-`replaceMyOrder`와 A7은 `ContributionPointService.executeWithAccounts`로 트랜잭션을 연다(`replaceMyOrder`는 `@Transactional`에서 바꿨다). 필요한 계정이 없을 때 롤백 후 다시 실행하기 위해서다(3.3). 철회·모집 취소·구매 단계는 예약이 있을 때만 포인트를 쓰고, 예약이 있으면 계정이 반드시 있으므로 기존 `@Transactional`을 유지한다. A8, 담당자 모집 완료, 중복 A7은 포인트를 바꾸지 않는다.
+`replaceMyOrder`와 A7은 `ContributionPointService.executeWithAccounts`로 트랜잭션을 연다(`replaceMyOrder`는 `@Transactional`에서 바꿨다). 필요한 계정이 없을 때 롤백 후 다시 실행하기 위해서다(3.3). 주문 입력 변환과 요청 규칙 검증도 콜백 안(모집글 잠금 전)에서 한다. 바깥 트랜잭션에 합류해 호출했을 때 잘못된 입력이면 기존 `@Transactional`처럼 그 트랜잭션을 롤백 전용으로 만들기 위해서다(독립 검증 P2). 철회·모집 취소·구매 단계는 예약이 있을 때만 포인트를 쓰고, 예약이 있으면 계정이 반드시 있으므로 기존 `@Transactional`을 유지한다. A8, 담당자 모집 완료, 중복 A7은 포인트를 바꾸지 않는다.
 
 ## 3. 트랜잭션과 잠금
 
