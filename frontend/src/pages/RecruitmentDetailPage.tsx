@@ -14,6 +14,7 @@ import { HostSettlementSummary, MyPickupSection } from '../payment/Settlement';
 import { orderPointGuide } from '../feedback/ContributionPoints';
 import { HostPickupSummary } from '../feedback/PickupStats';
 import { ParticipantTradeReport, TradeReportButton } from '../feedback/TradeReport';
+import { NOTICE_EDITOR_ID, PickupBoard } from '../feedback/PickupBoard';
 import type { PayReturnState } from './PaymentReturnPage';
 import {
   cancelRecruitment,
@@ -319,6 +320,11 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
               <div className={s.runCard}>
                 <StepProgress status={status} cancelledFrom={cancelledFrom} caption={runCaption(r, role, now)} />
               </div>
+            )}
+            {/* 픽업 장소·예상 복귀·관계자 공지(Task 10-4). 공지를 받을 수 있는 담당자·참여자에게만 */}
+            {!deadlinePending && (role === 'HOST' || role === 'PARTICIPANT') && (
+              <PickupBoard r={r} now={now} editable={role === 'HOST' && isActive(status)}
+                refreshing={query.loading} onRefresh={refreshOrders} onChangeReturn={() => openSheet('return')} />
             )}
             {!deadlinePending && (Boolean(query.error) || orderInconsistent) && (
               <Callout tone="warn" icon="alert" title="최신 모집과 주문 상태를 확인해 주세요"
@@ -700,8 +706,6 @@ function RoleSections({ r, role, now, deadlinePending, orderBlocked, myOrder, ho
       <>
         {st === 'CANCELLED' && <CancelBlock r={r} now={now} />}
         {st === 'COMPLETED' && <CompletedBlock r={r} now={now} />}
-        {(st === 'PURCHASE_CONFIRMED' || st === 'COMPLETED') && <PickupInfo r={r} now={now} />}
-        <NoticeView r={r} now={now} />
         <MyOrderSection query={myOrder} actions={payment && st === 'OPEN' && payment.actions.canPay && (
           <div className={s.orderActions}>
             <Button variant="ghost" disabled={orderBlocked} onClick={() => onOpen('withdraw')}>철회</Button>
@@ -729,7 +733,7 @@ function RoleSections({ r, role, now, deadlinePending, orderBlocked, myOrder, ho
           구매 관리에서 실제로 산 수량을 기록하고 참여자별 요청 금액을 입력하세요.
         </Callout>
       )}
-      {isActive(st) ? <NoticeEditor key={r.notice?.updatedAt ?? 'none'} r={r} now={now} onUpdated={onUpdated} onStale={onStale} /> : <NoticeView r={r} now={now} />}
+      {isActive(st) && <NoticeEditor key={r.notice?.updatedAt ?? 'none'} r={r} now={now} onUpdated={onUpdated} onStale={onStale} />}
       <MyOrderSection query={myOrder} actions={st === 'OPEN' && <div className={s.orderActions}>
         {myOrder.data ? <>
           <Button variant="secondary" icon="edit" disabled={orderBlocked} onClick={() => onOpen('order')}>내 주문 수정</Button>
@@ -766,22 +770,6 @@ function RoleSections({ r, role, now, deadlinePending, orderBlocked, myOrder, ho
   );
 }
 
-/** 공지 보기(참여자, 종료된 모집의 담당자) */
-function NoticeView({ r, now }: { r: RecruitmentDetail; now: Date }) {
-  return (
-    <Section title="담당자 공지" tone="private" aside={r.notice ? <span className={s.stamp}>{whenSeoul(r.notice.updatedAt, now)} 수정</span> : undefined}>
-      {r.notice ? (
-        <p className={s.notice}>
-          <Icon name="megaphone" size={18} />
-          {r.notice.body}
-        </p>
-      ) : (
-        <p className={s.muted}>아직 등록된 공지가 없어요.</p>
-      )}
-    </Section>
-  );
-}
-
 const NOTICE_MAX = 500;
 
 /** 담당자 공지 등록·수정(종료 전). 교체 방식이며 삭제는 없다 */
@@ -811,7 +799,7 @@ function NoticeEditor({ r, now, onUpdated, onStale }: { r: RecruitmentDetail; no
   };
 
   return (
-    <Section title="담당자 공지" tone="host" aside={r.notice ? <span className={s.stamp}>{whenSeoul(r.notice.updatedAt, now)} 수정</span> : undefined}>
+    <Section id={NOTICE_EDITOR_ID} title="담당자 공지" tone="host" aside={r.notice ? <span className={s.stamp}>{whenSeoul(r.notice.updatedAt, now)} 수정</span> : undefined}>
       <div className={s.noticeEdit}>
         <Field
           label="참여자에게 보이는 공지"
@@ -838,23 +826,6 @@ function NoticeEditor({ r, now, onUpdated, onStale }: { r: RecruitmentDetail; no
 function shouldReload(err: unknown) {
   if (isAccountChanged(err)) return true;
   return err instanceof ApiError && (err.status === 409 || err.status === 403 || err.status === 404);
-}
-
-function PickupInfo({ r, now }: { r: RecruitmentDetail; now: Date }) {
-  return (
-    <Section title="픽업 정보" tone="private">
-      <InfoRow icon="pin" label="장소">
-        {r.pickupPlace}
-      </InfoRow>
-      <InfoRow icon="clock" label="복귀 예정">
-        {whenSeoul(r.expectedReturnAt, now)}
-      </InfoRow>
-      <InfoRow icon="user" label="담당자">
-        {r.hostNickname}
-      </InfoRow>
-      <p className={s.pickupHint}>픽업할 때 닉네임과 주문 내역으로 서로 확인해요.</p>
-    </Section>
-  );
 }
 
 function CancelBlock({ r, now }: { r: RecruitmentDetail; now: Date }) {
@@ -975,6 +946,11 @@ function ActionSheets({
     : backAt.getTime() > returnLimit.getTime()
       ? `${whenSeoul(returnLimit, now)}까지만 정할 수 있어요`
       : undefined;
+  // 늦어질 때 빠르게 고르는 값(Task 10-4): 지금 예정 시각(이미 지났으면 지금 또는 마감)에서 10·20·30분 뒤. 허용 범위 안의 값만 보인다.
+  const quickBase = Math.max(Date.parse(r.expectedReturnAt), returnAfter.getTime());
+  const quickTimes = [10, 20, 30]
+    .map((minutes) => ({ minutes, hm: hmSeoul(new Date(quickBase + minutes * 60_000)) }))
+    .filter(({ hm }) => nextOccurrence(hm, returnAfter).getTime() <= returnLimit.getTime());
   const reasonLen = [...reason.trim()].length;
 
   const content: Record<Exclude<ManagementSheet, null>, { title: string; body: ReactNode; cta: ReactNode }> = {
@@ -1034,7 +1010,17 @@ function ActionSheets({
             {open
               ? '마감 시각 이후, 마감부터 24시간 안으로 정할 수 있어요.'
               : '지금 이후, 마감부터 24시간 안으로 정할 수 있어요. 늦어지는 이유는 공지로 알려 주세요.'}
+            {' '}지금은 {whenSeoul(r.expectedReturnAt, now)} 도착 예정이에요.
           </p>
+          {quickTimes.length > 0 && (
+            <div className={s.quickTimes} role="group" aria-label="빠른 선택">
+              {quickTimes.map(({ minutes, hm }) => (
+                <Button key={minutes} size="sm" variant={backHm === hm ? 'primary' : 'secondary'} aria-pressed={backHm === hm} onClick={() => setBackHm(hm)}>
+                  +{minutes}분 · {hm}
+                </Button>
+              ))}
+            </div>
+          )}
           <Field
             label="예상 복귀"
             type="time"

@@ -170,3 +170,113 @@
   font-size: var(--fs-13);
   color: var(--feedback-danger);
 }
+
+/* ── 픽업 정보 보드(상세 머리) ─────────────────────────── */
+.board {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border-radius: var(--r-card);
+  background: var(--bg-surface);
+  box-shadow: inset 0 0 0 1px var(--border-default), var(--shadow-card);
+}
+.boardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+.boardHead h2 {
+  font-size: var(--fs-16);
+  font-weight: var(--fw-bold);
+}
+.boardRows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+.boardRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  padding: var(--sp-2) 0;
+}
+.boardRow + .boardRow {
+  border-top: 1px solid var(--border-default);
+}
+.boardRow dt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 92px;
+  flex-shrink: 0;
+  font-size: var(--fs-14);
+  color: var(--text-secondary);
+}
+.boardRow dt svg {
+  color: var(--text-tertiary);
+}
+.boardRow dd {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--sp-2);
+  min-width: 0;
+  margin: 0;
+}
+.boardRow strong {
+  font-size: var(--fs-17);
+  font-weight: var(--fw-bold);
+  overflow-wrap: anywhere;
+}
+.boardMeta {
+  font-size: var(--fs-14);
+  color: var(--text-secondary);
+}
+.boardLate {
+  font-size: var(--fs-14);
+  font-weight: var(--fw-semibold);
+  color: var(--attention-fg);
+}
+.boardNotice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-radius: var(--r-control);
+  background: var(--bg-subtle);
+}
+.boardNoticeHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--sp-2);
+  font-size: var(--fs-14);
+}
+.boardNoticeHead svg {
+  color: var(--action-primary);
+}
+.boardStamp {
+  font-size: var(--fs-13);
+  color: var(--text-tertiary);
+}
+.boardNoticeAction {
+  margin-left: auto;
+}
+.boardNoticeBody {
+  font-size: var(--fs-16);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.boardEmpty {
+  font-size: var(--fs-14);
+  color: var(--text-tertiary);
+}
+.boardHint {
+  font-size: var(--fs-13);
+  color: var(--text-tertiary);
+}
