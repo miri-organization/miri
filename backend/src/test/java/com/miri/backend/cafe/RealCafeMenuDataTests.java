@@ -100,7 +100,7 @@ class RealCafeMenuDataTests {
 	void loadsApprovedDataAfterFlywayMigrations() throws Exception {
 		assertThat(jdbcTemplate.queryForList(
 				"SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank", String.class))
-				.containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
+				.containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "12", "13");
 
 		assertSucceeded(RealCafeMenuData.run(mysql, INITIAL_LOAD));
 
