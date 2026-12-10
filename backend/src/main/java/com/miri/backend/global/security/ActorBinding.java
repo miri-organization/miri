@@ -36,7 +36,8 @@ public class ActorBinding implements WebMvcConfigurer {
 	/** MVC 매핑과 OpenAPI에서 같은 경로 정책을 사용한다. */
 	public static boolean applies(String method, String path) {
 		return path.startsWith(RECRUITMENTS + "/") || (path.equals(RECRUITMENTS) && method.equals("POST"))
-				|| ((path.equals("/api/members/me/recruitments") || path.equals("/api/members/me/contribution-points"))
+				|| ((path.equals("/api/members/me/recruitments") || path.equals("/api/members/me/contribution-points")
+						|| path.equals("/api/members/me/pickup-stats"))
 						&& (method.equals("GET") || method.equals("HEAD")))
 				|| (path.equals("/api/members/me/nickname") && method.equals("PATCH"));
 	}

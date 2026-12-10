@@ -64,7 +64,7 @@ class OpenApiDocsTests {
 	private static final String PAYMENT_PATH = "/api/recruitments/{recruitmentId}/payments";
 
 	private static final Set<String> TAGS = Set.of("인증", "회원", "카페·메뉴", "모집", "참여·주문", "구매", "영수증", "결제", "내 활동",
-			"기여 포인트");
+			"기여 포인트", "픽업 실적");
 
 	/** 컨트롤러가 없고 Spring Security 필터가 처리하는 API. */
 	private static final Set<String> FILTER_OPERATIONS = Set.of("POST /api/auth/login", "POST /api/auth/logout");
@@ -88,7 +88,8 @@ class OpenApiDocsTests {
 			"POST /api/recruitments/{recruitmentId}/participations/me/pickup-confirmation",
 			"POST /api/recruitments/{recruitmentId}/participations/me/pickup-issue",
 			"GET /api/members/me/recruitments", "PATCH /api/members/me/nickname",
-			"GET /api/members/me/contribution-points");
+			"GET /api/members/me/contribution-points", "GET /api/members/me/pickup-stats",
+			"GET /api/recruitments/{recruitmentId}/pickup-stats/host");
 
 	@Autowired
 	private WebApplicationContext webApplicationContext;
@@ -159,7 +160,7 @@ class OpenApiDocsTests {
 		List<String> tagOrder = new ArrayList<>();
 		spec.get("tags").forEach(tag -> tagOrder.add(tag.get("name").asString()));
 		assertThat(tagOrder).containsExactly("인증", "회원", "카페·메뉴", "모집", "참여·주문", "구매", "영수증", "결제", "내 활동",
-				"기여 포인트");
+				"기여 포인트", "픽업 실적");
 
 		operations().forEach((name, operation) -> {
 			assertThat(operation.get("tags")).as(name).hasSize(1);

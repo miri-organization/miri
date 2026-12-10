@@ -22,15 +22,15 @@ import com.miri.backend.recruitment.dto.RecruitmentRequest;
 import com.miri.backend.recruitment.service.RecruitmentService;
 
 /**
- * 기여 포인트 테스트의 공통 흐름과 원장 조회. 메뉴 101(크로플, 3,000원)만 쓴다. 결제 키는 회원·모집별로 다르다(PG 결제 키 유일).
+ * 기여 포인트·픽업 실적·거래 신고 테스트의 공통 흐름과 원장 조회. 메뉴 101(크로플, 3,000원)만 쓴다. 결제 키는 회원·모집별로 다르다(PG 결제 키 유일).
  */
-record PointScenario(JdbcTemplate jdbcTemplate, SharedClock clock, RecruitmentService recruitmentService,
+public record PointScenario(JdbcTemplate jdbcTemplate, SharedClock clock, RecruitmentService recruitmentService,
 		ParticipationService participationService, PaymentService paymentService, PurchaseService purchaseService) {
 
-	static final int PRICE = 3000;
+	public static final int PRICE = 3000;
 
 	/** 지금부터 30분 뒤 마감하는 결제 필수 모집(테스트는 결제 활성화 설정이다). */
-	long recruitment(long hostId) {
+	public long recruitment(long hostId) {
 		OffsetDateTime deadline = OffsetDateTime.ofInstant(clock.instant().plus(Duration.ofMinutes(30)),
 				ZoneOffset.ofHours(9));
 		return recruitmentService.create(hostId, new RecruitmentRequest("결제 모집", 1L, "장소", deadline,
@@ -38,31 +38,31 @@ record PointScenario(JdbcTemplate jdbcTemplate, SharedClock clock, RecruitmentSe
 	}
 
 	/** 결제 필수가 아닌 모집. 결제 비활성 시절 모집과 같다. */
-	long freeRecruitment(long hostId) {
+	public long freeRecruitment(long hostId) {
 		long id = recruitment(hostId);
 		jdbcTemplate.update("UPDATE recruitment SET payment_required = FALSE WHERE id = ?", id);
 		return id;
 	}
 
-	void order(long memberId, long recruitmentId) {
+	public void order(long memberId, long recruitmentId) {
 		order(memberId, recruitmentId, 1);
 	}
 
-	void order(long memberId, long recruitmentId, int quantity) {
+	public void order(long memberId, long recruitmentId, int quantity) {
 		participationService.replaceMyOrder(memberId, recruitmentId,
 				new OrderRequest(List.of(new OrderRequest.Item(101L, List.of(), quantity))));
 	}
 
-	static String paymentKey(long memberId, long recruitmentId) {
+	public static String paymentKey(long memberId, long recruitmentId) {
 		return "tgen_" + memberId + "_" + recruitmentId;
 	}
 
-	void pay(long memberId, long recruitmentId) {
+	public void pay(long memberId, long recruitmentId) {
 		pay(memberId, recruitmentId, paymentKey(memberId, recruitmentId));
 	}
 
 	/** 같은 참여자가 결제를 취소하고 다시 결제할 때는 다른 결제 키를 쓴다. */
-	void pay(long memberId, long recruitmentId, String paymentKey) {
+	public void pay(long memberId, long recruitmentId, String paymentKey) {
 		int amount = jdbcTemplate.queryForObject("""
 				SELECT SUM(i.unit_price * i.quantity) FROM order_item i JOIN participation p ON p.id = i.participation_id
 				WHERE p.recruitment_id = ? AND p.member_id = ?""", Integer.class, recruitmentId, memberId);
@@ -70,7 +70,7 @@ record PointScenario(JdbcTemplate jdbcTemplate, SharedClock clock, RecruitmentSe
 		paymentService.confirm(memberId, recruitmentId, orderId, paymentKey, amount);
 	}
 
-	void startPurchase(long hostId, long recruitmentId) {
+	public void startPurchase(long hostId, long recruitmentId) {
 		recruitmentService.close(hostId, recruitmentId);
 		purchaseService.start(hostId, recruitmentId);
 	}
@@ -79,7 +79,7 @@ record PointScenario(JdbcTemplate jdbcTemplate, SharedClock clock, RecruitmentSe
 	 * 구매 시작부터 확정까지. 금액이 {@code null}이면 전량 미구매, 0이면 전량 구매 후 0원, 양수면 전량 구매 후 그 금액이다. 목록에 없는
 	 * 구매 대상은 정상 구매(일괄 반영)와 자동 금액 규칙을 따른다.
 	 */
-	void confirmPurchase(long hostId, long recruitmentId, Map<Long, Integer> amounts) {
+	public void confirmPurchase(long hostId, long recruitmentId, Map<Long, Integer> amounts) {
 		startPurchase(hostId, recruitmentId);
 		purchaseService.applyAll(hostId, recruitmentId, new ApplyAllRequest(false));
 		amounts.forEach((member, amount) -> {
@@ -95,25 +95,25 @@ record PointScenario(JdbcTemplate jdbcTemplate, SharedClock clock, RecruitmentSe
 		purchaseService.confirm(hostId, recruitmentId);
 	}
 
-	long participationId(long memberId, long recruitmentId) {
+	public long participationId(long memberId, long recruitmentId) {
 		return jdbcTemplate.queryForObject("SELECT id FROM participation WHERE recruitment_id = ? AND member_id = ?",
 				Long.class, recruitmentId, memberId);
 	}
 
-	long orderItemId(long memberId, long recruitmentId) {
+	public long orderItemId(long memberId, long recruitmentId) {
 		return jdbcTemplate.queryForObject("SELECT id FROM order_item WHERE participation_id = ?", Long.class,
 				participationId(memberId, recruitmentId));
 	}
 
 	/** 회원의 원장 종류(사유) 목록, 기록 순. 예: {@code [WELCOME, RESERVE, RETURN:WITHDRAWN]}. */
-	List<String> ledger(long memberId) {
+	public List<String> ledger(long memberId) {
 		return jdbcTemplate.queryForList("""
 				SELECT CASE WHEN reason IS NULL THEN kind ELSE CONCAT(kind, ':', reason) END
 				FROM point_ledger WHERE account_member_id = ? ORDER BY id""", String.class, memberId);
 	}
 
 	/** 모집의 예약에 대한 종료 행(종류:사유). 예약이 없거나 열려 있으면 빈 목록이다. */
-	List<String> resolutions(long memberId, long recruitmentId) {
+	public List<String> resolutions(long memberId, long recruitmentId) {
 		return jdbcTemplate.queryForList("""
 				SELECT CASE WHEN x.reason IS NULL THEN x.kind ELSE CONCAT(x.kind, ':', x.reason) END
 				FROM point_ledger x JOIN point_ledger r ON r.id = x.source_reserve_id
@@ -121,17 +121,17 @@ record PointScenario(JdbcTemplate jdbcTemplate, SharedClock clock, RecruitmentSe
 				ORDER BY x.id""", String.class, memberId, recruitmentId);
 	}
 
-	long storedBalance(long memberId) {
+	public long storedBalance(long memberId) {
 		return jdbcTemplate.queryForObject("SELECT available_points FROM point_account WHERE member_id = ?",
 				Long.class, memberId);
 	}
 
-	int count(String table) {
+	public int count(String table) {
 		return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class);
 	}
 
 	/** 포인트 테이블 전체 내용. 조회 API가 아무것도 바꾸지 않는지 비교한다. */
-	List<Map<String, Object>> pointRows() {
+	public List<Map<String, Object>> pointRows() {
 		List<Map<String, Object>> rows = new java.util.ArrayList<>(
 				jdbcTemplate.queryForList("SELECT * FROM point_account ORDER BY member_id"));
 		rows.addAll(jdbcTemplate.queryForList("SELECT * FROM point_ledger ORDER BY id"));
@@ -147,7 +147,7 @@ record PointScenario(JdbcTemplate jdbcTemplate, SharedClock clock, RecruitmentSe
 	 * <li>저장 잔액 합계 + 미종결 예약 수 = 초기 지급 합계(확정 −1과 적립 +1이 상쇄)</li>
 	 * </ul>
 	 */
-	void assertLedgerInvariants() {
+	public void assertLedgerInvariants() {
 		assertThat(jdbcTemplate.queryForList("""
 				SELECT a.member_id FROM point_account a
 				WHERE a.available_points <> (SELECT COALESCE(SUM(l.delta), 0) FROM point_ledger l
