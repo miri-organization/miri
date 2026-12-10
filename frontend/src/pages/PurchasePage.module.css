@@ -702,3 +702,17 @@
   font-size: var(--fs-20);
   color: var(--text-primary);
 }
+
+/* 요청 금액: 직접 고친 금액을 자동 계산으로 되돌리기 */
+.amountReset {
+  margin-left: var(--sp-2);
+  padding: 0;
+  font-size: var(--fs-13);
+  font-weight: var(--fw-semibold);
+  color: var(--text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.amountReset:disabled {
+  opacity: 0.5;
+}
