@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'rea
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { ApiError, errorMessage, isAccountChanged } from '../api/client';
 import { fetchContributionPoints, POINTS_PER_ORDER } from '../api/contribution';
+import { fetchHostPickupStats } from '../api/pickupStats';
 import { fetchHostOrders, fetchMyOrder, replaceMyOrder, withdrawMyOrder, type HostOrders, type MyOrder, type OrderLineRequest } from '../api/orders';
 import { fetchMyPayment, fetchPaymentStatus, paymentErrorMessage, type MyPayment, type PaymentStatus } from '../api/payments';
 import { completePickup, fetchPurchaseSheet, startPurchase, type PurchaseSheet } from '../api/purchase';
@@ -11,6 +12,7 @@ import { PaymentRequiredFlag, TestPaymentBadge } from '../payment/PaymentParts';
 import { paymentStateLabel } from '../payment/labels';
 import { HostSettlementSummary, MyPickupSection } from '../payment/Settlement';
 import { orderPointGuide } from '../feedback/ContributionPoints';
+import { HostPickupSummary } from '../feedback/PickupStats';
 import type { PayReturnState } from './PaymentReturnPage';
 import {
   cancelRecruitment,
@@ -129,6 +131,8 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
   const points = useApiQuery((signal) => fetchContributionPoints(signal), [id], { session, enabled: pointsApply, refetchOnVisible: true });
   const pointGuide = orderPointGuide(pointsApply, points);
   const pointsShort = pointGuide?.kind === 'ready' && pointGuide.short;
+  // ── 담당자 픽업 실적(Task 10-2). 로그인 회원에게만 조회한다(게스트는 호출하지 않음) ──
+  const hostStats = useApiQuery((signal) => fetchHostPickupStats(id, signal), [id], { session, enabled: memberCanRead, refetchOnVisible: true });
 
   const checkedDenial = useRef(false);
   const orderInFlight = useRef(false);
@@ -300,6 +304,7 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
                 <span className={s.sep} aria-hidden />
                 {whenSeoul(r.createdAt, now)} 작성
               </p>
+              <HostPickupSummary query={hostStats} />
             </header>
             {deadlinePending ? (
               <Callout tone="warn" icon="clock" title="마감 상태를 확인해 주세요" action={
@@ -334,7 +339,7 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
           <div className={L.splitBody}>
             <RoleSections r={r} role={role} now={now} deadlinePending={deadlinePending} orderBlocked={orderBlocked}
               myOrder={myOrder} hostOrders={query.loading ? { ...hostOrders, loading: true } : hostOrders}
-              onOpen={openSheet} onUpdated={onUpdated} onStale={query.reload}
+              onOpen={openSheet} onUpdated={onUpdated} onStale={query.reload} onReceived={hostStats.reload}
               payment={paymentRequired ? { mine: myPayment, actions: payActions, host: hostPayment, hostSync } : undefined} />
           </div>
         </div>
@@ -627,6 +632,8 @@ interface SectionProps {
   onOpen: (k: SheetKind) => void;
   onUpdated: (next: RecruitmentDetail, message: string) => void;
   onStale: () => void;
+  /** 참여자 수령 확인(A7)이 기록됐을 때. 담당자 픽업 실적을 다시 읽는다 */
+  onReceived: () => void;
   /** 결제 필수 모집(Task 9)의 결제 조회와 행동. 없으면 결제 화면을 보이지 않는다 */
   payment?: {
     mine: QueryState<MyPayment | null>;
@@ -636,7 +643,7 @@ interface SectionProps {
   };
 }
 
-function RoleSections({ r, role, now, deadlinePending, orderBlocked, myOrder, hostOrders, onOpen, onUpdated, onStale, payment }: SectionProps) {
+function RoleSections({ r, role, now, deadlinePending, orderBlocked, myOrder, hostOrders, onOpen, onUpdated, onStale, onReceived, payment }: SectionProps) {
   const st = r.status;
 
   if (role === 'GUEST' || role === 'MEMBER') {
@@ -700,7 +707,7 @@ function RoleSections({ r, role, now, deadlinePending, orderBlocked, myOrder, ho
           </div>
         )} />
         {payment && <MyPaymentSection r={r} payment={payment.mine} order={myOrder.data} actions={payment.actions} />}
-        {payment && <MyPickupSection r={r} payment={payment.mine} onStale={onStale} />}
+        {payment && <MyPickupSection r={r} payment={payment.mine} onStale={onStale} onReceived={onReceived} />}
         {(st === 'CLOSED' || st === 'PURCHASING') && (
           <Callout tone="muted" icon="clock" title="구매 결과는 확정 후에 보여요">
             담당자가 구매를 확정하면 실제로 산 수량, 사지 못한 이유, 요청 금액이 여기에 표시돼요.

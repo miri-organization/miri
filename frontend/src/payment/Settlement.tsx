@@ -43,10 +43,12 @@ function settlementText(settle: { status: SettlementView['status']; holdReason: 
 }
 
 /** 참여자 수령 확인·미수령 신고 카드. 정산 몫이 있는 결제 필수 모집 참여자에게만 보인다 */
-export function MyPickupSection({ r, payment, onStale }: {
+export function MyPickupSection({ r, payment, onStale, onReceived }: {
   r: RecruitmentDetail;
   payment: QueryState<MyPayment | null>;
   onStale: () => void;
+  /** 수령이 기록됐을 때(A7 성공·이미 확인됨). 픽업 실적처럼 수령에 따라 바뀌는 값을 다시 읽는다(Task 10) */
+  onReceived?: () => void;
 }) {
   const { session } = useAuth();
   const { showToast } = useToast();
@@ -93,6 +95,7 @@ export function MyPickupSection({ r, payment, onStale }: {
       const next = kind === 'confirm' ? await confirmPickupReceipt(r.recruitmentId) : await reportPickupIssue(r.recruitmentId, reason.trim());
       if (!current()) return;
       payment.setData(next);
+      if (kind === 'confirm') onReceived?.();
       setSheet(null);
       setReason('');
       setTouched(false);
@@ -105,6 +108,7 @@ export function MyPickupSection({ r, payment, onStale }: {
         setSheet(null);
         showToast(paymentErrorMessage(err));
         payment.reload();
+        onReceived?.();
         return;
       }
       setError(paymentErrorMessage(err));

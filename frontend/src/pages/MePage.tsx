@@ -5,12 +5,13 @@
  * - 세션 재확인 중이거나 확인에 실패하면(확인된 session 없음) 이메일·닉네임·요약을 숨기고 확인 중 화면을 보여 준다.
  * - 닉네임 저장에 성공하면 세션을 다시 확인해 앱 전체의 회원 정보를 갱신한다. 그 전에도 저장된 닉네임을 바로 보여 준다.
  * - 작성·참여 요약 숫자는 내 활동 API의 관계별 `counts` 세 값을 더한 값이다(F-1 설계 6장). 세션 확인 중에는 숨긴다.
- * - 기여 포인트(Task 10-1)는 세션에 묶어 조회하고 탭 복귀 때 다시 읽는다. 포인트 기능이 없는 서버면 카드를 숨긴다.
+ * - 기여 포인트(Task 10-1)와 픽업 실적(Task 10-2)은 세션에 묶어 조회하고 탭 복귀 때 다시 읽는다. 기능이 없는 서버면 카드를 숨긴다.
  */
 import { useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { fetchActivityTotal } from '../api/activity';
 import { fetchContributionPoints } from '../api/contribution';
+import { fetchMyPickupStats } from '../api/pickupStats';
 import { changeNickname } from '../api/auth';
 import { ApiError, errorMessage } from '../api/client';
 import { useApiQuery } from '../api/useApiQuery';
@@ -21,6 +22,7 @@ import { Icon } from '../components/Icon';
 import { useToast } from '../components/toast';
 import { Button, Field } from '../components/ui';
 import { MyContributionPoints } from '../feedback/ContributionPoints';
+import { MyPickupStats } from '../feedback/PickupStats';
 import { NICKNAME_MESSAGE, NICKNAME_RE } from './AuthPages';
 import L from './layout.module.css';
 import s from './MePage.module.css';
@@ -39,6 +41,7 @@ function MeView() {
   const hosted = useApiQuery((signal) => fetchActivityTotal('hosted', signal), [], { session, refetchOnVisible: true });
   const joined = useApiQuery((signal) => fetchActivityTotal('joined', signal), [], { session, refetchOnVisible: true });
   const points = useApiQuery((signal) => fetchContributionPoints(signal), [], { session, refetchOnVisible: true });
+  const pickupStats = useApiQuery((signal) => fetchMyPickupStats(signal), [], { session, refetchOnVisible: true });
 
   // 저장 직후 세션 재확인이 끝나기 전에도 바뀐 닉네임을 보여 준다(회원 정보가 저장 전 값일 때만).
   const [saved, setSaved] = useState<{ memberId: number; from: string; to: string } | null>(null);
@@ -160,6 +163,7 @@ function MeView() {
         </button>
 
         <MyContributionPoints query={points} />
+        <MyPickupStats query={pickupStats} />
 
         {/* 프로젝트 자료: public/presentations의 정적 HTML을 새 탭으로 연다(React로 재구현하지 않음). */}
         <section className={s.docs} aria-labelledby="project-docs-title">

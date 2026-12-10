@@ -91,3 +91,16 @@
 .pointLine b {
   color: var(--text-primary);
 }
+
+/* ── 모집 상세: 담당자 픽업 실적 ─────────────────────────── */
+.hostStats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-14);
+  color: var(--text-secondary);
+}
+.hostStats svg {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
