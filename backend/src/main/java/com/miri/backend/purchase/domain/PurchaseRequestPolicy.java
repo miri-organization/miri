@@ -45,7 +45,7 @@ public final class PurchaseRequestPolicy {
 		return lines.stream().map(PurchaseRequestPolicy::normalized).toList();
 	}
 
-	/** 참여 수 1~30, 같은 참여 두 번 불가(J1), 금액 0~1,000,000(G9). 참여는 담당자 외 최대 29명이다. */
+	/** 참여 수 1~30, 같은 참여 두 번 불가(J1), 금액 0~1,000,000(G9). null(자동 계산으로 되돌리기)은 범위 검사를 하지 않는다. */
 	public static List<AmountLine> validateAmounts(List<AmountLine> lines) {
 		if (lines.isEmpty() || lines.size() > MAX_LINES) {
 			throw new BusinessException(ErrorCode.INVALID_INPUT);
@@ -57,7 +57,8 @@ public final class PurchaseRequestPolicy {
 			}
 		}
 		for (AmountLine line : lines) {
-			if (line.requestedAmount() < 0 || line.requestedAmount() > MAX_REQUESTED_AMOUNT) {
+			Integer amount = line.requestedAmount();
+			if (amount != null && (amount < 0 || amount > MAX_REQUESTED_AMOUNT)) {
 				throw new BusinessException(ErrorCode.INVALID_REQUESTED_AMOUNT);
 			}
 		}

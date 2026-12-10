@@ -422,7 +422,7 @@ class PurchaseApiTests {
 		assertThat(amountRow(parkId)).containsEntry("amount_recheck_required", false);
 	}
 
-	// 보완 1: 전량 미구매가 되면 금액과 재확인을 초기화하고 자동 0원으로 응답한다. 다시 구매가 생기면 재입력이 필요하다.
+	// 보완 1: 전량 미구매가 되면 수동 금액과 재확인을 초기화하고 자동 0원으로 응답한다. 다시 구매가 생기면 자동 계산 금액이 적용된다.
 	@Test
 	void appliesAutoZeroAndRequiresNewAmountAfterPurchaseReturns() throws Exception {
 		closeAndStart();
@@ -440,10 +440,11 @@ class PurchaseApiTests {
 
 		patchItems(kimId, items(line(leeCroffle, 1, null))).andExpectAll(
 				status().isOk(),
-				jsonPath("$.participants[0].requestedAmount").value(nullValue()),
+				jsonPath("$.participants[0].requestedAmount").value(3000),
+				jsonPath("$.participants[0].amountManual").value(false),
 				jsonPath("$.participants[0].autoZeroAmount").value(false),
 				jsonPath("$.participants[0].amountRecheckRequired").value(false),
-				jsonPath("$.blockers", contains("REQUESTED_AMOUNT_MISSING")));
+				jsonPath("$.blockers", empty()));
 	}
 
 	// Task 6-3: 한 요청의 품목 변경을 모두 적용한 뒤 참여자별 최종 수량으로 금액 상태를 한 번 판단한다.
@@ -650,13 +651,14 @@ class PurchaseApiTests {
 				jsonPath("$.participants[0].items[0].unitPrice").value(1500),
 				jsonPath("$.participants[0].items[1].menuName").value("크로플"),
 				jsonPath("$.participants[0].referenceAmount").value(1500),
-				jsonPath("$.participants[0].requestedAmount").value(nullValue()),
+				jsonPath("$.participants[0].requestedAmount").value(1500),
+				jsonPath("$.participants[0].amountManual").value(false),
 				jsonPath("$.participants[0].autoZeroAmount").value(false),
 				jsonPath("$.participants[1].nickname").value("park"),
 				jsonPath("$.participants[1].referenceAmount").value(0),
 				jsonPath("$.participants[2].nickname").value("kim"),
 				jsonPath("$.participants[2].host").value(true),
-				jsonPath("$.blockers", contains("ACTUAL_QUANTITY_UNCONFIRMED", "REQUESTED_AMOUNT_MISSING")))
+				jsonPath("$.blockers", contains("ACTUAL_QUANTITY_UNCONFIRMED")))
 				.andReturn().getResponse().getContentAsString();
 
 		long leeParticipation = participationId(leeId);
@@ -675,7 +677,8 @@ class PurchaseApiTests {
 				jsonPath("$.totalActualQuantity").value(0),
 				jsonPath("$.blockers", contains("SHORTAGE_REASON_MISSING", "NOTHING_PURCHASED")));
 
-		applyAll(kimId, "{\"overwrite\":true}").andExpectAll(jsonPath("$.blockers", contains("REQUESTED_AMOUNT_MISSING")));
+		// 요청 금액은 자동 계산되므로 남은 조건이 없다. 직접 고친 금액은 수량이 바뀌면 재확인한다.
+		applyAll(kimId, "{\"overwrite\":true}").andExpectAll(jsonPath("$.blockers", empty()));
 		setAmount(leeId, 6000);
 		setAmount(parkId, 6000);
 		sheet(kimId).andExpectAll(jsonPath("$.blockers", empty()));

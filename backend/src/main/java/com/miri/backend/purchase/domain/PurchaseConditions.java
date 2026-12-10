@@ -33,8 +33,9 @@ public final class PurchaseConditions {
 		if (!unconfirmed && items.stream().allMatch(item -> item.getActualQuantity() == 0)) {
 			blockers.add(ConfirmBlocker.NOTHING_PURCHASED);
 		}
+		// 요청 금액은 자동 계산되므로 비지 않는다. 자동 계산 금액이 요청 금액 상한(G9)을 넘어 저장할 수 없는 참여자만 직접 입력이 필요하다.
 		if (participations.stream().anyMatch(participation -> !isHost(participation, hostId)
-				&& !participation.isFullyUnpurchased() && participation.getRequestedAmount() == null)) {
+				&& !participation.isFullyUnpurchased() && needsManualAmount(participation))) {
 			blockers.add(ConfirmBlocker.REQUESTED_AMOUNT_MISSING);
 		}
 		if (participations.stream().anyMatch(Participation::isAmountRecheckRequired)) {
@@ -48,6 +49,12 @@ public final class PurchaseConditions {
 		return participations.stream().filter(participation -> !isHost(participation, hostId))
 				.flatMap(participation -> participation.getItems().stream())
 				.mapToLong(item -> item.getActualQuantity() == null ? 0 : item.getActualQuantity()).sum() == 0;
+	}
+
+	/** 수동 금액이 없고 자동 계산 금액이 상한을 넘어 그대로 쓸 수 없다. 결제 필수 모집은 결제 금액이 상한 이하라 생기지 않는다. */
+	public static boolean needsManualAmount(Participation participation) {
+		return !participation.hasManualRequestedAmount()
+				&& participation.autoRequestedAmount() > PurchaseRequestPolicy.MAX_REQUESTED_AMOUNT;
 	}
 
 	public static boolean isHost(Participation participation, Long hostId) {

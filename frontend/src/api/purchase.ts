@@ -31,18 +31,40 @@ export interface PurchaseSheetParticipant {
   nickname: string;
   host: boolean;
   items: PurchaseSheetItem[];
-  /** 담당자는 항상 null. 자동 0원은 0 */
+  /**
+   * 적용 금액. 구매 진행 중에는 직접 고친 금액이 있으면 그 값, 없으면 자동 계산 금액(`referenceAmount`)이다.
+   * 자동 계산 금액이 상한(1,000,000원)을 넘으면 null(직접 입력 필요). 자동 0원은 0, 담당자는 항상 null. 확정 이후에는 확정 금액
+   */
   requestedAmount: number | null;
   autoZeroAmount: boolean;
+  /** 담당자가 자동 계산 금액 대신 직접 고친 금액인지(확정 이후에는 확정 금액이 자동 계산 금액과 다른지) */
+  amountManual: boolean;
+  /** 직접 고친 금액이 있는 상태에서 구매 수량이 바뀌어 다시 확인해야 하는지. 자동 계산 금액은 수량을 따라가 항상 false */
   amountRecheckRequired: boolean;
-  /** 기록된 실제 수량 × 한 잔 가격의 합(참고값, 저장하지 않음) */
+  /** 자동 계산 금액: 기록된 실제 수량 × 주문 시점 한 잔 가격의 합 */
   referenceAmount: number;
+  /**
+   * 결제 필수 모집의 결제 금액이며 요청 금액의 상한이다(D6). 결제가 없는 참여자(담당자, 결제 필수가 아닌 모집)는 null,
+   * 결제 기능이 없는 서버는 필드가 없다.
+   */
+  paidAmount?: number | null;
+  /** false면 차액 환불을 할 수 없어 요청 금액이 결제 금액보다 작으면 정산이 보류된다(D7) */
+  partialCancelable?: boolean | null;
+}
+
+/** 결제 미완료로 구매에서 제외된 참여자의 주문 이력(D4·D17). 품목은 실제 수량 0, 사유 "결제 미완료"로 기록돼 있다 */
+export interface PurchaseExcludedParticipant {
+  participationId: number;
+  nickname: string;
+  items: PurchaseSheetItem[];
+  reason: 'UNPAID';
 }
 
 /** 담당자 구매 시트 */
 export interface PurchaseSheet {
   recruitmentId: number;
   status: RecruitmentStatus;
+  /** 결제 필수 모집은 구매 대상(담당자와 결제를 마친 참여자)만이다(D17) */
   participants: PurchaseSheetParticipant[];
   totalQuantity: number;
   totalActualQuantity: number;
@@ -50,6 +72,10 @@ export interface PurchaseSheet {
   blockers: ConfirmBlocker[];
   /** 확정 이후 담당자 외 실제 수량 합이 0이면 true */
   nothingToDeliver: boolean;
+  /** 결제 미완료 제외 이력(결제 필수 모집). 결제 기능이 없는 서버는 필드가 없다 */
+  excludedParticipants?: PurchaseExcludedParticipant[];
+  /** 구매 대상 인원(담당자 포함) */
+  targetParticipantCount?: number;
 }
 
 export interface PurchaseItemInput {
@@ -58,9 +84,10 @@ export interface PurchaseItemInput {
   shortageReason: string | null;
 }
 
+/** `requestedAmount: null`은 직접 고친 금액을 지우고 자동 계산 금액으로 되돌린다 */
 export interface PurchaseAmountInput {
   participationId: number;
-  requestedAmount: number;
+  requestedAmount: number | null;
 }
 
 /** 참여자 본인의 구매 결과(내 주문 응답의 `purchase`). 확정 이후에만 값이 있다 */

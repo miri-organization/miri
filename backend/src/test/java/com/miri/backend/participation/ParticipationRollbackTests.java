@@ -22,8 +22,12 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.UnexpectedRollbackException;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.miri.backend.TestcontainersConfiguration;
+import com.miri.backend.global.error.BusinessException;
+import com.miri.backend.global.error.ErrorCode;
 import com.miri.backend.participation.dto.OrderRequest;
 import com.miri.backend.participation.repository.ParticipationRepository;
 import com.miri.backend.participation.service.ParticipationService;
@@ -66,6 +70,9 @@ class ParticipationRollbackTests {
 
 	@Autowired
 	private EntityManager entityManager;
+
+	@Autowired
+	private TransactionTemplate transactionTemplate;
 
 	private RecruitmentFixture fixture;
 
@@ -140,6 +147,28 @@ class ParticipationRollbackTests {
 		assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM order_item_option", Integer.class)).isZero();
 		assertThat(jdbcTemplate.queryForObject("SELECT ordered_quantity FROM recruitment WHERE id = ?", Integer.class,
 				recruitmentId)).isZero();
+	}
+
+	// 바깥 트랜잭션에 합류해 호출하면 잘못된 주문 입력도 기존 @Transactional처럼 그 트랜잭션을 롤백 전용으로 만든다.
+	// 호출자가 예외를 잡고 커밋해도 앞선 변경은 남지 않는다. 입력 검증은 모집글 잠금 전이므로 오류 코드도 그대로다.
+	@Test
+	void invalidOrderInputMarksOuterTransactionRollbackOnly() {
+		String title = jdbcTemplate.queryForObject("SELECT title FROM recruitment WHERE id = ?", String.class,
+				recruitmentId);
+
+		assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
+			jdbcTemplate.update("UPDATE recruitment SET title = '선행 변경' WHERE id = ?", recruitmentId);
+			assertThatThrownBy(() -> participationService.replaceMyOrder(memberId, recruitmentId,
+					request(order(item(101, 0))))).isInstanceOfSatisfying(BusinessException.class,
+							e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_ORDER_ITEMS));
+			assertThatThrownBy(() -> participationService.replaceMyOrder(memberId, recruitmentId,
+					request(order(item(100, 1, 5000, 5000))))).isInstanceOfSatisfying(BusinessException.class,
+							e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_MENU_OPTION));
+		})).isInstanceOf(UnexpectedRollbackException.class);
+
+		assertThat(jdbcTemplate.queryForObject("SELECT title FROM recruitment WHERE id = ?", String.class,
+				recruitmentId)).isEqualTo(title);
+		assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM participation", Integer.class)).isZero();
 	}
 
 	private OrderRequest request(String json) {

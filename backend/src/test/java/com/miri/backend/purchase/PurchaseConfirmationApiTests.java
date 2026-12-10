@@ -5,6 +5,7 @@ import static com.miri.backend.ExpectedActorRequests.expectActor;
 import static com.miri.backend.participation.OrderTestData.item;
 import static com.miri.backend.participation.OrderTestData.order;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.nullValue;
@@ -146,51 +147,114 @@ class PurchaseConfirmationApiTests {
 
 	// ── 요청 금액 (6.2) ──
 
+	// 요청 금액은 실제 수량 × 스냅샷 가격으로 자동 계산된다. 직접 고친 금액만 저장하고, 수량이 바뀌면 그 금액만 재확인한다.
 	@Test
 	void savesAmountsAndClearsRecheck() throws Exception {
-		applyAll();
-
-		amounts(kimId, amount(leeParticipation, 6000), amount(parkParticipation, 6000)).andExpectAll(
-				status().isOk(),
+		applyAll().andExpectAll(
 				jsonPath("$.participants[0].requestedAmount").value(6000),
+				jsonPath("$.participants[0].amountManual").value(false),
 				jsonPath("$.participants[1].requestedAmount").value(6000),
 				jsonPath("$.blockers", empty()));
-		items(kimId, line(leeCoffee, 1, "품절")).andExpect(jsonPath("$.participants[0].amountRecheckRequired").value(true));
 
-		amounts(kimId, amount(leeParticipation, 4500)).andExpectAll(
+		// lee는 할인 금액으로 고치고, park는 자동 계산 금액과 같은 값이라 자동으로 남는다.
+		amounts(kimId, amount(leeParticipation, 5500), amount(parkParticipation, 6000)).andExpectAll(
 				status().isOk(),
-				jsonPath("$.participants[0].requestedAmount").value(4500),
-				jsonPath("$.participants[0].amountRecheckRequired").value(false),
-				jsonPath("$.participants[1].requestedAmount").value(6000));
+				jsonPath("$.participants[0].requestedAmount").value(5500),
+				jsonPath("$.participants[0].amountManual").value(true),
+				jsonPath("$.participants[1].requestedAmount").value(6000),
+				jsonPath("$.participants[1].amountManual").value(false),
+				jsonPath("$.blockers", empty()));
+		items(kimId, line(leeCoffee, 1, "품절"), line(parkCroffle, 1, "품절")).andExpectAll(
+				jsonPath("$.participants[0].requestedAmount").value(5500),
+				jsonPath("$.participants[0].referenceAmount").value(4500),
+				jsonPath("$.participants[0].amountRecheckRequired").value(true),
+				jsonPath("$.participants[1].requestedAmount").value(3000),
+				jsonPath("$.participants[1].amountRecheckRequired").value(false));
 
-		assertThat(amountRow(leeParticipation)).containsEntry("requested_amount", 4500)
+		amounts(kimId, amount(leeParticipation, 4000)).andExpectAll(
+				status().isOk(),
+				jsonPath("$.participants[0].requestedAmount").value(4000),
+				jsonPath("$.participants[0].amountRecheckRequired").value(false),
+				jsonPath("$.participants[1].requestedAmount").value(3000));
+
+		assertThat(amountRow(leeParticipation)).containsEntry("requested_amount", 4000)
 				.containsEntry("amount_recheck_required", false);
+		assertThat(amountRow(parkParticipation)).containsEntry("requested_amount", null);
 	}
 
 	// J2: 같은 금액을 다시 저장해도 다시 확인한 것으로 본다.
 	@Test
 	void clearsRecheckWhenSameAmountSavedAgain() throws Exception {
 		applyAll();
-		amounts(kimId, amount(leeParticipation, 6000)).andExpect(status().isOk());
-		items(kimId, line(leeCoffee, 1, "품절")).andExpect(status().isOk());
+		amounts(kimId, amount(leeParticipation, 5500)).andExpect(status().isOk());
+		items(kimId, line(leeCoffee, 1, "품절")).andExpect(jsonPath("$.participants[0].amountRecheckRequired").value(true));
 
-		amounts(kimId, amount(leeParticipation, 6000)).andExpect(jsonPath("$.participants[0].amountRecheckRequired").value(false));
+		amounts(kimId, amount(leeParticipation, 5500)).andExpectAll(
+				jsonPath("$.participants[0].requestedAmount").value(5500),
+				jsonPath("$.participants[0].amountRecheckRequired").value(false));
 	}
 
-	// NULL은 미입력, 0은 직접 입력한 0원이다. 일부라도 구매한 참여자는 0원을 직접 입력할 수 있다.
+	// requestedAmount null(또는 생략)은 수동 금액을 지우고 자동 계산 금액으로 되돌린다. 담당자 본인은 대상이 아니다.
 	@Test
-	void distinguishesMissingAmountFromEnteredZero() throws Exception {
+	void resetsManualAmountToAutoAmount() throws Exception {
+		applyAll();
+		amounts(kimId, amount(leeParticipation, 5000), amount(parkParticipation, 4000)).andExpect(status().isOk());
+		items(kimId, line(leeCoffee, 1, "품절")).andExpect(jsonPath("$.participants[0].amountRecheckRequired").value(true));
+
+		patchJson(kimId, "/purchase/amounts", "{\"amounts\":[{\"participationId\":%d,\"requestedAmount\":null},{\"participationId\":%d}]}"
+				.formatted(leeParticipation, parkParticipation)).andExpectAll(
+						status().isOk(),
+						jsonPath("$.participants[0].requestedAmount").value(4500),
+						jsonPath("$.participants[0].amountManual").value(false),
+						jsonPath("$.participants[0].amountRecheckRequired").value(false),
+						jsonPath("$.participants[1].requestedAmount").value(6000),
+						jsonPath("$.participants[1].amountManual").value(false),
+						jsonPath("$.blockers", empty()));
+		assertThat(amountRow(leeParticipation)).containsEntry("requested_amount", null)
+				.containsEntry("amount_recheck_required", false);
+		assertThat(amountRow(parkParticipation)).containsEntry("requested_amount", null);
+
+		patchJson(kimId, "/purchase/amounts", "{\"amounts\":[{\"participationId\":%d,\"requestedAmount\":null}]}"
+				.formatted(kimParticipation)).andExpectAll(error(409, "AMOUNT_NOT_EDITABLE"));
+	}
+
+	// 자동 계산 금액(일부라도 구매)과 직접 입력한 0원을 구분한다. 일부라도 구매한 참여자는 0원을 직접 입력할 수 있다.
+	@Test
+	void distinguishesAutoAmountFromEnteredZero() throws Exception {
 		items(kimId, line(leeCoffee, 0, "품절"), line(leeCroffle, 1, null), line(parkCroffle, 2, null))
-				.andExpect(jsonPath("$.participants[0].requestedAmount").value(nullValue()));
+				.andExpectAll(
+						jsonPath("$.participants[0].requestedAmount").value(3000),
+						jsonPath("$.participants[0].amountManual").value(false));
 
 		amounts(kimId, amount(leeParticipation, 0)).andExpectAll(
 				status().isOk(),
 				jsonPath("$.participants[0].requestedAmount").value(0),
+				jsonPath("$.participants[0].amountManual").value(true),
 				jsonPath("$.participants[0].autoZeroAmount").value(false),
-				jsonPath("$.participants[1].requestedAmount").value(nullValue()));
+				jsonPath("$.participants[1].requestedAmount").value(6000),
+				jsonPath("$.participants[1].amountManual").value(false));
 
 		assertThat(amountRow(leeParticipation)).containsEntry("requested_amount", 0);
 		assertThat(amountRow(parkParticipation)).containsEntry("requested_amount", null);
+	}
+
+	// 자동 계산 금액이 요청 금액 상한(1,000,000원)을 넘으면 그대로 저장할 수 없으므로 직접 입력해야 확정할 수 있다.
+	@Test
+	void requiresManualAmountWhenAutoAmountExceedsLimit() throws Exception {
+		jdbcTemplate.update("UPDATE order_item SET unit_price = 600000 WHERE id = ?", parkCroffle);
+		applyAll().andExpectAll(
+				jsonPath("$.participants[1].referenceAmount").value(1_200_000),
+				jsonPath("$.participants[1].requestedAmount").value(nullValue()),
+				jsonPath("$.blockers", contains("REQUESTED_AMOUNT_MISSING")));
+		assertConfirmBlockedBy("REQUESTED_AMOUNT_MISSING");
+
+		amounts(kimId, amount(parkParticipation, 1_000_000)).andExpectAll(
+				jsonPath("$.participants[1].requestedAmount").value(1_000_000),
+				jsonPath("$.participants[1].amountManual").value(true),
+				jsonPath("$.blockers", empty()));
+		action(kimId, "/purchase/confirm").andExpect(status().isOk());
+		assertThat(amountRow(parkParticipation)).containsEntry("requested_amount", 1_000_000);
+		assertThat(amountRow(leeParticipation)).containsEntry("requested_amount", 6000);
 	}
 
 	// PAY-10: 담당자 본인에게는 금액을 설정하지 않는다.
@@ -205,7 +269,7 @@ class PurchaseConfirmationApiTests {
 		assertThat(amountRow(leeParticipation)).containsEntry("requested_amount", null);
 	}
 
-	// PAY-09: 자동 0원 대상은 0원을 포함해 금액을 수정할 수 없다. 구매가 다시 생기면 금액을 새로 입력한다(PAY-11).
+	// PAY-09: 자동 0원 대상은 0원을 포함해 금액을 수정할 수 없다. 구매가 다시 생기면 자동 계산 금액이 적용된다.
 	@Test
 	void rejectsAmountForAutoZeroAndRequiresNewAmountAfterPurchase() throws Exception {
 		items(kimId, line(parkCroffle, 0, "품절")).andExpect(status().isOk());
@@ -214,12 +278,16 @@ class PurchaseConfirmationApiTests {
 		amounts(kimId, amount(parkParticipation, 0)).andExpectAll(error(409, "AMOUNT_NOT_EDITABLE"));
 		assertThat(amountRow(parkParticipation)).containsEntry("requested_amount", null);
 
+		// 다시 구매가 생기면 자동 계산 금액이 적용된다(입력할 필요가 없다).
 		items(kimId, line(parkCroffle, 1, "품절"), line(leeCoffee, 2, null), line(leeCroffle, 1, null), line(kimCroffle, 1, null))
 				.andExpectAll(
-						jsonPath("$.participants[1].requestedAmount").value(nullValue()),
+						jsonPath("$.participants[1].requestedAmount").value(3000),
 						jsonPath("$.participants[1].autoZeroAmount").value(false),
-						jsonPath("$.blockers[0]").value("REQUESTED_AMOUNT_MISSING"));
-		amounts(kimId, amount(parkParticipation, 3000)).andExpect(jsonPath("$.participants[1].requestedAmount").value(3000));
+						jsonPath("$.participants[1].amountManual").value(false),
+						jsonPath("$.blockers", empty()));
+		amounts(kimId, amount(parkParticipation, 2500)).andExpectAll(
+				jsonPath("$.participants[1].requestedAmount").value(2500),
+				jsonPath("$.participants[1].amountManual").value(true));
 	}
 
 	@Test
@@ -239,8 +307,6 @@ class PurchaseConfirmationApiTests {
 			"{\"amounts\":[]}",
 			"{\"amounts\":[null]}",
 			"{\"amounts\":[{\"requestedAmount\":100}]}",
-			"{\"amounts\":[{\"participationId\":%d}]}",
-			"{\"amounts\":[{\"participationId\":%d,\"requestedAmount\":null}]}",
 			"{\"amounts\":[{\"participationId\":%d,\"requestedAmount\":1.5}]}",
 			"{\"amounts\":[{\"participationId\":%d,\"requestedAmount\":\"100\"}]}",
 			"{\"amounts\":[{\"participationId\":%d,\"requestedAmount\":10000000000}]}",
@@ -316,10 +382,9 @@ class PurchaseConfirmationApiTests {
 				line(kimCroffle, 0, "품절")).andExpect(status().isOk());
 		assertConfirmBlockedBy("NOTHING_PURCHASED");
 
-		applyAll();
-		assertConfirmBlockedBy("REQUESTED_AMOUNT_MISSING");
-
-		amounts(kimId, amount(leeParticipation, 6000), amount(parkParticipation, 6000)).andExpect(status().isOk());
+		// 요청 금액은 자동 계산되므로 수량을 모두 확인하면 금액 조건은 충족된다. 직접 고친 금액은 수량이 바뀌면 재확인한다.
+		applyAll().andExpect(jsonPath("$.blockers", empty()));
+		amounts(kimId, amount(leeParticipation, 5500), amount(parkParticipation, 5000)).andExpect(status().isOk());
 		items(kimId, line(parkCroffle, 1, "품절")).andExpect(status().isOk());
 		assertConfirmBlockedBy("AMOUNT_RECHECK_REQUIRED");
 
@@ -328,19 +393,22 @@ class PurchaseConfirmationApiTests {
 		action(kimId, "/purchase/confirm").andExpect(status().isOk());
 	}
 
-	// G3: 자동 0원 참여자는 확정 시 0을 저장한다. 담당자 금액은 NULL 그대로다.
+	// 확정 시 적용 금액을 저장한다: 자동 계산 금액, 자동 0원은 0(G3). 담당자 금액은 NULL 그대로다.
 	@Test
 	void storesAutoZeroOnConfirmation() throws Exception {
 		items(kimId, line(leeCoffee, 2, null), line(leeCroffle, 1, null), line(parkCroffle, 0, "품절"),
 				line(kimCroffle, 1, null)).andExpect(status().isOk());
-		amounts(kimId, amount(leeParticipation, 6000)).andExpect(status().isOk());
 		assertThat(amountRow(parkParticipation)).containsEntry("requested_amount", null);
 
 		action(kimId, "/purchase/confirm").andExpectAll(
 				status().isOk(),
+				jsonPath("$.participants[0].requestedAmount").value(6000),
+				jsonPath("$.participants[0].amountManual").value(false),
 				jsonPath("$.participants[1].requestedAmount").value(0),
 				jsonPath("$.participants[1].autoZeroAmount").value(true));
 
+		// 수동 금액이 없던 lee는 자동 계산 금액을, 전량 미구매 park는 0을 확정 금액으로 저장한다.
+		assertThat(amountRow(leeParticipation)).containsEntry("requested_amount", 6000);
 		assertThat(amountRow(parkParticipation)).containsEntry("requested_amount", 0);
 		assertThat(amountRow(kimParticipation)).containsEntry("requested_amount", null);
 		assertThat(amountRow(leeParticipation)).containsEntry("requested_amount", 6000);
@@ -525,8 +593,8 @@ class PurchaseConfirmationApiTests {
 		assertThat(jdbcTemplate.queryForList("SELECT * FROM participation ORDER BY id")).isEqualTo(before);
 	}
 
-	private void applyAll() throws Exception {
-		mockMvc.perform(post(base() + "/purchase/apply-all").with(asActor(kimId)).with(csrf())
+	private ResultActions applyAll() throws Exception {
+		return mockMvc.perform(post(base() + "/purchase/apply-all").with(asActor(kimId)).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content("{\"overwrite\":true}")).andExpect(status().isOk());
 	}
 

@@ -111,8 +111,10 @@ class RecruitmentApiTests {
 				.andExpectAll(
 						status().isCreated(),
 						header().string("Location", endsWith(BASE + "/" + latestId())),
-						jsonPath("$.length()").value(20),
+						jsonPath("$.length()").value(21),
 						jsonPath("$.notice").value(nullValue()),
+						// 결제 설정 기본값(false)에서는 결제 없는 모집이다(Task 9, 결제 정책 2장).
+						jsonPath("$.paymentRequired").value(false),
 						jsonPath("$.purchaseStartedAt").value(nullValue()),
 						jsonPath("$.confirmedAt").value(nullValue()),
 						jsonPath("$.completedAt").value(nullValue()),

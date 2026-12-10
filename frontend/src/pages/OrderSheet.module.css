@@ -218,3 +218,8 @@
   background: var(--action-primary-hover);
   color: var(--action-on-primary);
 }
+
+/* 새 주문의 기여 포인트 안내(Task 10-1) */
+.pointNotice {
+  margin-bottom: var(--sp-3);
+}

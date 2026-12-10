@@ -10,14 +10,20 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Slice;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.miri.backend.cafe.domain.Cafe;
 import com.miri.backend.cafe.repository.CafeRepository;
+import com.miri.backend.contribution.service.ContributionPointService;
 import com.miri.backend.global.error.BusinessException;
 import com.miri.backend.global.error.ErrorCode;
 import com.miri.backend.member.domain.Member;
 import com.miri.backend.member.repository.MemberRepository;
 import com.miri.backend.participation.repository.ParticipationRepository;
+import com.miri.backend.payment.PaymentProperties;
+import com.miri.backend.payment.service.PaymentGuard;
+import com.miri.backend.payment.service.PurchasePaymentService;
+import com.miri.backend.payment.service.RefundService;
 import com.miri.backend.recruitment.domain.Recruitment;
 import com.miri.backend.recruitment.domain.RecruitmentContent;
 import com.miri.backend.recruitment.domain.RecruitmentPolicy;
@@ -43,6 +49,9 @@ public class RecruitmentService {
 
 	private static final int MAX_PAGE_SIZE = 50;
 
+	private static final java.util.Set<RecruitmentStatus> CANCELLABLE = java.util.EnumSet.of(RecruitmentStatus.OPEN,
+			RecruitmentStatus.CLOSED, RecruitmentStatus.PURCHASING);
+
 	private static final List<RecruitmentStatus> PROGRESSING = List.of(RecruitmentStatus.CLOSED,
 			RecruitmentStatus.PURCHASING, RecruitmentStatus.PURCHASE_CONFIRMED);
 
@@ -54,6 +63,18 @@ public class RecruitmentService {
 
 	private final ParticipationRepository participationRepository;
 
+	private final PaymentProperties paymentProperties;
+
+	private final PaymentGuard paymentGuard;
+
+	private final PurchasePaymentService purchasePaymentService;
+
+	private final RefundService refundService;
+
+	private final ContributionPointService contributionPointService;
+
+	private final TransactionTemplate transactionTemplate;
+
 	private final Clock clock;
 
 	@Transactional
@@ -64,7 +85,9 @@ public class RecruitmentService {
 		Cafe cafe = activeCafe(request.cafeId());
 		// 세션의 회원은 삭제되지 않으므로(회원 탈퇴 제외) 조회 없이 참조만 둔다.
 		Member host = memberRepository.getReferenceById(memberId);
-		Recruitment recruitment = recruitmentRepository.save(Recruitment.create(host, cafe, content));
+		// 결제 필수 여부는 생성 시점의 설정으로 고정한다(결제 정책 2장, D3).
+		Recruitment recruitment = recruitmentRepository
+				.save(Recruitment.create(host, cafe, content, paymentProperties.enabled()));
 		return RecruitmentResponse.of(recruitment, ViewerRole.HOST, now);
 	}
 
@@ -130,11 +153,26 @@ public class RecruitmentService {
 		return RecruitmentResponse.of(recruitment, ViewerRole.HOST, now);
 	}
 
-	@Transactional
+	/**
+	 * 모집 취소. 결제 필수 모집은 상태를 바꾸기 전에 승인 처리 중(409)과 결제 공급자 일치(503)를 확인하고, 같은 트랜잭션에서 유효 결제의
+	 * 남은 금액 전액 환불을 예약한다(설계서 9.5.7). 커밋한 뒤 트랜잭션 밖에서 환불을 실행하며, 환불 결과와 관계없이 취소는 유지된다.
+	 * 기여 포인트 예약은 같은 트랜잭션에서 반환한다(Task 10-1). PG 환불 성공 여부와 무관하다.
+	 */
 	public RecruitmentResponse cancel(Long memberId, Long recruitmentId, CancelRequest request) {
 		String reason = RecruitmentPolicy.cancelReason(request.reason());
+		Cancelled cancelled = transactionTemplate.execute(status -> cancelInTransaction(memberId, recruitmentId, reason,
+				request));
+		refundService.execute(recruitmentId, cancelled.refunds());
+		return cancelled.response();
+	}
+
+	private Cancelled cancelInTransaction(Long memberId, Long recruitmentId, String reason, CancelRequest request) {
 		Recruitment recruitment = lockHostedBy(recruitmentId, memberId);
 		Instant now = now();
+		// 결제 필수 모집은 승인 처리 중이면 일시 제한한다(D21). 취소할 수 없는 상태의 오류가 우선이다.
+		if (CANCELLABLE.contains(recruitment.statusAt(now))) {
+			paymentGuard.requireCancelAllowed(recruitment);
+		}
 		if (recruitment.statusAt(now) == RecruitmentStatus.PURCHASING) {
 			// 구매 정책 9장: 기록된 구매가 있으면 확인 여부와 관계없이 취소할 수 없으므로 먼저 검사한다(I8).
 			if (participationRepository.existsPurchasedItem(recruitmentId)) {
@@ -143,12 +181,21 @@ public class RecruitmentService {
 			if (!Boolean.TRUE.equals(request.confirmNoPurchase())) {
 				throw new BusinessException(ErrorCode.NO_PURCHASE_NOT_CONFIRMED);
 			}
+			purchasePaymentService.requireProviderForCancel(recruitment);
 			recruitment.cancelPurchasing(reason, now);
 		}
 		else {
+			if (CANCELLABLE.contains(recruitment.statusAt(now))) {
+				purchasePaymentService.requireProviderForCancel(recruitment);
+			}
 			recruitment.cancel(reason, now);
 		}
-		return RecruitmentResponse.of(recruitment, ViewerRole.HOST, now);
+		List<Long> refunds = purchasePaymentService.reserveOnCancel(recruitment);
+		contributionPointService.returnOnCancel(recruitment);
+		return new Cancelled(RecruitmentResponse.of(recruitment, ViewerRole.HOST, now), refunds);
+	}
+
+	private record Cancelled(RecruitmentResponse response, List<Long> refunds) {
 	}
 
 	/**

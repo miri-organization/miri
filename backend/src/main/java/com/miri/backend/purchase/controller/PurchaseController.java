@@ -36,11 +36,11 @@ public class PurchaseController {
 
 	private final PurchaseService purchaseService;
 
-	@Operation(summary = "구매 시작", description = "담당자만. CLOSED(수동 또는 시간 마감)이고 담당자 외 참여자가 있어야 한다. PURCHASING으로 바뀐다.")
+	@Operation(summary = "구매 시작", description = "담당자만. CLOSED(수동 또는 시간 마감)이고 담당자 외 참여자가 있어야 한다. PURCHASING으로 바뀐다. 결제 필수 모집은 결제를 마친 참여자만 구매 대상이며, 미결제 참여자의 품목은 실제 수량 0·사유 \"결제 미완료\"로 기록돼 구매 시트의 excludedParticipants로 분리된다.")
 	@ApiResponse(responseCode = "200", description = "성공")
 	@ApiResponse(responseCode = "403", description = "`ACCESS_DENIED` 담당자가 아님")
 	@ApiResponse(responseCode = "404", description = "`RECRUITMENT_NOT_FOUND` 없는 모집글")
-	@ApiResponse(responseCode = "409", description = "`RECRUITMENT_NOT_CLOSED`, `NO_OTHER_PARTICIPANTS`")
+	@ApiResponse(responseCode = "409", description = "`RECRUITMENT_NOT_CLOSED`, `NO_OTHER_PARTICIPANTS`. 결제 필수 모집: `PAYMENT_CONFIRMATION_IN_PROGRESS`(message에 확인 중 인원 수), `PAYMENT_REFUND_IN_PROGRESS`, `NO_PAID_PARTICIPANTS`(담당자만 있어도 같다)")
 	@PostMapping("/purchase/start")
 	public RecruitmentResponse start(@AuthenticationPrincipal MemberPrincipal principal,
 			@PathVariable Long recruitmentId) {
@@ -63,7 +63,7 @@ public class PurchaseController {
 	@ApiResponse(responseCode = "400", description = "`INVALID_INPUT`, `INVALID_ACTUAL_QUANTITY`, `INVALID_SHORTAGE_REASON`, `INVALID_PURCHASE_TARGET`")
 	@ApiResponse(responseCode = "403", description = "`ACCESS_DENIED` 담당자가 아님")
 	@ApiResponse(responseCode = "404", description = "`RECRUITMENT_NOT_FOUND` 없는 모집글")
-	@ApiResponse(responseCode = "409", description = "`PURCHASE_NOT_IN_PROGRESS`")
+	@ApiResponse(responseCode = "409", description = "`PURCHASE_NOT_IN_PROGRESS`, `PARTICIPATION_NOT_PAID` 결제 미완료로 제외된 참여자의 품목")
 	@PatchMapping("/purchase/items")
 	public PurchaseSheetResponse recordItems(@AuthenticationPrincipal MemberPrincipal principal,
 			@PathVariable Long recruitmentId, @Valid @RequestBody PurchaseItemsRequest request) {
@@ -87,18 +87,19 @@ public class PurchaseController {
 	@ApiResponse(responseCode = "400", description = "`INVALID_INPUT`, `INVALID_REQUESTED_AMOUNT`, `INVALID_PURCHASE_TARGET`")
 	@ApiResponse(responseCode = "403", description = "`ACCESS_DENIED` 담당자가 아님")
 	@ApiResponse(responseCode = "404", description = "`RECRUITMENT_NOT_FOUND` 없는 모집글")
-	@ApiResponse(responseCode = "409", description = "`PURCHASE_NOT_IN_PROGRESS`, `AMOUNT_NOT_EDITABLE`")
+	@ApiResponse(responseCode = "409", description = "`PURCHASE_NOT_IN_PROGRESS`, `AMOUNT_NOT_EDITABLE`, `REQUESTED_AMOUNT_EXCEEDS_PAID` 결제 필수 모집에서 결제 금액 초과")
 	@PatchMapping("/purchase/amounts")
 	public PurchaseSheetResponse saveAmounts(@AuthenticationPrincipal MemberPrincipal principal,
 			@PathVariable Long recruitmentId, @Valid @RequestBody PurchaseAmountsRequest request) {
 		return purchaseService.saveAmounts(principal.memberId(), recruitmentId, request);
 	}
 
-	@Operation(summary = "구매 확정", description = "담당자만, PURCHASING. 모든 품목의 구매 결과, 미구매 사유, 참여자별 요청 금액이 있어야 한다. PURCHASE_CONFIRMED로 바뀐다.")
+	@Operation(summary = "구매 확정", description = "담당자만, PURCHASING. 모든 품목의 구매 결과, 미구매 사유, 참여자별 요청 금액이 있어야 한다. PURCHASE_CONFIRMED로 바뀐다. 결제 필수 모집은 결제 금액과 요청 금액의 차액을 테스트 결제에서 환불하고 모의 정산 몫을 만든다(부분 취소 불가 결제는 정산 보류). 환불 결과와 관계없이 확정은 유지된다.")
 	@ApiResponse(responseCode = "200", description = "성공")
 	@ApiResponse(responseCode = "403", description = "`ACCESS_DENIED` 담당자가 아님")
 	@ApiResponse(responseCode = "404", description = "`RECRUITMENT_NOT_FOUND` 없는 모집글")
 	@ApiResponse(responseCode = "409", description = "`PURCHASE_NOT_IN_PROGRESS`, `ACTUAL_QUANTITY_UNCONFIRMED`, `SHORTAGE_REASON_MISSING`, `NOTHING_PURCHASED`, `REQUESTED_AMOUNT_MISSING`, `AMOUNT_RECHECK_REQUIRED`")
+	@ApiResponse(responseCode = "503", description = "`PAYMENT_PROVIDER_UNAVAILABLE` 결제 필수 모집에서 결제 공급자 설정 불일치(상태 변경 없음)")
 	@PostMapping("/purchase/confirm")
 	public PurchaseSheetResponse confirm(@AuthenticationPrincipal MemberPrincipal principal,
 			@PathVariable Long recruitmentId) {

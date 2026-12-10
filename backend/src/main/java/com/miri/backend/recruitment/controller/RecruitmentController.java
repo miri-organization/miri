@@ -99,12 +99,13 @@ public class RecruitmentController {
 		return recruitmentService.close(principal.memberId(), recruitmentId);
 	}
 
-	@Operation(summary = "모집 취소", description = "담당자만. OPEN, CLOSED, PURCHASING에서 사유(1~200자, 줄바꿈 허용)를 입력해 취소한다. PURCHASING에서는 기록된 실제 구매가 없어야 하고 `confirmNoPurchase: true`를 함께 보낸다.")
+	@Operation(summary = "모집 취소", description = "담당자만. OPEN, CLOSED, PURCHASING에서 사유(1~200자, 줄바꿈 허용)를 입력해 취소한다. PURCHASING에서는 기록된 실제 구매가 없어야 하고 `confirmNoPurchase: true`를 함께 보낸다. 결제 필수 모집은 결제 완료 참여자의 남은 금액을 테스트 결제에서 전액 환불한다(환불 결과와 관계없이 취소는 유지).")
 	@ApiResponse(responseCode = "200", description = "성공")
 	@ApiResponse(responseCode = "400", description = "`INVALID_INPUT`, `INVALID_CANCEL_REASON`")
 	@ApiResponse(responseCode = "403", description = "`ACCESS_DENIED` 담당자가 아님")
 	@ApiResponse(responseCode = "404", description = "`RECRUITMENT_NOT_FOUND` 없는 모집글")
-	@ApiResponse(responseCode = "409", description = "`RECRUITMENT_CANNOT_BE_CANCELLED`, `PURCHASE_RECORDED`, `NO_PURCHASE_NOT_CONFIRMED`")
+	@ApiResponse(responseCode = "409", description = "`RECRUITMENT_CANNOT_BE_CANCELLED`, `PURCHASE_RECORDED`, `NO_PURCHASE_NOT_CONFIRMED`. 결제 필수 모집: `PAYMENT_CONFIRMATION_IN_PROGRESS`(message에 확인 중 인원 수)")
+	@ApiResponse(responseCode = "503", description = "`PAYMENT_PROVIDER_UNAVAILABLE` 결제 필수 모집에서 결제 공급자 설정 불일치(상태 변경 없음)")
 	@PostMapping("/{recruitmentId}/cancel")
 	public RecruitmentResponse cancel(@AuthenticationPrincipal MemberPrincipal principal,
 			@PathVariable Long recruitmentId, @Valid @RequestBody CancelRequest request) {

@@ -44,6 +44,9 @@ MIRI는 카페 공동 주문 및 픽업 모집 서비스다. Java, Spring, JPA, 
 | [docs/policies/activity-policy.md](docs/policies/activity-policy.md) | 담당자 공지, 마감 이후 복귀 시각 변경, 내 활동 |
 | [docs/policies/cafe-menu-policy.md](docs/policies/cafe-menu-policy.md) | 카페·메뉴 정책, 변경된 MVP 요구사항, 읽기 API |
 | [docs/design/database/cafe-menu-schema.md](docs/design/database/cafe-menu-schema.md) | 카페·메뉴 DB 상세 설계, 데이터 적재 방법 |
+| [docs/policies/payment-policy.md](docs/policies/payment-policy.md) | 결제·환불·모의 정산 정책과 API(Task 9) |
+| [docs/design/payment-design.md](docs/design/payment-design.md) | Task 9 설계 근거, 결정 D1~D21, PoC 결과 |
+| [docs/design/database/payment-schema.md](docs/design/database/payment-schema.md) | 결제 DB 상세 설계(V9) |
 
 - 회원 정책의 확정 사항이 기존 명세와 충돌하면 회원 정책을 우선한다.
 - 문서의 **확정, 잠정, 확인 필요, 미결정** 구분을 지킨다. 확정 이외의 내용을 확정 정책처럼 구현하지 않는다.

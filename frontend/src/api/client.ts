@@ -206,7 +206,7 @@ interface BoundRequest {
 /** 서버의 ActorBinding과 같은 적용 범위. 로그인·로그아웃·세션 확인·CSRF 발급은 별도 계약이다. */
 function bindsActor(method: Method, path: string) {
   return path.startsWith('/recruitments/') || (method === 'POST' && path === '/recruitments')
-    || (method === 'GET' && path === '/members/me/recruitments')
+    || (method === 'GET' && (path === '/members/me/recruitments' || path === '/members/me/contribution-points' || path === '/members/me/pickup-stats'))
     || (method === 'PATCH' && path === '/members/me/nickname');
 }
 

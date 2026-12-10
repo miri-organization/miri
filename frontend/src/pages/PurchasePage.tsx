@@ -24,11 +24,24 @@ import {
   savePurchaseAmounts,
   shortageReasonError,
   type ConfirmBlocker,
+  type PurchaseAmountInput,
   type PurchaseSheet,
   type PurchaseSheetItem,
   type PurchaseSheetParticipant,
 } from '../api/purchase';
+import { fetchPaymentStatus } from '../api/payments';
 import { cancelRecruitment, fetchRecruitment, parseRecruitmentId } from '../api/recruitments';
+import { useHostPaymentSync } from '../payment/HostPayment';
+import { TestPaymentBadge } from '../payment/PaymentParts';
+import {
+  ConfirmRefundPreview,
+  ExcludedParticipantsSection,
+  exceedsPaid,
+  PaidAmountNote,
+  PaymentAmountGuide,
+  PurchaseRefundPanel,
+} from '../payment/PurchasePayment';
+import { HostSettlementSummary } from '../payment/Settlement';
 import { useApiQuery } from '../api/useApiQuery';
 import { useAuth } from '../auth/AuthContext';
 import { AuthPending } from '../auth/routes';
@@ -75,6 +88,12 @@ function PurchaseView({ id }: { id: number }) {
     session, enabled: readable && !detail.loading, refetchOnVisible: true,
   });
   const sheet = readable ? sheetQuery.data : undefined;
+  // 결제 필수 모집(Task 9): 확정 이후 차액 환불·정산 상태는 담당자 결제 현황(A6)으로 본다. 결제가 없는 모집은 읽지 않는다.
+  const paymentRequired = r?.paymentRequired === true;
+  const paymentStatus = useApiQuery((signal) => fetchPaymentStatus(id, signal), [id, r?.status], {
+    session, enabled: readable && paymentRequired && (r?.status === 'PURCHASE_CONFIRMED' || r?.status === 'COMPLETED'), refetchOnVisible: true,
+  });
+  const paymentSync = useHostPaymentSync({ id, status: paymentStatus, onStale: () => { detail.reload(); sheetQuery.reload(); } });
 
   const [qtyDraft, setQtyDraft] = useState<Record<number, number>>({});
   const [reasonDraft, setReasonDraft] = useState<Record<number, string>>({});
@@ -168,7 +187,8 @@ function PurchaseView({ id }: { id: number }) {
     const text = amountText(p);
     return amountEditable(p) && text !== '' && Number(text) !== p.requestedAmount;
   });
-  const amountInvalid = changedAmounts.some((p) => Number(amountText(p)) > MAX_REQUESTED_AMOUNT);
+  // 결제 필수 모집은 요청 금액 ≤ 결제 금액(D6). 서버도 409 REQUESTED_AMOUNT_EXCEEDS_PAID로 막는다.
+  const amountInvalid = changedAmounts.some((p) => Number(amountText(p)) > MAX_REQUESTED_AMOUNT || exceedsPaid(p, amountText(p)));
   const dirty = changedItems.length > 0 || changedAmounts.length > 0;
 
   const saveItems = () => run('items', () => recordPurchaseItems(id, changedItems.map(({ item }) => {
@@ -180,7 +200,7 @@ function PurchaseView({ id }: { id: number }) {
     onSheet(next, '구매 수량을 저장했어요');
   });
 
-  const saveAmounts = (targets: { participationId: number; requestedAmount: number }[], message: string) =>
+  const saveAmounts = (targets: PurchaseAmountInput[], message: string) =>
     run('amounts', () => savePurchaseAmounts(id, targets), (next) => {
       setAmountDraft((draft) => {
         const rest = { ...draft };
@@ -293,7 +313,9 @@ function PurchaseView({ id }: { id: number }) {
               title={<StepTitle n={1}>주문할 메뉴</StepTitle>}
               aside={<Segmented size="sm" label="합산 보기" value={view} onChange={setView}
                 options={[{ value: 'menu', label: '메뉴별' }, { value: 'member', label: '참여자별' }]} />}
-              description={`마감 시점 사전 주문 ${sheet.totalQuantity}잔. 카운터에서 이 목록을 보며 주문하세요.`}
+              description={paymentRequired && sheet.targetParticipantCount !== undefined
+                ? `결제를 마친 구매 대상 ${sheet.targetParticipantCount}명(담당자 포함)의 주문 ${sheet.totalQuantity}잔. 카운터에서 이 목록을 보며 주문하세요.`
+                : `마감 시점 사전 주문 ${sheet.totalQuantity}잔. 카운터에서 이 목록을 보며 주문하세요.`}
             >
               {view === 'menu' ? (
                 <ul className={s.menuList}>
@@ -423,8 +445,13 @@ function PurchaseView({ id }: { id: number }) {
             <Section
               id="sec-amount"
               title={<StepTitle n={3}>참여자별 요청 금액</StepTitle>}
-              description={editing ? '실제로 산 음료의 할인 전 판매가로 적어요. 송금은 미리 밖에서 직접 주고받아요.' : undefined}
+              description={editing
+                ? paymentRequired
+                  ? '실제로 산 수량 × 주문 가격으로 자동 계산해요. 할인이나 현장 가격이 다르면 직접 고칠 수 있어요.'
+                  : '실제로 산 수량 × 주문 가격으로 자동 계산해요. 할인이나 현장 가격이 다르면 직접 고칠 수 있어요. 송금은 밖에서 직접 주고받아요.'
+                : undefined}
             >
+              {paymentRequired && editing && <PaymentAmountGuide />}
               <ul className={s.amountList}>
                 {sheet.participants.map((p) => {
                   if (p.host)
@@ -466,22 +493,41 @@ function PurchaseView({ id }: { id: number }) {
                             }}
                           />
                           <span>원</span>
+                          {amountDraft[p.participationId] === undefined && (
+                            <Badge tone={p.amountManual ? 'edited' : 'auto'}>{p.amountManual ? '직접 수정' : '자동'}</Badge>
+                          )}
                         </div>
                       ) : (
-                        <b className={s.amountRead}>{p.requestedAmount === null ? '–' : won(p.requestedAmount)}</b>
+                        <b className={s.amountRead}>
+                          {p.requestedAmount === null ? '–' : won(p.requestedAmount)}
+                          {p.amountManual && <Badge tone="edited">직접 수정</Badge>}
+                        </b>
                       )}
                       {editing && !p.autoZeroAmount && (
                         <p className={s.amountNote}>
                           {Number(text) > MAX_REQUESTED_AMOUNT
                             ? `요청 금액은 ${won(MAX_REQUESTED_AMOUNT)}까지 입력할 수 있어요`
-                            : `참고 금액 ${won(p.referenceAmount)} (실제로 산 음료의 주문 가격 합)`}
+                            : exceedsPaid(p, text)
+                              ? `결제 금액 ${won(p.paidAmount ?? 0)}을 넘을 수 없어요. 추가 결제는 없어요`
+                              : p.requestedAmount === null && amountDraft[p.participationId] === undefined
+                                ? `자동 계산 금액 ${won(p.referenceAmount)}이 상한을 넘어 직접 입력해야 해요`
+                                : p.amountManual || amountDraft[p.participationId] !== undefined
+                                  ? `자동 계산 ${won(p.referenceAmount)} (실제로 산 수량 × 주문 가격)`
+                                  : '실제로 산 수량 × 주문 가격으로 계산했어요. 수량을 고치면 함께 바뀌어요'}
+                          {p.amountManual && amountDraft[p.participationId] === undefined && (
+                            <button type="button" className={s.amountReset} disabled={locked}
+                              onClick={() => void saveAmounts([{ participationId: p.participationId, requestedAmount: null }], '자동 계산 금액으로 되돌렸어요')}>
+                              자동 계산으로 되돌리기
+                            </button>
+                          )}
                         </p>
                       )}
-                      {p.autoZeroAmount && editing && <p className={s.amountNote}>모든 품목을 사지 못해 0원으로 정해졌어요. 수량을 고치면 다시 입력할 수 있어요.</p>}
+                      <PaidAmountNote p={p} text={text} editing={editing} />
+                      {p.autoZeroAmount && editing && <p className={s.amountNote}>모든 품목을 사지 못해 0원으로 정해졌어요. 수량을 고치면 자동으로 다시 계산돼요.</p>}
                       {recheck && (
                         <div className={s.recheckRow}>
                           <Badge tone="recheck">재확인 필요</Badge>
-                          <span>구매 수량이 바뀌었어요.</span>
+                          <span>직접 고친 금액이에요. 구매 수량이 바뀌었으니 금액을 확인해 주세요.</span>
                           {p.requestedAmount !== null && amountDraft[p.participationId] === undefined && (
                             <button type="button" disabled={locked}
                               onClick={() => void saveAmounts([{ participationId: p.participationId, requestedAmount: p.requestedAmount as number }], '요청 금액을 다시 확인했어요')}>
@@ -507,6 +553,15 @@ function PurchaseView({ id }: { id: number }) {
                 </div>
               )}
             </Section>
+
+            {/* 결제 필수 모집: 제외 이력과 확정 이후 차액 환불(Task 9). 결제가 없는 모집에는 보이지 않는다 */}
+            <ExcludedParticipantsSection sheet={sheet} />
+            {paymentRequired && !editing && (
+              <PurchaseRefundPanel sheet={sheet} status={paymentStatus} onRecheck={() => void paymentSync.recheck()}
+                rechecking={paymentSync.busy} recheckError={paymentSync.error}>
+                {paymentStatus.data && <HostSettlementSummary data={paymentStatus.data} />}
+              </PurchaseRefundPanel>
+            )}
           </div>
 
           {/* ④ 확정·픽업 패널 */}
@@ -610,6 +665,7 @@ function PurchaseView({ id }: { id: number }) {
           <p>정상 {counts.FULL}, 일부 {counts.PARTIAL}, 미구매 {counts.NONE}</p>
           <p>요청 금액 합계 <b>{won(totalAmount)}</b></p>
         </div>
+        {paymentRequired && <ConfirmRefundPreview sheet={sheet} />}
         <label className={s.check}>
           <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
           <span>실제로 산 음료와 수량, 요청 금액을 직접 확인했어요.</span>
@@ -629,6 +685,9 @@ function PurchaseView({ id }: { id: number }) {
           </Button>
         </>}>
         <p className={s.sheetText}>취소한 모집은 다시 열 수 없어요. 참여자에게 취소 사유가 보이고 요청 금액은 발생하지 않아요.</p>
+        {paymentRequired && (
+          <p className={s.sheetText}>결제한 참여자에게는 남은 결제 금액 전체를 테스트 환불해요. <TestPaymentBadge /></p>
+        )}
         <Field label="취소 사유" multiline rows={3} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)}
           placeholder="예: 카페 휴무로 구매하지 못했어요"
           hint={`필수 입력이에요. 참여자에게 그대로 보여요. ${reasonLen}/${CANCEL_REASON_MAX}`}
@@ -713,9 +772,9 @@ function blockerText(blocker: ConfirmBlocker, sheet: PurchaseSheet): { id: strin
     case 'NOTHING_PURCHASED':
       return { id: blocker, text: '산 음료가 하나도 없어요. 확정 대신 모집을 취소해야 해요', target: 'sec-confirm' };
     case 'REQUESTED_AMOUNT_MISSING':
-      return { id: blocker, text: `요청 금액을 입력하지 않은 참여자 ${others.filter((p) => !p.autoZeroAmount && p.requestedAmount === null).length}명`, target: 'sec-amount' };
+      return { id: blocker, text: `자동 계산 금액이 ${won(MAX_REQUESTED_AMOUNT)}을 넘어 직접 입력해야 하는 참여자 ${others.filter((p) => !p.autoZeroAmount && p.requestedAmount === null).length}명`, target: 'sec-amount' };
     case 'AMOUNT_RECHECK_REQUIRED':
-      return { id: blocker, text: `구매 수량이 바뀌어 금액을 다시 확인할 참여자 ${others.filter((p) => !p.autoZeroAmount && p.amountRecheckRequired).length}명`, target: 'sec-amount' };
+      return { id: blocker, text: `구매 수량이 바뀌어 직접 고친 금액을 다시 확인할 참여자 ${others.filter((p) => !p.autoZeroAmount && p.amountRecheckRequired).length}명`, target: 'sec-amount' };
   }
 }
 

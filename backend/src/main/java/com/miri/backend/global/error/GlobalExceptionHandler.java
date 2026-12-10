@@ -23,7 +23,9 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
 	@ExceptionHandler
 	public ResponseEntity<ErrorResponse> handleBusinessException(BusinessException exception) {
-		return toResponse(exception.getErrorCode());
+		ErrorCode errorCode = exception.getErrorCode();
+		return ResponseEntity.status(errorCode.getStatus())
+				.body(new ErrorResponse(errorCode.name(), exception.getResponseMessage()));
 	}
 
 	// 행 잠금 대기 초과와 교착만 503으로 바꾼다. 다른 DB 예외는 아래의 500으로 처리한다.

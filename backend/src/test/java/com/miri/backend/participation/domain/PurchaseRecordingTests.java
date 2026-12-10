@@ -224,28 +224,86 @@ class PurchaseRecordingTests {
 		assertThat(participation.hasPurchaseExceptions()).isTrue();
 	}
 
-	// 금액을 저장하면 재확인을 해제한다. 같은 금액이어도 다시 확인한 것이다(J2).
+	// 수동 금액을 저장하면 재확인을 해제한다. 같은 금액이어도 다시 확인한 것이다(J2).
 	@Test
 	void entersAmountAndClearsRecheck() {
 		participation.applyNormalPurchase();
-		participation.enterRequestedAmount(7500);
+		participation.enterRequestedAmount(7000);
 		participation.recordPurchase(coffee, 2, "품절");
 		assertThat(participation.isAmountRecheckRequired()).isTrue();
 
+		participation.enterRequestedAmount(7000);
+
+		assertThat(participation.getRequestedAmount()).isEqualTo(7000);
+		assertThat(participation.hasManualRequestedAmount()).isTrue();
+		assertThat(participation.isAmountRecheckRequired()).isFalse();
+	}
+
+	// 자동 계산 금액: 기록된 실제 수량 × 스냅샷 가격. 미확인·미구매 품목은 0이다.
+	@Test
+	void calculatesAutoAmountFromActualQuantities() {
+		assertThat(participation.autoRequestedAmount()).isZero();
+		participation.recordPurchase(coffee, 2, "품절");
+		assertThat(participation.autoRequestedAmount()).isEqualTo(3000);
+		participation.recordPurchase(croffle, 0, "품절");
+		assertThat(participation.autoRequestedAmount()).isEqualTo(3000);
+		participation.recordPurchase(croffle, 1, null);
+		assertThat(participation.autoRequestedAmount()).isEqualTo(6000);
+		assertThat(participation.hasManualRequestedAmount()).isFalse();
+	}
+
+	// 자동 계산 금액은 수량을 따라가므로 수량이 바뀌어도 재확인이 필요 없다.
+	@Test
+	void autoAmountNeedsNoRecheck() {
+		participation.applyNormalPurchase();
+		participation.recordPurchase(coffee, 2, "품절");
+
+		assertThat(participation.isAmountRecheckRequired()).isFalse();
+		assertThat(participation.getRequestedAmount()).isNull();
+		assertThat(participation.autoRequestedAmount()).isEqualTo(6000);
+	}
+
+	// 자동 계산 금액과 같은 금액을 입력하면 수동 금액으로 남기지 않는다.
+	@Test
+	void enteringAutoAmountKeepsAuto() {
+		participation.applyNormalPurchase();
+		participation.enterRequestedAmount(7000);
+
 		participation.enterRequestedAmount(7500);
 
-		assertThat(participation.getRequestedAmount()).isEqualTo(7500);
+		assertThat(participation.hasManualRequestedAmount()).isFalse();
+		assertThat(participation.getRequestedAmount()).isNull();
+	}
+
+	// 수동 금액을 지우면 자동 계산 금액으로 돌아가고 재확인도 해제된다. 자동 0원 대상은 되돌릴 수 없다(PAY-09).
+	@Test
+	void resetsToAutoAmount() {
+		participation.applyNormalPurchase();
+		participation.enterRequestedAmount(7000);
+		participation.recordPurchase(coffee, 2, "품절");
+		assertThat(participation.isAmountRecheckRequired()).isTrue();
+
+		participation.resetRequestedAmount();
+
+		assertThat(participation.getRequestedAmount()).isNull();
 		assertThat(participation.isAmountRecheckRequired()).isFalse();
+
+		participation.recordPurchase(coffee, 0, "품절");
+		participation.recordPurchase(croffle, 0, "품절");
+		assertThatThrownBy(participation::resetRequestedAmount).isInstanceOf(BusinessException.class)
+				.extracting("errorCode").isEqualTo(ErrorCode.AMOUNT_NOT_EDITABLE);
 	}
 
 	// 일부라도 구매했으면 0원을 직접 입력할 수 있다. 미확인 품목이 있어도 입력할 수 있다.
 	@Test
 	void acceptsEnteredZeroUnlessFullyUnpurchased() {
 		participation.recordPurchase(coffee, 0, "품절");
+		participation.recordPurchase(croffle, 1, null);
 
 		participation.enterRequestedAmount(0);
 
 		assertThat(participation.getRequestedAmount()).isZero();
+		assertThat(participation.hasManualRequestedAmount()).isTrue();
 	}
 
 	@Test
@@ -258,15 +316,30 @@ class PurchaseRecordingTests {
 		assertThat(participation.getRequestedAmount()).isNull();
 	}
 
+	// 확정 시 적용 금액을 저장한다: 수동 금액이 없으면 자동 계산 금액, 전량 미구매는 0, 수동 금액은 그대로.
 	@Test
-	void settlesAutoZeroOnlyForFullyUnpurchased() {
-		participation.recordPurchase(coffee, 0, "품절");
-		participation.settleAutoZeroAmount();
-		assertThat(participation.getRequestedAmount()).isNull();
+	void settlesAppliedAmount() {
+		participation.recordPurchase(coffee, 2, "품절");
+		participation.recordPurchase(croffle, 1, null);
+		participation.settleRequestedAmount();
+		assertThat(participation.getRequestedAmount()).isEqualTo(6000);
 
-		participation.recordPurchase(croffle, 0, "품절");
-		participation.settleAutoZeroAmount();
-		assertThat(participation.getRequestedAmount()).isZero();
+		Participation unpurchased = Participation.create(BeanUtils.instantiateClass(Recruitment.class),
+				Member.create("park@example.com", "park"));
+		OrderItem latte = OrderItem.create(menu("라떼", 2500), List.of(), 1);
+		unpurchased.replaceItems(Map.of(), List.of(latte));
+		unpurchased.recordPurchase(latte, 0, "품절");
+		unpurchased.settleRequestedAmount();
+		assertThat(unpurchased.getRequestedAmount()).isZero();
+
+		Participation manual = Participation.create(BeanUtils.instantiateClass(Recruitment.class),
+				Member.create("choi@example.com", "choi"));
+		OrderItem mocha = OrderItem.create(menu("모카", 4000), List.of(), 1);
+		manual.replaceItems(Map.of(), List.of(mocha));
+		manual.applyNormalPurchase();
+		manual.enterRequestedAmount(3500);
+		manual.settleRequestedAmount();
+		assertThat(manual.getRequestedAmount()).isEqualTo(3500);
 	}
 
 	// 참고 금액은 long이다. 한 잔 가격이 INT 최댓값인 2잔도 넘치지 않는다.

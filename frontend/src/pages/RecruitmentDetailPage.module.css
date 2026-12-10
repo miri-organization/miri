@@ -546,3 +546,10 @@
 .purchaseCups strong {
   color: var(--text-primary);
 }
+
+/* 예상 복귀 빠른 선택(Task 10-4) */
+.quickTimes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}

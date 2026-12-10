@@ -56,12 +56,12 @@ public enum ErrorCode {
 	PURCHASE_EXCEPTIONS_EXIST(HttpStatus.CONFLICT, "일부 구매 또는 미구매로 기록된 품목이 있습니다. 덮어쓰려면 확인이 필요합니다."),
 	PURCHASE_RECORDED(HttpStatus.CONFLICT, "실제 구매 결과가 있어 취소할 수 없습니다."),
 	NO_PURCHASE_NOT_CONFIRMED(HttpStatus.CONFLICT, "실제로 구매하지 않았음을 확인해 주세요."),
-	AMOUNT_NOT_EDITABLE(HttpStatus.CONFLICT, "요청 금액을 설정할 수 없는 참여자입니다. 담당자 본인과 전량 미구매 참여자는 금액을 입력하지 않습니다."),
+	AMOUNT_NOT_EDITABLE(HttpStatus.CONFLICT, "요청 금액을 설정할 수 없는 참여자입니다. 담당자 본인은 금액이 없고 전량 미구매 참여자는 0원으로 정해집니다."),
 	PURCHASE_NOT_CONFIRMED(HttpStatus.CONFLICT, "구매가 확정된 모집만 픽업을 완료할 수 있습니다."),
 	ACTUAL_QUANTITY_UNCONFIRMED(HttpStatus.CONFLICT, "모든 품목의 구매 결과를 확인해 주세요."),
 	SHORTAGE_REASON_MISSING(HttpStatus.CONFLICT, "미구매 사유를 입력해 주세요."),
 	NOTHING_PURCHASED(HttpStatus.CONFLICT, "실제 구매가 없어 구매를 확정할 수 없습니다. 모집을 취소해 주세요."),
-	REQUESTED_AMOUNT_MISSING(HttpStatus.CONFLICT, "참여자별 요청 금액을 입력해 주세요."),
+	REQUESTED_AMOUNT_MISSING(HttpStatus.CONFLICT, "자동 계산 금액이 요청 금액 상한(1,000,000원)을 넘는 참여자의 요청 금액을 직접 입력해 주세요."),
 	AMOUNT_RECHECK_REQUIRED(HttpStatus.CONFLICT, "구매 수량이 바뀌어 요청 금액을 다시 확인해야 합니다."),
 	DUPLICATE_EMAIL(HttpStatus.CONFLICT, "이미 사용 중인 이메일입니다."),
 	DUPLICATE_NICKNAME(HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다."),
@@ -76,7 +76,42 @@ public enum ErrorCode {
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "요청을 처리하지 못했습니다."),
 	RECEIPT_STORAGE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "영수증 파일을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요."),
 	RECEIPT_IMAGE_PROCESSING_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "영수증 이미지 처리 요청이 많습니다. 잠시 후 다시 시도해 주세요."),
-	SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+	SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요."),
+
+	// Task 9 결제·모의 정산(결제 정책 9장). 결제 필수 모집에서만 발생한다.
+	INVALID_PICKUP_ISSUE_REASON(HttpStatus.BAD_REQUEST, "미수령 사유는 1~100자로 줄바꿈 없이 입력해 주세요."),
+	PAYMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "결제 정보를 찾을 수 없습니다."),
+	SETTLEMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "정산 정보를 찾을 수 없습니다."),
+	PAYMENT_NOT_REQUIRED(HttpStatus.CONFLICT, "결제가 필요하지 않은 모집입니다."),
+	PAYMENT_NOT_OPEN(HttpStatus.CONFLICT, "구매가 시작되었거나 종료된 모집은 결제할 수 없습니다."),
+	HOST_PAYMENT_NOT_ALLOWED(HttpStatus.CONFLICT, "구매 담당자 본인 주문은 결제 대상이 아닙니다."),
+	PAYMENT_IN_PROGRESS(HttpStatus.CONFLICT, "결제 승인을 확인하고 있습니다. 잠시 후 다시 확인해 주세요."),
+	PAYMENT_ALREADY_COMPLETED(HttpStatus.CONFLICT, "이미 결제를 완료했습니다."),
+	PAYMENT_AMOUNT_OUT_OF_RANGE(HttpStatus.CONFLICT, "결제 금액은 100원 이상 1,000,000원 이하여야 합니다."),
+	PAYMENT_AMOUNT_MISMATCH(HttpStatus.CONFLICT, "결제 금액이 주문 금액과 다릅니다. 다시 결제해 주세요."),
+	PAYMENT_EXPIRED(HttpStatus.CONFLICT, "결제 요청 시간이 지났습니다. 다시 결제해 주세요."),
+	PAYMENT_ORDER_CHANGED(HttpStatus.CONFLICT, "결제를 준비한 뒤 주문이 바뀌었습니다. 다시 결제해 주세요."),
+	PAYMENT_FAILED(HttpStatus.CONFLICT, "결제가 완료되지 않았습니다. 다시 결제해 주세요."),
+	PAYMENT_REJECTED(HttpStatus.CONFLICT, "결제가 승인되지 않았습니다. 다른 결제 수단으로 다시 시도해 주세요."),
+	PAYMENT_NOT_CANCELLABLE(HttpStatus.CONFLICT, "구매가 시작되었거나 취소할 결제가 없습니다."),
+	PAYMENT_CONFIRMATION_IN_PROGRESS(HttpStatus.CONFLICT, "결제 승인을 확인하고 있는 참여자가 있습니다. 결제 상태를 다시 확인해 주세요."),
+	PAYMENT_REFUND_IN_PROGRESS(HttpStatus.CONFLICT, "결제 취소(환불)를 처리하고 있는 참여자가 있습니다. 결제 상태를 다시 확인해 주세요."),
+	ORDER_LOCKED_BY_PAYMENT(HttpStatus.CONFLICT, "결제가 진행되었거나 처리 중인 주문은 바꿀 수 없습니다. 결제를 취소한 뒤 다시 시도해 주세요."),
+	NO_PAID_PARTICIPANTS(HttpStatus.CONFLICT, "결제를 완료한 참여자가 없어 구매를 시작할 수 없습니다."),
+	PARTICIPATION_NOT_PAID(HttpStatus.CONFLICT, "결제하지 않아 구매 대상에서 제외된 참여자입니다."),
+	REQUESTED_AMOUNT_EXCEEDS_PAID(HttpStatus.CONFLICT, "요청 금액은 참여자의 결제 금액을 넘을 수 없습니다."),
+	SETTLEMENT_NOT_ACTIONABLE(HttpStatus.CONFLICT, "지금은 수령 확인이나 미수령 신고를 할 수 없습니다."),
+	PICKUP_ALREADY_CONFIRMED(HttpStatus.CONFLICT, "이미 수령을 확인했습니다."),
+	PAYMENT_GATEWAY_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "결제 서비스에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요."),
+	PAYMENT_PROVIDER_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "이 결제를 처리한 결제 서비스를 지금 사용할 수 없습니다. 관리자에게 문의해 주세요."),
+
+	// Task 10-1 기여 포인트(feedback-improvement-design §6). 결제 필수 모집의 비담당 신규 참여에서만 발생한다.
+	INSUFFICIENT_CONTRIBUTION_POINTS(HttpStatus.CONFLICT, "기여 포인트가 부족해 새로 참여할 수 없습니다."),
+
+	// 일반 거래 신고(Task 10-3)
+	TRADE_NOT_FOUND(HttpStatus.NOT_FOUND, "신고할 수 있는 거래를 찾을 수 없습니다."),
+	TRADE_REPORT_NOT_ACTIONABLE(HttpStatus.CONFLICT, "지금은 이 거래를 신고할 수 없습니다."),
+	TRADE_REPORT_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 이 거래를 신고했습니다.");
 
 	private final HttpStatus status;
 

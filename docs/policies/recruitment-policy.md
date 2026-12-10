@@ -164,6 +164,7 @@
 - 담당자가 논리 상태 OPEN 또는 CLOSED에서 사유를 입력해 취소한다 **(기존, BP-07)**. 참여자가 있어도 취소할 수 있다.
 - 취소 사유는 앞뒤 공백 제거 후 1~200자이며 줄바꿈을 허용한다 **(확정 R7)**.
 - `status = CANCELLED`, `cancel_reason`, `cancelled_at = 현재 시각`을 저장한다. 시간 마감 이후의 취소이면 `closed_at = deadline_at`도 함께 저장한다. OPEN에서 취소하면 `closed_at`은 NULL이다.
+- 결제 필수 모집은 결제 승인 처리 중(CONFIRMING)인 시도가 있으면 409 `PAYMENT_CONFIRMATION_IN_PROGRESS`로 일시 제한하고, 취소되면 유효 결제의 남은 금액을 전액 환불한다([결제 정책](payment-policy.md) 4·5장, D21, Task 9).
 - PURCHASING의 취소는 [구매 정책](purchase-policy.md) 9장을 따른다(Task 6-2a). 기록된 실제 구매가 없고 `confirmNoPurchase: true`를 보내야 한다. PURCHASE_CONFIRMED 이후와 CANCELLED의 취소 요청은 409 `RECRUITMENT_CANNOT_BE_CANCELLED`다.
 - 취소된 모집은 다시 열 수 없다 **(기존)**. 참여 행은 삭제하지 않는다. 참여자가 취소 사유를 보고 내 활동에서 다시 찾기 위해서다.
 
@@ -408,6 +409,7 @@ Task 4-1의 권장안을 R1~R13 모두 승인했다. 승인 시 다음을 명확
 | 2026.11.28 | Task 6-2a: PURCHASING 취소(`confirmNoPurchase`), 상세 응답의 구매 시각 3개, 구매 관련 오류 코드는 [구매 정책](purchase-policy.md)으로 연결 |
 | 2026.11.28 | Task 6-2b: 구매 확정과 픽업 완료 구현으로 16장 구매 항목 완료 |
 | 2026.11.28 | Task 7-2: R9 해소(마감 이후 복귀 시각 변경), 공지·복귀 시각 API와 오류 코드 연결, 문자열의 유니코드 줄 구분자 거부(2장), 상세 응답의 `notice` |
+| 2026.12.08 | Task 9: 8장에 결제 필수 모집의 승인 처리 중 취소 제한과 취소 시 전액 환불 연결([결제 정책](payment-policy.md)). 상세 응답의 `paymentRequired` |
 
 ## 16. 후속 Task에서 연결할 정책
 

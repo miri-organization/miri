@@ -61,7 +61,10 @@ class OpenApiDocsTests {
 
 	private static final String RECEIPT_PATH = "/api/recruitments/{recruitmentId}/receipt";
 
-	private static final Set<String> TAGS = Set.of("인증", "회원", "카페·메뉴", "모집", "참여·주문", "구매", "영수증", "내 활동");
+	private static final String PAYMENT_PATH = "/api/recruitments/{recruitmentId}/payments";
+
+	private static final Set<String> TAGS = Set.of("인증", "회원", "카페·메뉴", "모집", "참여·주문", "구매", "영수증", "결제", "내 활동",
+			"기여 포인트", "픽업 실적", "거래 신고");
 
 	/** 컨트롤러가 없고 Spring Security 필터가 처리하는 API. */
 	private static final Set<String> FILTER_OPERATIONS = Set.of("POST /api/auth/login", "POST /api/auth/logout");
@@ -80,7 +83,14 @@ class OpenApiDocsTests {
 			"PATCH /api/recruitments/{recruitmentId}/purchase/amounts",
 			"POST /api/recruitments/{recruitmentId}/purchase/confirm", "POST /api/recruitments/{recruitmentId}/complete",
 			"PUT " + RECEIPT_PATH, "GET " + RECEIPT_PATH, "GET " + RECEIPT_PATH + "/image",
-			"GET /api/members/me/recruitments", "PATCH /api/members/me/nickname");
+			"POST " + PAYMENT_PATH, "POST " + PAYMENT_PATH + "/{orderId}/confirm", "GET " + PAYMENT_PATH + "/me",
+			"POST " + PAYMENT_PATH + "/sync", "POST " + PAYMENT_PATH + "/me/cancel", "GET " + PAYMENT_PATH,
+			"POST /api/recruitments/{recruitmentId}/participations/me/pickup-confirmation",
+			"POST /api/recruitments/{recruitmentId}/participations/me/pickup-issue",
+			"GET /api/members/me/recruitments", "PATCH /api/members/me/nickname",
+			"GET /api/members/me/contribution-points", "GET /api/members/me/pickup-stats",
+			"GET /api/recruitments/{recruitmentId}/pickup-stats/host",
+			"POST /api/recruitments/{recruitmentId}/trade-reports");
 
 	@Autowired
 	private WebApplicationContext webApplicationContext;
@@ -150,7 +160,8 @@ class OpenApiDocsTests {
 	void groupsEveryOperationByDomainWithSummary() {
 		List<String> tagOrder = new ArrayList<>();
 		spec.get("tags").forEach(tag -> tagOrder.add(tag.get("name").asString()));
-		assertThat(tagOrder).containsExactly("인증", "회원", "카페·메뉴", "모집", "참여·주문", "구매", "영수증", "내 활동");
+		assertThat(tagOrder).containsExactly("인증", "회원", "카페·메뉴", "모집", "참여·주문", "구매", "영수증", "결제", "내 활동",
+				"기여 포인트", "픽업 실적", "거래 신고");
 
 		operations().forEach((name, operation) -> {
 			assertThat(operation.get("tags")).as(name).hasSize(1);
@@ -167,6 +178,9 @@ class OpenApiDocsTests {
 					.filter(code -> code.startsWith("2")).toList();
 			if (name.equals("PUT " + RECEIPT_PATH)) {
 				assertThat(success).as(name).containsExactlyInAnyOrder("200", "201");
+			} else if (name.equals("POST " + PAYMENT_PATH + "/{orderId}/confirm")) {
+				// 결제 완료 200, 결과 미확정 202(결제 정책 8장 A2).
+				assertThat(success).as(name).containsExactlyInAnyOrder("200", "202");
 			} else {
 				assertThat(success).as(name).hasSize(1);
 			}
