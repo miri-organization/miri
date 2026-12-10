@@ -94,35 +94,38 @@ Task 6은 구매 시작, 실제 구매 수량·사유, 정상 구매 일괄 반�
 - 일괄 반영만으로는 확정되지 않는다. 상태는 PURCHASING 그대로다 **(기존)**.
 - 검증 순서는 4.3의 1·2·4·5단계와 같고, 그 뒤에 예외 결과를 검사한다. 응답은 변경 후의 구매 시트다.
 
-## 6. 요청 금액 (G2~G4, G9, 보완 1)
+## 6. 요청 금액 (G2~G4, G9, 보완 1, 2026.12.10 자동 계산)
 
-6-2a는 수량이 바뀔 때 금액 상태를 함께 관리하고, 6-2b는 금액 입력 API와 확정 시 0원 저장을 구현한다.
+6-2a는 수량이 바뀔 때 금액 상태를 함께 관리하고, 6-2b는 금액 입력 API와 확정 시 0원 저장을 구현한다. 2026.12.10 사용자 결정으로 요청 금액은 서버가 자동 계산하고 담당자는 필요할 때만 고친다(G2 변경, 13장).
 
 ### 6.1 의미
 
-| 저장값(`requested_amount`) | 구매 진행 중 응답(`requestedAmount`) | 의미 |
+| 저장값(`requested_amount`) | 구매 진행 중 응답(`requestedAmount`, `amountManual`) | 의미 |
 |---|---|---|
-| NULL, 담당자 | null | 담당자는 금액이 없다(PAY-10) |
-| NULL, 전량 미구매 | 0, `autoZeroAmount: true` | 자동 0원. 확정 시 0을 저장한다 |
-| NULL, 그 밖 | null | 미입력. 확정 불가(`REQUESTED_AMOUNT_MISSING`) |
-| 0 | 0, `autoZeroAmount: false` | 담당자가 직접 입력한 0원. 일부라도 구매한 참여자만 가능하다 |
-| 1~1,000,000 | 그 값 | 직접 입력한 금액 |
+| NULL, 담당자 | null, false | 담당자는 금액이 없다(PAY-10) |
+| NULL, 전량 미구매 | 0, false (`autoZeroAmount: true`) | 자동 0원. 확정 시 0을 저장한다 |
+| NULL, 그 밖 | 자동 계산 금액, false | 자동 계산. 수량을 고치면 함께 바뀐다 |
+| NULL, 자동 계산 금액이 1,000,000원 초과 | null, false | 상한을 넘어 저장할 수 없으므로 직접 입력해야 확정할 수 있다(`REQUESTED_AMOUNT_MISSING`) |
+| 0~1,000,000 | 그 값, true | 담당자가 직접 고친 금액(수동 금액). 0원은 일부라도 구매한 참여자만 가능하다 |
 
-- **직접 입력 (G2):** 담당자가 참여자별 요청 금액을 직접 입력한다. 서버의 참고 금액은 응답에만 넣고 저장하지 않는다. 원화 0~1,000,000원 정수다(G9). 담당자 본인의 금액은 항상 NULL이다 **(기존, PAY-10, I7)**.
+- **자동 계산 (G2 변경):** 요청 금액 = 기록된 실제 수량 × 주문 시점 한 잔 가격(스냅샷)의 합이다. 미구매 품목과 미확인 품목은 0이다. 구매 시트의 `referenceAmount`와 같은 값이며 저장하지 않는다. 결제 필수 모집의 결제 금액은 같은 스냅샷의 주문 수량 기준이므로 자동 계산 금액은 결제 금액을 넘지 않는다.
+- **직접 수정:** 할인이나 현장 가격 차이가 있으면 담당자가 금액을 고친다. 고친 금액만 `requested_amount`에 저장한다. 자동 계산 금액과 같은 금액을 저장하면 수동 금액으로 남기지 않고 자동으로 둔다. 원화 0~1,000,000원 정수다(G9). 결제 필수 모집은 결제 금액 이하다(14장). 담당자 본인의 금액은 항상 NULL이다 **(기존, PAY-10, I7)**.
+- **자동 계산으로 되돌리기:** 금액 저장 API에 `requestedAmount: null`을 보내면 수동 금액을 지운다(6.2).
+- **확정 시 저장:** 구매 확정 때 비담당 참여자의 적용 금액(수동 금액, 없으면 자동 계산 금액)을 `requested_amount`에 저장한다. 이후 차액 환불·정산·포인트 반환과 참여자 공개(8.3)는 이 확정 금액을 쓴다. 확정 이후 `amountManual`은 확정 금액이 자동 계산 금액과 다른지다.
 - **자동 0원 (G3, 보완 1):** 모든 품목이 미구매(0)로 확인된 비담당 참여자는 자동 0원이다.
   - 구매 진행 중에는 별도 컬럼 없이 수량에서 계산해 0원으로 응답한다(`autoZeroAmount: true`, `requestedAmount: 0`).
   - 수량 변경을 반영한 결과 전량 미구매이면 기존 입력 금액과 재확인 플래그를 초기화한다(`requested_amount = NULL`, `amount_recheck_required = FALSE`).
   - 자동 0원 대상은 금액을 수정할 수 없다(409 `AMOUNT_NOT_EDITABLE`).
-  - 다시 구매 수량이 생기면 금액이 비어 있으므로 금액 재입력이 필요하다 **(기존, PAY-11)**.
+  - 다시 구매 수량이 생기면 자동 계산 금액이 적용된다(기존 PAY-11의 재입력은 자동 계산으로 대체).
   - 구매 확정 시 DB에 0을 저장한다.
-- **재확인 (G4):** 금액이 입력된 참여자의 품목 실제 수량이 바뀌면 재확인이 필요하다(`amount_recheck_required = TRUE`). 일괄 반영도 같다. 같은 값으로 다시 저장하면 바뀐 것이 아니다(I4). 금액을 다시 저장하면 해제된다. 같은 금액을 다시 저장해도 확인한 것으로 보고 해제한다(J2).
+- **재확인 (G4):** 수동 금액이 있는 참여자의 품목 실제 수량이 바뀌면 재확인이 필요하다(`amount_recheck_required = TRUE`). 자동 계산 금액은 수량을 따라가므로 재확인하지 않는다. 일괄 반영도 같다. 같은 값으로 다시 저장하면 바뀐 것이 아니다(I4). 금액을 다시 저장하면 해제된다. 같은 금액을 다시 저장해도 확인한 것으로 보고 해제한다(J2).
 - **판단 시점 (Task 6-3):** 한 요청(수량 저장, 일괄 반영)의 품목 변경을 모두 적용한 뒤 참여자별 최종 수량으로 한 번만 판단한다. 수량이 바뀌었는지도 참여자의 품목 전체를 요청 전과 비교해 판단한다. 따라서 같은 요청 안에서 품목 순서가 달라도 결과가 같고, 처리 도중 잠깐 전량 미구매가 되는 순서여도 금액을 지우지 않는다.
 
 | 최종 상태 | 금액 | 재확인 |
 |---|---|---|
 | 전량 미구매 | NULL로 초기화 | FALSE |
-| 구매 수량 있음, 기존 금액 있음, 수량 바뀜 | 유지 | TRUE |
-| 구매 수량 있음, 기존 금액 없음 | NULL(재입력 필요) | FALSE |
+| 구매 수량 있음, 수동 금액 있음, 수량 바뀜 | 유지 | TRUE |
+| 구매 수량 있음, 수동 금액 없음 | NULL(자동 계산) | FALSE |
 | 수량이 바뀌지 않음 | 유지 | 유지 |
 
 ### 6.2 금액 저장 API (G5, 보완 3)
@@ -130,23 +133,25 @@ Task 6은 구매 시작, 실제 구매 수량·사유, 정상 구매 일괄 반�
 `PATCH /api/recruitments/{id}/purchase/amounts`
 
 ```json
-{ "amounts": [ { "participationId": 12, "requestedAmount": 4500 } ] }
+{ "amounts": [ { "participationId": 12, "requestedAmount": 4500 }, { "participationId": 13, "requestedAmount": null } ] }
 ```
+
+`requestedAmount`가 숫자면 수동 금액으로 저장하고, null(또는 생략)이면 수동 금액을 지우고 자동 계산 금액으로 되돌린다.
 
 | 순서 | 검사 | 오류 |
 |---|---|---|
 | 1 | 인증, CSRF | 401, 403 |
-| 2 | 형식: `amounts`, `participationId`, `requestedAmount` 필수, 숫자는 JSON 정수만 | 400 `INVALID_INPUT` |
+| 2 | 형식: `amounts`, `participationId` 필수, `requestedAmount`는 JSON 정수 또는 null | 400 `INVALID_INPUT` |
 | 3 | 참여 수 1~30, 같은 참여 두 번 없음 (J1) | 400 `INVALID_INPUT` |
-| 3 | 금액 0~1,000,000 (G9) | 400 `INVALID_REQUESTED_AMOUNT` |
+| 3 | 금액 0~1,000,000 (G9, null 제외) | 400 `INVALID_REQUESTED_AMOUNT` |
 | 4 | 모집글 행 잠금, 존재, 담당자 | 404, 403 |
 | 5 | 잠금 뒤 논리 상태 PURCHASING | 409 `PURCHASE_NOT_IN_PROGRESS` |
 | 6 | 모든 참여가 이 모집의 참여 | 400 `INVALID_PURCHASE_TARGET` |
 | 7 | 담당자 본인이 아니고 자동 0원 대상이 아님 | 409 `AMOUNT_NOT_EDITABLE` |
 
-- 요청에 담긴 참여만 바꾼다. 저장하면 재확인 표시를 해제한다.
-- 금액을 미입력(NULL)으로 되돌리는 요청은 받지 않는다(J1). `requestedAmount: null`은 400이다.
-- 품목에 미확인이 남아 있어도 금액을 입력할 수 있다. 이후 수량이 바뀌면 재확인이 필요하다.
+- 요청에 담긴 참여만 바꾼다. 저장하거나 되돌리면 재확인 표시를 해제한다.
+- 결제 필수 모집의 수동 금액은 결제 금액 이하다(409 `REQUESTED_AMOUNT_EXCEEDS_PAID`). 되돌리기는 상한 검사를 하지 않는다(자동 계산 금액은 결제 금액 이하).
+- 품목에 미확인이 남아 있어도 금액을 고칠 수 있다. 이후 수량이 바뀌면 재확인이 필요하다.
 - 응답은 변경 후의 구매 시트다.
 
 ## 7. 담당자 구매 시트 (6-2a, G10)
@@ -156,12 +161,12 @@ Task 6은 구매 시작, 실제 구매 수량·사유, 정상 구매 일괄 반�
 | 수준 | 필드 |
 |---|---|
 | 모집 | `recruitmentId`, `status`, `totalQuantity`(주문 수량 합), `totalActualQuantity`(기록된 실제 수량 합), `blockers`, `nothingToDeliver` |
-| 참여자 | `participationId`, `nickname`, `host`, `items`, `requestedAmount`, `autoZeroAmount`, `amountRecheckRequired`, `referenceAmount` |
+| 참여자 | `participationId`, `nickname`, `host`, `items`, `requestedAmount`(적용 금액), `autoZeroAmount`, `amountManual`, `amountRecheckRequired`, `referenceAmount`(자동 계산 금액) |
 | 품목 | `orderItemId`, `menuId`, `menuName`, `options`, `unitPrice`, `quantity`, `actualQuantity`, `shortageReason`, `result` |
 
 - 담당자만 본다. 비담당자(참여자 포함)는 403이다 **(기존, 권한표 5·9.3장)**. 회원 ID와 이메일은 보내지 않는다.
 - PURCHASING, PURCHASE_CONFIRMED, COMPLETED에서 볼 수 있다. OPEN, CLOSED, CANCELLED는 409 `PURCHASE_NOT_IN_PROGRESS`다 **(기존, 권한표 9.3장 "실제 구매 결과 조회")**.
-- **참고 금액 (구현 규칙):** `referenceAmount`는 기록된 실제 수량 × 스냅샷 한 잔 가격의 합이다. 미확인 품목은 넣지 않는다. 정상 구매한 품목의 판매가 기준 금액을 안내하는 참고값이며 저장하지 않는다(PAY-02, G2).
+- **자동 계산 금액 (구현 규칙):** `referenceAmount`는 기록된 실제 수량 × 스냅샷 한 잔 가격의 합이다. 미확인 품목은 넣지 않는다. 구매 진행 중 수동 금액이 없으면 `requestedAmount`와 같다(6.1). 저장하지 않는다(PAY-02).
 - **남은 확정 조건 (`blockers`, 구현 규칙):** PURCHASING일 때 아직 충족하지 않은 확정 조건을 8장의 순서로 나열한다. 다른 상태에서는 빈 목록이다. `NOTHING_PURCHASED`는 미확인 품목이 없을 때만 넣는다.
 - **전달할 음료 없음 (`nothingToDeliver`, J3):** 확정 이후(PURCHASE_CONFIRMED, COMPLETED) 담당자 외 참여자의 실제 수량 합이 0이면 true다. 그 전에는 false다. 저장하지 않고 계산한다(논리 설계 3장).
 - 참고 금액과 합계는 `long`으로 계산한다. 한 잔 가격이 INT 최댓값이어도 넘치지 않는다.
@@ -178,12 +183,12 @@ Task 6은 구매 시작, 실제 구매 수량·사유, 정상 구매 일괄 반�
 | 1 | 모든 품목의 실제 수량 확인 | `ACTUAL_QUANTITY_UNCONFIRMED` |
 | 2 | 주문 수량보다 적은 품목의 사유 기록 | `SHORTAGE_REASON_MISSING` |
 | 3 | 전체 실제 수량 1 이상. 0이면 확정 대신 취소 | `NOTHING_PURCHASED` |
-| 4 | 자동 0원이 아닌 비담당 참여자의 금액 입력 | `REQUESTED_AMOUNT_MISSING` |
-| 5 | 재확인이 필요한 금액 없음 | `AMOUNT_RECHECK_REQUIRED` |
+| 4 | 자동 0원이 아닌 비담당 참여자의 금액 확정 가능. 자동 계산되므로 자동 계산 금액이 1,000,000원을 넘고 수동 금액이 없을 때만 걸린다 | `REQUESTED_AMOUNT_MISSING` |
+| 5 | 재확인이 필요한 수동 금액 없음 | `AMOUNT_RECHECK_REQUIRED` |
 
 - **담당자 음료만 구매한 경우 (보완 2):** 다른 참여자는 미구매·자동 0원으로 확정하고 PURCHASE_CONFIRMED를 거친다. 이후 별도의 종료 행위로 COMPLETED가 된다. 종료는 일반 픽업 완료와 같은 `POST /api/recruitments/{id}/complete`를 쓴다. "전달할 음료 없음"은 저장하지 않고 담당자 외 실제 수량 합으로 계산한다 **(기존, BP-16, 논리 설계 3장)**.
 - 1차 MVP는 수동 확인만 있으므로 AI 검토 조건은 없다 **(기존, 권한표 4.4)**.
-- 성공하면 `status = PURCHASE_CONFIRMED`, `confirmed_at = 현재 시각`. 자동 0원 참여자의 금액에 0을 저장한다(G3). 담당자 금액은 NULL 그대로다.
+- 성공하면 `status = PURCHASE_CONFIRMED`, `confirmed_at = 현재 시각`. 비담당 참여자의 적용 금액(수동 금액, 없으면 자동 계산 금액. 자동 0원은 0, G3)을 저장한다. 담당자 금액은 NULL 그대로다.
 - 확정 후에는 주문, 실제 수량, 사유, 금액을 바꿀 수 없다 **(기존, PUR-10, PAY-05)**. 주문 API는 OPEN이 아니면 409 `RECRUITMENT_NOT_OPEN`, 구매 API는 PURCHASING이 아니면 409 `PURCHASE_NOT_IN_PROGRESS`, 취소는 409 `RECRUITMENT_CANNOT_BE_CANCELLED`다.
 
 ### 8.1 픽업 완료 (보완 2)
@@ -281,7 +286,7 @@ Task 6은 구매 시작, 실제 구매 수량·사유, 정상 구매 일괄 반�
 
 | # | 규칙 | 이유 |
 |---|---|---|
-| J1 | 금액 저장 요청은 참여 1~30개, 같은 참여 두 번은 400 `INVALID_INPUT`. `requestedAmount`는 필수이며 미입력(NULL)으로 되돌리지 않는다 | 수량 저장(I1, I2)과 같은 방식. NULL은 "아직 입력하지 않음"이며 입력 후에는 금액을 고친다 |
+| J1 | 금액 저장 요청은 참여 1~30개, 같은 참여 두 번은 400 `INVALID_INPUT`. ~~`requestedAmount`는 필수이며 미입력(NULL)으로 되돌리지 않는다~~ 2026.12.10부터 null은 자동 계산으로 되돌리기 | 수량 저장(I1, I2)과 같은 방식. NULL은 "아직 입력하지 않음"이며 입력 후에는 금액을 고친다 |
 | J2 | 같은 금액을 다시 저장해도 재확인을 해제한다 | 재확인은 담당자가 금액을 다시 확인했다는 행위이므로 값이 같아도 된다(PAY-12) |
 | J3 | 구매 확정과 픽업 완료의 응답은 구매 시트다. 시트에 `nothingToDeliver`를 추가한다 | 두 행위 모두 담당자의 구매 화면에서 일어나고, "전달할 음료 없음" 표시가 필요하다(권한표 4.5) |
 | J4 | 참여자 공개는 내 주문 응답의 `purchase`(확정 전 null)로 한다. 담당자 본인의 금액은 null | 새 API 없이 권한표 5장의 조건부 공개를 지킨다 |
@@ -302,7 +307,7 @@ Task 6은 구매 시작, 실제 구매 수량·사유, 정상 구매 일괄 반�
 | 409 | `PURCHASE_RECORDED` | 실제 수량 1 이상이 기록된 모집의 취소 |
 | 409 | `NO_PURCHASE_NOT_CONFIRMED` | PURCHASING 취소에서 미구매 확인 없음 |
 | 400 | `INVALID_REQUESTED_AMOUNT` | 요청 금액이 0~1,000,000 밖 (6-2b) |
-| 409 | `AMOUNT_NOT_EDITABLE` | 담당자 본인 또는 자동 0원 대상의 금액 저장 (6-2b) |
+| 409 | `AMOUNT_NOT_EDITABLE` | 담당자 본인 또는 자동 0원 대상의 금액 저장·되돌리기 (6-2b) |
 | 409 | `PURCHASE_NOT_CONFIRMED` | PURCHASE_CONFIRMED가 아닌 모집의 픽업 완료 (6-2b) |
 | 409 | `ACTUAL_QUANTITY_UNCONFIRMED`, `SHORTAGE_REASON_MISSING`, `NOTHING_PURCHASED`, `REQUESTED_AMOUNT_MISSING`, `AMOUNT_RECHECK_REQUIRED` | 8장의 확정 조건 (6-2b) |
 
@@ -311,9 +316,9 @@ Task 6은 구매 시작, 실제 구매 수량·사유, 정상 구매 일괄 반�
 | # | 결정 |
 |---|---|
 | G1 | Task 6 범위: 구매 시작·수량·금액·확정·PURCHASING 취소·픽업 완료. 공지·내 활동·복귀 시각 변경은 Task 7 |
-| G2 | 요청 금액은 담당자가 직접 입력. 서버 예상 금액은 참고값으로만 응답하고 저장하지 않음 |
+| G2 | ~~요청 금액은 담당자가 직접 입력. 서버 예상 금액은 참고값으로만 응답하고 저장하지 않음~~ → **2026.12.10 변경:** 서버가 실제 수량 × 스냅샷 가격으로 자동 계산하고, 담당자는 필요할 때만 고친다. 고친 금액만 저장하고 `null`로 자동 계산에 되돌린다. 확정 시 적용 금액 저장(6.1) |
 | G3 | 자동 0원은 별도 컬럼 없이 수량에서 계산. 전량 미구매가 되면 입력 금액을 비우고 확정 시 0 저장 |
-| G4 | 금액이 입력된 참여자의 품목 수량이 바뀌면 항상 재확인(일괄 반영 포함). 금액을 다시 저장하면 해제 |
+| G4 | 금액이 입력된 참여자의 품목 수량이 바뀌면 항상 재확인(일괄 반영 포함). 금액을 다시 저장하면 해제. 2026.12.10부터 수동 금액에만 적용 |
 | G5 | 수량·사유 일괄 저장과 금액 일괄 저장을 분리. 요청에 담긴 것만 변경 |
 | G6 | 예외 결과가 있으면 일괄 반영에 `overwrite: true` 필요, 없으면 409 |
 | G7 | 미구매 사유 1~100자, 줄바꿈 불가, 정상 구매가 되면 자동 삭제 |
@@ -321,7 +326,7 @@ Task 6은 구매 시작, 실제 구매 수량·사유, 정상 구매 일괄 반�
 | G9 | 요청 금액 0~1,000,000원 |
 | G10 | 담당자 구매 시트 API 신설 |
 | G11 | 확정 실패는 조건별 오류 코드를 고정 순서로 |
-| 보완 1 | 전량 미구매자는 구매 진행 중 자동 0원으로 응답, 확정 시 DB에 0 저장. 기존 입력 금액과 재확인 플래그 초기화, 다시 구매 수량이 생기면 금액 재입력 |
+| 보완 1 | 전량 미구매자는 구매 진행 중 자동 0원으로 응답, 확정 시 DB에 0 저장. 기존 입력 금액과 재확인 플래그 초기화, 다시 구매 수량이 생기면 금액 재입력(2026.12.10부터 자동 계산) |
 | 보완 2 | 담당자 음료만 구매해도 PURCHASE_CONFIRMED를 거쳐 별도 종료 행위로 COMPLETED. 기존 complete API 재사용 |
 | 보완 3 | 수량·사유, 요청 금액의 부분 수정 API는 PATCH |
 | 보완 4 | 모집글 행 비관적 잠금 유지. 처리 순서에 따른 복수 성공과 확정 조건 재검사 고려. 동시성은 Task 6-3에서 집중 검증 |
@@ -335,7 +340,7 @@ Task 6은 구매 시작, 실제 구매 수량·사유, 정상 구매 일괄 반�
 |---|---|
 | 구매 시작(3장) | 결제 승인 처리 중인 참여자가 있으면 409 `PAYMENT_CONFIRMATION_IN_PROGRESS`, 참여자 직접 취소가 진행 중·미확정이면 409 `PAYMENT_REFUND_IN_PROGRESS`. 구매 대상 비담당 참여자가 없으면 409 `NO_PAID_PARTICIPANTS`. 성공 시 미결제자 품목을 0·`결제 미완료`로 기록 |
 | 수량 저장·일괄 반영(4·5장) | 미결제로 제외된 참여자 품목 수정 409 `PARTICIPATION_NOT_PAID`, 일괄 반영에서 제외 |
-| 요청 금액(6장) | 요청 금액 ≤ 결제 금액(409 `REQUESTED_AMOUNT_EXCEEDS_PAID`) |
+| 요청 금액(6장) | 수동 금액 ≤ 결제 금액(409 `REQUESTED_AMOUNT_EXCEEDS_PAID`). 자동 계산 금액은 결제 금액을 넘지 않는다. 확정 시에도 다시 확인한다 |
 | 구매 시트(7장) | `participants`는 구매 대상만, `excludedParticipants`는 제외 이력. 집계·`blockers`·`nothingToDeliver`·`targetParticipantCount`는 구매 대상 기준. `paidAmount`, `partialCancelable` 추가 |
 | 구매 확정(8장) | 같은 트랜잭션에서 차액 환불 예약과 정산 대기 생성 |
 | 취소(9장) | 결제 승인 처리 중이면 409 `PAYMENT_CONFIRMATION_IN_PROGRESS`. 취소 시 유효 결제 전액 환불 |
@@ -349,4 +354,5 @@ Task 6은 구매 시작, 실제 구매 수량·사유, 정상 구매 일괄 반�
 | 2026.11.28 | I1~I9, `ck_participation_amount_recheck`, 6-2a 오류 코드·API 계약 승인. Task 6-2b: 금액 저장(6.2), 구매 확정(8장), 픽업 완료(8.1), 시각 순서 검사(8.2), 참여자 공개(8.3), 구현 규칙 J1~J5 |
 | 2026.11.28 | J1~J5, 6-2b API 계약 승인. Task 6-3 결함 수정: 금액 상태를 요청 적용 후 참여자별 최종 수량으로 한 번 판단(6.1), 사유의 U+2028·U+2029 거부(4.2). 동시성 표를 잠금 순서별 결과로 보강(10장) |
 | 2026.12.08 | 결제 필수 모집의 예외(14장) 추가. Task 9 |
+| 2026.12.10 | 요청 금액 자동 계산(사용자 결정). G2 변경: 실제 수량 × 스냅샷 가격 자동 계산, 수동 금액만 저장, `requestedAmount: null`로 자동 계산 복귀(J1 변경), 재확인은 수동 금액만(G4), 확정 시 적용 금액 저장, 구매 시트 `amountManual` 추가, `REQUESTED_AMOUNT_MISSING`은 자동 계산 금액이 상한을 넘을 때만 |
 | 2026.11.28 | 10장 동시성 표: 확정이 먼저일 때 후행 저장·일괄 반영의 409는 확정이 성공한 경우에만 해당함을 명시. 잠금 대기 확인을 후행 요청의 세션과 대상 행으로 한정(정책 변경 없음) |
