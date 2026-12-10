@@ -103,7 +103,7 @@ export function OrderSheet({
         </div>
       }>
       <p className={s.capNote}><Icon name="info" size={16} /><span>전체 정원 {maxQuantity}잔 중 다른 참여자가 {others}잔을 담았어요. 내 주문은 최대 <b>{allowed}잔</b>까지 담을 수 있어요.</span></p>
-      {points && <OrderPointNotice guide={points} />}
+      {points && <div className={s.pointNotice}><OrderPointNotice guide={points} /></div>}
       {!cafe.active && <Callout tone="warn" title="카페의 판매가 중단됐어요">기존 조합의 수량을 유지하거나 줄일 수 있어요.</Callout>}
       {catalog.loading && <p role="status">메뉴를 불러오고 있어요.</p>}
       {Boolean(catalog.error) && <Callout tone="warn" title="메뉴 목록을 불러오지 못했어요" action={<Button size="sm" onClick={catalog.reload}>목록 다시 조회</Button>}>{errorMessage(catalog.error)}</Callout>}
