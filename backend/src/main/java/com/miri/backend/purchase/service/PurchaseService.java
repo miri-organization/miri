@@ -31,8 +31,14 @@ import com.miri.backend.purchase.domain.PurchaseLine;
 import com.miri.backend.purchase.domain.PurchaseRequestPolicy;
 import com.miri.backend.purchase.dto.ApplyAllRequest;
 import com.miri.backend.purchase.dto.PurchaseAmountsRequest;
+import com.miri.backend.purchase.dto.PurchaseConfirmRequest;
 import com.miri.backend.purchase.dto.PurchaseItemsRequest;
 import com.miri.backend.purchase.dto.PurchaseSheetResponse;
+import com.miri.backend.receipt.domain.ReceiptAnalysis;
+import com.miri.backend.receipt.service.ReceiptAnalysisEdits;
+import com.miri.backend.receipt.service.ReceiptAnalysisInvalidator;
+import com.miri.backend.recruitment.domain.AnalysisUsage;
+import com.miri.backend.recruitment.domain.ConfirmPath;
 import com.miri.backend.recruitment.domain.Recruitment;
 import com.miri.backend.recruitment.domain.RecruitmentStatus;
 import com.miri.backend.recruitment.dto.RecruitmentResponse;
@@ -67,6 +73,10 @@ public class PurchaseService {
 	private final RefundService refundService;
 
 	private final ContributionPointService contributionPointService;
+
+	private final ReceiptAnalysisInvalidator receiptAnalysisInvalidator;
+
+	private final ReceiptAnalysisEdits receiptAnalysisEdits;
 
 	private final TransactionTemplate transactionTemplate;
 
@@ -194,6 +204,15 @@ public class PurchaseService {
 	 * 차액 환불과 정산 대기를 예약하고, 커밋한 뒤 트랜잭션 밖에서 환불을 실행한다. 환불 결과와 관계없이 확정은 유지된다.
 	 */
 	public PurchaseSheetResponse confirm(Long memberId, Long recruitmentId) {
+		return confirm(memberId, recruitmentId, new PurchaseConfirmRequest.Manual());
+	}
+
+	/**
+	 * 확정 모드를 받는 확정(Task 8-5b). 수동 확정은 기존과 같다. AI 활용 확정은 기존 조건과 결제 공급자 확인을 모두 통과한 뒤
+	 * 영수증 분석 조건(최신 유효 성공본, 버전, 재분석 없음, 검토 완료)을 검사한다. 어느 경로든 확정 경로와 분석 활용 여부를
+	 * 같은 트랜잭션에 기록하고, AI 활용이면 분석의 사용 시각도 기록한다. 환불·정산·포인트 처리 순서는 그대로다.
+	 */
+	public PurchaseSheetResponse confirm(Long memberId, Long recruitmentId, PurchaseConfirmRequest mode) {
 		Confirmed confirmed = transactionTemplate.execute(status -> {
 			Recruitment recruitment = lockPurchasing(recruitmentId, memberId);
 			List<Participation> participations = participationRepository.findAllWithMemberAndItems(recruitmentId);
@@ -203,10 +222,23 @@ public class PurchaseService {
 				throw new BusinessException(blockers.getFirst().getErrorCode());
 			}
 			purchasePaymentService.requireProviderForConfirm(payments);
+			Instant now = now();
+			ReceiptAnalysis used = switch (mode) {
+				case PurchaseConfirmRequest.Manual manual -> null;
+				case PurchaseConfirmRequest.AiAssisted ai -> receiptAnalysisEdits.requireAiConfirmable(recruitment,
+						ai.receiptRevision(), ai.analysisId(), ai.comparisonVersion(), ai.editVersion(), now);
+			};
 			participations.stream().filter(participation -> !PurchaseConditions.isHost(participation, memberId))
 					.forEach(Participation::settleRequestedAmount);
-			Instant now = now();
 			recruitment.confirmPurchase(now);
+			if (used == null) {
+				recruitment.recordConfirmSummary(ConfirmPath.MANUAL, receiptAnalysisEdits.manualUsage(recruitmentId));
+			} else {
+				used.markUsed(now);
+				recruitment.recordConfirmSummary(ConfirmPath.AI_ASSISTED, AnalysisUsage.USED);
+			}
+			// 구매가 끝났으므로 진행 중인 영수증 분석은 결과를 반영하지 않는다(Task 8-6).
+			receiptAnalysisInvalidator.onPurchaseEnded(recruitmentId, now);
 			List<Long> refunds = purchasePaymentService.reserveOnConfirm(payments, participations, now);
 			// 정산 몫이 생기지 않은(요청 금액 0원) 참여의 기여 포인트 예약을 반환한다. 양수 몫은 A7까지 유지한다(Task 10-1).
 			contributionPointService.returnWithoutSettlement(recruitment, participations);

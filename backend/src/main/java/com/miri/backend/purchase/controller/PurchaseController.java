@@ -1,5 +1,6 @@
 package com.miri.backend.purchase.controller;
 
+import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -9,15 +10,23 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.miri.backend.global.error.BusinessException;
+import com.miri.backend.global.error.ErrorCode;
 import com.miri.backend.global.security.MemberPrincipal;
 import com.miri.backend.purchase.dto.ApplyAllRequest;
 import com.miri.backend.purchase.dto.PurchaseAmountsRequest;
+import com.miri.backend.purchase.dto.PurchaseConfirmRequest;
 import com.miri.backend.purchase.dto.PurchaseItemsRequest;
 import com.miri.backend.purchase.dto.PurchaseSheetResponse;
 import com.miri.backend.purchase.service.PurchaseService;
+import com.miri.backend.receipt.controller.StrictJson;
+import com.miri.backend.receipt.domain.Receipt;
 import com.miri.backend.recruitment.dto.RecruitmentResponse;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -98,12 +107,33 @@ public class PurchaseController {
 	@ApiResponse(responseCode = "200", description = "성공")
 	@ApiResponse(responseCode = "403", description = "`ACCESS_DENIED` 담당자가 아님")
 	@ApiResponse(responseCode = "404", description = "`RECRUITMENT_NOT_FOUND` 없는 모집글")
-	@ApiResponse(responseCode = "409", description = "`PURCHASE_NOT_IN_PROGRESS`, `ACTUAL_QUANTITY_UNCONFIRMED`, `SHORTAGE_REASON_MISSING`, `NOTHING_PURCHASED`, `REQUESTED_AMOUNT_MISSING`, `AMOUNT_RECHECK_REQUIRED`")
+	@ApiResponse(responseCode = "409", description = "`PURCHASE_NOT_IN_PROGRESS`, `ACTUAL_QUANTITY_UNCONFIRMED`, `SHORTAGE_REASON_MISSING`, `NOTHING_PURCHASED`, `REQUESTED_AMOUNT_MISSING`, `AMOUNT_RECHECK_REQUIRED`. AI 활용 확정만 이후 `RECEIPT_REVISION_CONFLICT`, `RECEIPT_ANALYSIS_NOT_EFFECTIVE`, `RECEIPT_ANALYSIS_IN_PROGRESS`, `RECEIPT_EDIT_CONFLICT`, `RECEIPT_REVIEW_REQUIRED`")
 	@ApiResponse(responseCode = "503", description = "`PAYMENT_PROVIDER_UNAVAILABLE` 결제 필수 모집에서 결제 공급자 설정 불일치(상태 변경 없음)")
+	@io.swagger.v3.oas.annotations.parameters.RequestBody(required = false, description = "생략하면 기존과 같은 수동 확정입니다. "
+			+ "AI 활용 확정은 확인한 최신 유효 분석과 두 버전을 보냅니다.", content = @Content(
+			mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = PurchaseConfirmRequest.class)))
 	@PostMapping("/purchase/confirm")
 	public PurchaseSheetResponse confirm(@AuthenticationPrincipal MemberPrincipal principal,
-			@PathVariable Long recruitmentId) {
-		return purchaseService.confirm(principal.memberId(), recruitmentId);
+			@PathVariable Long recruitmentId, @Parameter(hidden = true) @RequestBody(required = false) byte[] body) {
+		return purchaseService.confirm(principal.memberId(), recruitmentId, confirmMode(body));
+	}
+
+	/** 본문이 없으면 수동 확정이다. {@code {}}, 지원하지 않는 모드, 알 수 없는 필드, 범위 밖 값은 400이다(Task 8-2 계약서 §4). */
+	private static PurchaseConfirmRequest confirmMode(byte[] body) {
+		if (body == null || body.length == 0) {
+			return new PurchaseConfirmRequest.Manual();
+		}
+		PurchaseConfirmRequest mode = StrictJson.read(body, PurchaseConfirmRequest.class);
+		if (mode instanceof PurchaseConfirmRequest.AiAssisted ai && (outOfRange(ai.receiptRevision(), 1)
+				|| ai.analysisId() == null || ai.analysisId() < 1 || outOfRange(ai.comparisonVersion(), 0)
+				|| outOfRange(ai.editVersion(), 0))) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT);
+		}
+		return mode;
+	}
+
+	private static boolean outOfRange(Long value, long min) {
+		return value == null || value < min || value > Receipt.MAX_REVISION;
 	}
 
 	@Operation(summary = "픽업 완료", description = "담당자만, PURCHASE_CONFIRMED. COMPLETED로 바뀐다. 전달할 음료가 없는 모집도 같은 API로 종료한다.")

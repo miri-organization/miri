@@ -716,3 +716,53 @@
 .amountReset:disabled {
   opacity: 0.5;
 }
+
+/* 확인 방법(수동·AI 활용) 선택. 프로토타입 ReceiptModal의 선택지 모양 */
+.paths {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-2);
+}
+.path {
+  display: flex;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--border-default);
+  cursor: pointer;
+}
+.path input {
+  margin-top: 3px;
+  accent-color: var(--text-primary);
+  flex-shrink: 0;
+}
+.path span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.path b {
+  font-size: var(--fs-15);
+}
+.path small {
+  font-size: var(--fs-13);
+  color: var(--text-secondary);
+}
+.pathOn {
+  box-shadow: inset 0 0 0 2px var(--action-primary);
+}
+.pathOff {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.paths {
+  margin-bottom: var(--sp-3);
+}
+.usageNote {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: var(--sp-2);
+  font-size: var(--fs-14);
+  color: var(--text-secondary);
+}

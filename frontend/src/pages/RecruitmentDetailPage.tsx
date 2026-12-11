@@ -622,6 +622,15 @@ function DetailActions({ r, role, full, deadlinePending, orderBlocked, onOpen, p
           </Button>
         </ActionBar>
       );
+    case 'CANCELLED':
+      // 구매를 시작한 뒤 취소한 모집만 영수증이 있을 수 있다(보관 기간 동안 담당자만 볼 수 있다)
+      return r.purchaseStartedAt ? (
+        <ActionBar>
+          <Button size="lg" block variant="secondary" icon="receipt" to={`/r/${r.recruitmentId}/purchase`}>
+            영수증 보기
+          </Button>
+        </ActionBar>
+      ) : null;
     default:
       return null;
   }

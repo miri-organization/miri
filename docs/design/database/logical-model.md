@@ -33,7 +33,7 @@
 | `order_item_option` | 품목의 선택 옵션과 주문 시점 스냅샷 | P0 | 확정 (2026.11.27) |
 | `receipt` | 모집별 영수증 슬롯과 마지막 리비전 번호 | 2차 | 확정 (V8) |
 | `receipt_image` | 영수증 이미지 리비전, 저장 및 삭제 상태 | 2차 | 확정 (V8) |
-| `receipt_analysis` | AI 분석 시도 | 2차 | 계약 승인, 후속 구현 |
+| `receipt_analysis` | AI 분석 시도 | 2차 | 구현 (V14, Task 8-5a) |
 | `analysis_line` | 추출 품목의 AI 원본과 수정값 | 2차 | 계약 승인, 후속 구현 |
 | `comparison_item` | 주문과 영수증의 비교, 검토 설명 | 2차 | 계약 승인, 후속 구현 |
 

@@ -18,6 +18,7 @@ import com.miri.backend.global.error.BusinessException;
 import com.miri.backend.global.error.ErrorCode;
 import com.miri.backend.receipt.ReceiptImageProperties;
 import com.miri.backend.receipt.domain.Receipt;
+import com.miri.backend.receipt.domain.ReceiptAnalysis;
 import com.miri.backend.receipt.domain.ReceiptImage;
 import com.miri.backend.receipt.domain.ReceiptImageId;
 import com.miri.backend.receipt.dto.ReceiptResponse;
@@ -37,7 +38,8 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class ReceiptImageTransactions {
 
-	private static final Set<RecruitmentStatus> VISIBLE_STATES = EnumSet.of(RecruitmentStatus.PURCHASING,
+	/** 담당자가 영수증과 분석 자료를 조회할 수 있는 모집 상태(계약서 §4). */
+	static final Set<RecruitmentStatus> VISIBLE_STATES = EnumSet.of(RecruitmentStatus.PURCHASING,
 			RecruitmentStatus.PURCHASE_CONFIRMED, RecruitmentStatus.COMPLETED, RecruitmentStatus.CANCELLED);
 
 	private final RecruitmentRepository recruitments;
@@ -49,6 +51,12 @@ public class ReceiptImageTransactions {
 	private final EntityManager entityManager;
 
 	private final ReceiptImageProperties properties;
+
+	private final ReceiptAnalysisQueries analysisQueries;
+
+	private final ReceiptAnalysisRequests analysisRequests;
+
+	private final ReceiptAnalysisInvalidator analysisInvalidator;
 
 	private final Clock clock;
 
@@ -70,13 +78,18 @@ public class ReceiptImageTransactions {
 	@Transactional(readOnly = true)
 	public ReceiptResponse getReceipt(long memberId, long recruitmentId) {
 		Instant now = now();
-		requireReadable(hostedRecruitment(memberId, recruitmentId), now);
+		Recruitment recruitment = hostedRecruitment(memberId, recruitmentId);
+		requireReadable(recruitment, now);
 		return receipts.findByRecruitmentId(recruitmentId)
 				.map(receipt -> {
-					ReceiptResponse.Image image = images.findByCurrentReceiptId(receipt.getId())
-							.map(current -> metadata(current, now)).orElse(null);
+					Optional<ReceiptImage> current = images.findByCurrentReceiptId(receipt.getId());
+					ReceiptResponse.Image image = current.map(found -> metadata(found, now)).orElse(null);
+					// 분석 시도와 결과는 현재 이미지 기준으로만 조회한다. 호출 횟수는 모집의 모든 리비전을 센다.
+					var analysis = current.map(found -> analysisQueries.summary(recruitment, found, now))
+							.orElse(ReceiptAnalysisQueries.Summary.NONE);
 					return new ReceiptResponse(receipt.getId(), receipt.getLastRevision(), image,
-							null, null, false, properties.maxExternalAttempts());
+							analysis.latestAttempt(), analysis.effectiveAnalysisId(), analysis.editable(),
+							analysisRequests.remainingCalls(receipt.getId()));
 				})
 				.orElseGet(() -> new ReceiptResponse(null, 0, null, null, null, false,
 						properties.maxExternalAttempts()));
@@ -128,6 +141,8 @@ public class ReceiptImageTransactions {
 		} else {
 			images.findByCurrentReceiptId(receipt.getId())
 					.ifPresent(previous -> previous.retire(now.plus(properties.replacementGrace())));
+			// 교체 전 리비전의 진행 중 분석은 같은 트랜잭션에서 무효화한다(계약서 §1 교체 순서).
+			analysisInvalidator.invalidateActive(receipt.getId(), ReceiptAnalysis.InvalidationCode.REPLACED, now);
 			// InnoDB의 유일 제약은 다음 INSERT 전에 현재 행의 UPDATE가 도달해야 한다.
 			images.flush();
 		}
@@ -203,13 +218,13 @@ public class ReceiptImageTransactions {
 		return recruitment;
 	}
 
-	private static void requireHost(Recruitment recruitment, long memberId) {
+	static void requireHost(Recruitment recruitment, long memberId) {
 		if (!recruitment.isHostedBy(memberId)) {
 			throw new BusinessException(ErrorCode.ACCESS_DENIED);
 		}
 	}
 
-	private static void requireReadable(Recruitment recruitment, Instant now) {
+	static void requireReadable(Recruitment recruitment, Instant now) {
 		if (!VISIBLE_STATES.contains(recruitment.statusAt(now))) {
 			throw new BusinessException(ErrorCode.PURCHASE_NOT_IN_PROGRESS);
 		}

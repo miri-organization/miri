@@ -83,6 +83,9 @@ class OpenApiDocsTests {
 			"PATCH /api/recruitments/{recruitmentId}/purchase/amounts",
 			"POST /api/recruitments/{recruitmentId}/purchase/confirm", "POST /api/recruitments/{recruitmentId}/complete",
 			"PUT " + RECEIPT_PATH, "GET " + RECEIPT_PATH, "GET " + RECEIPT_PATH + "/image",
+			"POST " + RECEIPT_PATH + "/analyses", "GET " + RECEIPT_PATH + "/analyses/{analysisId}",
+			"PATCH " + RECEIPT_PATH + "/analyses/{analysisId}/lines",
+			"PATCH " + RECEIPT_PATH + "/analyses/{analysisId}/reviews",
 			"POST " + PAYMENT_PATH, "POST " + PAYMENT_PATH + "/{orderId}/confirm", "GET " + PAYMENT_PATH + "/me",
 			"POST " + PAYMENT_PATH + "/sync", "POST " + PAYMENT_PATH + "/me/cancel", "GET " + PAYMENT_PATH,
 			"POST /api/recruitments/{recruitmentId}/participations/me/pickup-confirmation",
@@ -178,6 +181,9 @@ class OpenApiDocsTests {
 					.filter(code -> code.startsWith("2")).toList();
 			if (name.equals("PUT " + RECEIPT_PATH)) {
 				assertThat(success).as(name).containsExactlyInAnyOrder("200", "201");
+			} else if (name.equals("POST " + RECEIPT_PATH + "/analyses")) {
+				// 신규·진행 중 재전송 202, 끝난 요청의 재전송 200(계약서 §4).
+				assertThat(success).as(name).containsExactlyInAnyOrder("200", "202");
 			} else if (name.equals("POST " + PAYMENT_PATH + "/{orderId}/confirm")) {
 				// 결제 완료 200, 결과 미확정 202(결제 정책 8장 A2).
 				assertThat(success).as(name).containsExactlyInAnyOrder("200", "202");
@@ -332,7 +338,8 @@ class OpenApiDocsTests {
 		operations().forEach((name, operation) -> operation.path("parameters").forEach(parameter -> {
 			String parameterName = parameter.path("name").asString();
 			if (ActorBinding.EXPECTED_ACTOR.equals(parameterName)
-					|| (name.equals("PUT " + RECEIPT_PATH) && "Idempotency-Key".equals(parameterName))) {
+					|| ((name.equals("PUT " + RECEIPT_PATH) || name.equals("POST " + RECEIPT_PATH + "/analyses"))
+							&& "Idempotency-Key".equals(parameterName))) {
 				assertThat(parameter.path("in").asString()).as(name).isEqualTo("header");
 			} else {
 				assertThat(parameter.path("in").asString()).as(name).isIn("path", "query");

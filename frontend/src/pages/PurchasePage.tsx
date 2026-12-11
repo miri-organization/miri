@@ -8,7 +8,9 @@
  *   확정은 최신 서버 시트를 기준으로 한다.
  * - 회원별 화면이므로 인증 세대가 바뀌면 초안과 조회 결과를 모두 버린다. 담당자 확인(상세의 viewerRole) 전에는
  *   구매 시트를 읽지 않는다. 요청 단위 계정 확인은 공통 API 계층이 모든 구매 API에 적용한다.
- * - 영수증 등록과 AI 분석(2차 마일스톤)은 이 화면에서 제외한다. 화면 참고용 프로토타입은 PurchasePagePrototype.tsx에 남긴다(라우트 미연결).
+ * - 영수증 등록과 AI 분석(F-7)은 선택 단계다(receipt/ReceiptSection). 분석 결과는 구매 수량·금액을 직접 바꾸지 않고,
+ *   입력 칸 채우기와 부족분 설명도 기존 구매 수량 저장으로만 기록한다. 확정은 담당자가 수동 또는 AI 활용을 골라 요청한다.
+ *   영수증이 없거나 분석이 실패·비활성이어도 수동 확정은 그대로 된다.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -25,6 +27,7 @@ import {
   shortageReasonError,
   type ConfirmBlocker,
   type PurchaseAmountInput,
+  type PurchaseItemInput,
   type PurchaseSheet,
   type PurchaseSheetItem,
   type PurchaseSheetParticipant,
@@ -53,7 +56,11 @@ import { Sheet } from '../components/Sheet';
 import { Badge, CupGlyph, ResultMark, StatusChip } from '../components/status';
 import { Button, Callout, Field, Section, Segmented, Stepper } from '../components/ui';
 import { won } from '../domain/format';
-import { RESULT_LABEL, STATUS_LABEL } from '../domain/labels';
+import { RESULT_LABEL, STATUS_LABEL, USAGE_LABEL } from '../domain/labels';
+import { ITEM_CLASS_LABEL, classifyItem, optionLabel, type PrefillPlan } from '../receipt/analysisModel';
+import { ReceiptSection } from '../receipt/ReceiptSection';
+import { useReceipt } from '../receipt/useReceipt';
+import { useCaptureStore, type CaptureStore } from '../receipt/ReceiptCapture';
 import type { PurchaseResult } from '../domain/types';
 import { NotFoundPage } from './NotFoundPage';
 import L from './layout.module.css';
@@ -77,6 +84,18 @@ export function PurchasePage() {
 }
 
 function PurchaseView({ id }: { id: number }) {
+  const capture = useCaptureStore();
+
+  return (
+    <>
+      {/* 세션 재확인 중 구매 화면이 사라져도 파일 선택 결과를 받는다. */}
+      <input ref={capture.input} type="file" accept="image/*" hidden onChange={(e) => void capture.pick(e.target.files?.[0])} />
+      <PurchaseContent id={id} capture={capture} />
+    </>
+  );
+}
+
+function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore }) {
   const { session, verifySession } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
@@ -94,6 +113,11 @@ function PurchaseView({ id }: { id: number }) {
     session, enabled: readable && paymentRequired && (r?.status === 'PURCHASE_CONFIRMED' || r?.status === 'COMPLETED'), refetchOnVisible: true,
   });
   const paymentSync = useHostPaymentSync({ id, status: paymentStatus, onStale: () => { detail.reload(); sheetQuery.reload(); } });
+  // 영수증(F-7): 담당자이고 구매 시트를 볼 수 있을 때만 읽는다. 구매가 끝났다는 응답이면 구매 시트도 다시 읽는다.
+  // 상세를 다시 읽는 동안(탭 복귀 등)에도 영수증 상태를 비우지 않는다. 계정이 바뀌면 화면 전체가 새로 만들어진다.
+  // 취소된 모집도 담당자는 보관 기간 안의 영수증과 분석 결과를 볼 수만 있다(구매 시트는 없다).
+  const cancelledHost = Boolean(r && r.viewerRole === 'HOST' && r.status === 'CANCELLED');
+  const receipt = useReceipt({ id, enabled: readable || cancelledHost, onStale: () => refresh(), onConflict: () => sheetQuery.reload() });
 
   const [qtyDraft, setQtyDraft] = useState<Record<number, number>>({});
   const [reasonDraft, setReasonDraft] = useState<Record<number, string>>({});
@@ -105,6 +129,10 @@ function PurchaseView({ id }: { id: number }) {
   const [blockersOpen, setBlockersOpen] = useState(false);
   const [failure, setFailure] = useState<{ scope: Scope; error: unknown } | null>(null);
   const [busy, setBusy] = useState<Scope | null>(null);
+  const [confirmPath, setConfirmPath] = useState<'AI' | 'MANUAL'>('MANUAL');
+  /** 영수증 수량 채우기로 넣은 저장 전 값과 그 근거(분석). 근거가 바뀌면 손대지 않은 값은 버린다 */
+  const [prefillNote, setPrefillNote] = useState<(PrefillPlan & { basis: string; filled: Record<number, number> }) | null>(null);
+  const [prefillDropped, setPrefillDropped] = useState(false);
   const inFlight = useRef(false);
   const mounted = useRef(false);
   const checkedDenial = useRef(false);
@@ -141,18 +169,20 @@ function PurchaseView({ id }: { id: number }) {
    * 입력 형식 오류(400)가 아니면 상태·권한·계정이 바뀌었거나 처리 여부를 모를 수 있으므로 최신 시트를 다시 읽는다.
    */
   async function run<T>(scope: Scope, action: () => Promise<T>, done: (result: T) => void, handle?: (error: unknown) => boolean) {
-    if (inFlight.current || !session?.isCurrent()) return;
+    if (inFlight.current || !session?.isCurrent()) return false;
     inFlight.current = true;
     setBusy(scope);
     setFailure(null);
     try {
       const result = await action();
-      if (!mounted.current || !session.isCurrent()) return;
+      if (!mounted.current || !session.isCurrent()) return false;
       done(result);
+      return true;
     } catch (error) {
-      if (!mounted.current || !session.isCurrent()) return;
+      if (!mounted.current || !session.isCurrent()) return false;
       if (!(error instanceof ApiError && error.status === 400) || isAccountChanged(error)) refresh();
       if (!handle?.(error)) setFailure({ scope, error });
+      return false;
     } finally {
       inFlight.current = false;
       setBusy(null);
@@ -191,14 +221,74 @@ function PurchaseView({ id }: { id: number }) {
   const amountInvalid = changedAmounts.some((p) => Number(amountText(p)) > MAX_REQUESTED_AMOUNT || exceedsPaid(p, amountText(p)));
   const dirty = changedItems.length > 0 || changedAmounts.length > 0;
 
-  const saveItems = () => run('items', () => recordPurchaseItems(id, changedItems.map(({ item }) => {
+  // 영수증 교체·재분석·결과 수정으로 채우기 근거가 바뀌면, 그 분석에서 채운 뒤 손대지 않은 저장 전 수량만 버린다.
+  // 담당자가 고친 값과 직접 입력한 다른 품목은 그대로 둔다. 근거를 아직 읽는 중이면(undefined) 버리지는 않지만,
+  // 채운 근거가 지금도 같다고 확인될 때까지 구매 수량 저장을 막는다.
+  const prefillUnconfirmed = prefillNote !== null && receipt.basis !== prefillNote.basis;
+  const prefillStale = prefillUnconfirmed && receipt.basis !== undefined;
+  useEffect(() => {
+    if (!prefillStale || !prefillNote) return;
+    const { filled } = prefillNote;
+    setQtyDraft((draft) => {
+      const next = { ...draft };
+      for (const [key, q] of Object.entries(filled)) if (next[Number(key)] === q) delete next[Number(key)];
+      return next;
+    });
+    setPrefillNote(null);
+    setPrefillDropped(true);
+    showToast('영수증 분석이 바뀌어 영수증으로 채운 저장 전 수량을 지웠어요');
+  }, [prefillStale]);
+
+  const saveItems = () => !prefillUnconfirmed && run('items', () => recordPurchaseItems(id, changedItems.map(({ item }) => {
     const q = qtyOf(item) as number;
     return { orderItemId: item.orderItemId, actualQuantity: q, shortageReason: q < item.quantity ? reasonOf(item).trim() || null : null };
   })), (next) => {
     setQtyDraft({});
     setReasonDraft({});
+    setPrefillNote(null);
+    setPrefillDropped(false);
     onSheet(next, '구매 수량을 저장했어요');
   });
+
+  /** 영수증 검토의 부족분 설명에서 쓰는 구매 수량 저장(같은 API). 저장한 품목의 입력 중인 값은 버린다 */
+  const saveReceiptItems = async (inputs: PurchaseItemInput[]) => {
+    let saved = null as PurchaseSheet | null;
+    await run('items', () => recordPurchaseItems(id, inputs), (next) => {
+      saved = next;
+      const ids = new Set(inputs.map((i) => i.orderItemId));
+      const omit = <V,>(draft: Record<number, V>) => Object.fromEntries(Object.entries(draft).filter(([k]) => !ids.has(Number(k)))) as Record<number, V>;
+      setQtyDraft(omit);
+      setReasonDraft(omit);
+      onSheet(next, '구매 수량을 저장했어요');
+    });
+    return saved;
+  };
+
+  /** 영수증 기준 수량을 입력 칸에 채운다. 저장된 값과 같으면 입력 중인 값을 지운다. 저장은 담당자가 한다 */
+  const applyPrefill = (plan: PrefillPlan) => {
+    const basis = receipt.basis;
+    if (!basis) return;
+    // 개수는 상태 갱신 함수 밖에서 센다(갱신 함수는 나중에 실행된다)
+    const changes = rows.flatMap(({ item }) => {
+      const q = plan.quantities[item.orderItemId];
+      return q === undefined ? [] : [{ id: item.orderItemId, q, same: q === item.actualQuantity }];
+    });
+    const filled = changes.filter((c) => !c.same).length;
+    setQtyDraft((draft) => {
+      const next = { ...draft };
+      for (const { id, q, same } of changes) {
+        if (same) delete next[id];
+        else next[id] = q;
+      }
+      return next;
+    });
+    setPrefillNote({ ...plan, basis, filled: Object.fromEntries(changes.filter((c) => !c.same).map((c) => [c.id, c.q])) });
+    setPrefillDropped(false);
+    goto('sec-actual');
+    const total = Object.keys(plan.quantities).length;
+    showToast(total === 0 ? '영수증으로 정할 수 있는 수량이 없어요. 직접 입력해 주세요'
+      : filled === 0 ? '저장된 수량이 이미 영수증과 같아요' : `영수증 기준으로 ${filled}개 품목을 채웠어요. 확인하고 저장해 주세요`);
+  };
 
   const saveAmounts = (targets: PurchaseAmountInput[], message: string) =>
     run('amounts', () => savePurchaseAmounts(id, targets), (next) => {
@@ -222,10 +312,32 @@ function PurchaseView({ id }: { id: number }) {
     return false;
   });
 
-  const confirm = () => run('confirm', () => confirmPurchase(id), (next) => {
+  const aiPayload = receipt.ai.payload;
+  const usingAi = confirmPath === 'AI';
+  const confirm = () => run('confirm', () => confirmPurchase(id, usingAi && aiPayload ? aiPayload : undefined), (next) => {
     setAsk(null);
-    onSheet(next, '구매를 확정했어요. 참여자에게 구매 결과와 요청 금액이 보여요.');
+    receipt.reloadAll();
+    onSheet(next, usingAi
+      ? '영수증 분석 결과와 함께 구매를 확정했어요. 참여자에게 구매 결과와 요청 금액이 보여요.'
+      : '구매를 확정했어요. 참여자에게 구매 결과와 요청 금액이 보여요.');
+  }, (error) => {
+    // 영수증이 바뀌었거나 분석 결과가 최신이 아니면 영수증 상태도 다시 읽는다(확정은 되지 않았다).
+    // 담당자가 확인한 내용이 더 이상 최신이 아니므로 확인 체크를 풀고 최신 결과를 다시 확인하게 한다.
+    if (error instanceof ApiError && error.code.startsWith('RECEIPT_')) {
+      receipt.reloadAll();
+      setChecked(false);
+    }
+    return false;
   });
+
+  // 확정 시트를 연 동안 AI 활용 확정의 기준(리비전·분석·비교·편집 버전)이 바뀌면 확인 체크를 다시 받는다
+  const aiBasis = aiPayload ? `${aiPayload.receiptRevision}:${aiPayload.analysisId}:${aiPayload.comparisonVersion}:${aiPayload.editVersion}` : null;
+  const seenAiBasis = useRef(aiBasis);
+  useEffect(() => {
+    if (seenAiBasis.current === aiBasis) return;
+    seenAiBasis.current = aiBasis;
+    if (ask === 'confirm') setChecked(false);
+  }, [aiBasis, ask]);
 
   const complete = () => run('complete', () => completePickup(id), (next) => {
     setAsk(null);
@@ -257,6 +369,27 @@ function PurchaseView({ id }: { id: number }) {
     return <>{header}<Blocked icon="lock" title="구매 담당자만 볼 수 있어요" text="구매 관리는 모집 담당자만 사용해요."
       action={<Button to={`/r/${id}`} variant="secondary">모집 상세로</Button>} /></>;
   }
+  if (r.status === 'CANCELLED') {
+    return <>{header}
+      <div className={L.page}>
+        <div className={L.split}>
+          <div className={L.splitHead}>
+            <header className={s.head}>
+              <div className={s.flags}>
+                <StatusChip status="CANCELLED" />
+                <Link to={`/r/${id}`} className={s.backLink}>모집 상세 보기</Link>
+              </div>
+              <h1 className={s.title}>영수증 보기</h1>
+              <p className={s.sub}>취소된 모집이에요. 보관 기간 동안 등록한 영수증과 분석 결과를 볼 수만 있어요.</p>
+            </header>
+          </div>
+          <div className={L.splitBody}>
+            <ReceiptSection state={receipt} capture={capture} sheet={null} saveItems={async () => null} purchaseLocked onPrefill={() => {}} />
+          </div>
+        </div>
+      </div>
+    </>;
+  }
   if (!SHEET_STATES.includes(r.status)) {
     return <>{header}<Blocked icon="lock" title={`${STATUS_LABEL[r.status]} 상태에서는 구매 관리를 열 수 없어요`}
       text={r.status === 'CLOSED' ? '모집 상세에서 구매를 시작하면 여기서 구매 결과를 기록할 수 있어요.' : '구매 관리는 구매를 시작한 뒤에 사용해요.'}
@@ -277,7 +410,7 @@ function PurchaseView({ id }: { id: number }) {
   const totalAmount = others.reduce((sum, p) => sum + (p.requestedAmount ?? 0), 0);
   const blockers = editing ? sheet.blockers.map((b) => blockerText(b, sheet)) : [];
   if (editing && dirty) blockers.unshift({ id: 'dirty', text: '저장하지 않은 변경이 있어요. 저장하거나 되돌려 주세요', target: changedItems.length ? 'sec-actual' : 'sec-amount' });
-  const canConfirm = editing && sheet.blockers.length === 0 && !dirty && !locked;
+  const canConfirm = editing && sheet.blockers.length === 0 && !dirty && !locked && receipt.busy === null;
   const purchased = sheet.totalActualQuantity > 0;
   const errorFor = (scope: Scope | Scope[]) => (failure && ([] as Scope[]).concat(scope).includes(failure.scope) ? failure.error : null);
   const goto = (target: string) => document.getElementById(target)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -349,6 +482,9 @@ function PurchaseView({ id }: { id: number }) {
               )}
             </Section>
 
+            {/* 영수증 등록·AI 분석(선택, F-7) */}
+            <ReceiptSection state={receipt} capture={capture} sheet={sheet} saveItems={saveReceiptItems} purchaseLocked={locked} onPrefill={applyPrefill} />
+
             {/* ② 실제 구매 수량 */}
             <Section
               id="sec-actual"
@@ -371,6 +507,20 @@ function PurchaseView({ id }: { id: number }) {
                 </div>
               </div>
               {editing && changedItems.length > 0 && <p className={s.amountNote}>저장하지 않은 수량 변경이 있으면 일괄 반영을 할 수 없어요.</p>}
+              {editing && prefillNote && changedItems.length > 0 && (
+                <Callout tone="info" icon="receipt" title="영수증 기준으로 채운 값이에요">
+                  {prefillUnconfirmed ? '영수증 분석이 그대로인지 확인하는 동안에는 저장할 수 없어요.' : '아직 저장하지 않았어요. 확인한 뒤 구매 수량을 저장해 주세요.'}
+                  {prefillNote.skipped.length > 0 && (
+                    <> 직접 정해야 하는 메뉴: {prefillNote.skipped.map(({ item, why }) =>
+                      `${item.menuName}${optionLabel(item) ? ` (${optionLabel(item)})` : ''} — ${why === 'SPLIT' ? `${ITEM_CLASS_LABEL[classifyItem(item)]}분을 참여자별로 나눠 주세요` : '영수증 수량 확인 불가'}`).join(', ')}</>
+                  )}
+                </Callout>
+              )}
+              {editing && prefillDropped && (
+                <Callout tone="warn" icon="receipt" title="영수증으로 채운 값을 지웠어요">
+                  영수증이 바뀌었거나 분석 결과가 달라져 이전 분석으로 채운 저장 전 수량을 지웠어요. 직접 고친 값은 남겨 뒀어요. 다시 채우거나 직접 입력해 주세요.
+                </Callout>
+              )}
               {errorFor('apply') != null && <Callout tone="danger" icon="alert">{errorMessage(errorFor('apply'))}</Callout>}
 
               <div className={s.actualGroups}>
@@ -431,10 +581,10 @@ function PurchaseView({ id }: { id: number }) {
                 <div className={s.saveRow}>
                   {errorFor('items') != null && <Callout tone="danger" icon="alert">{errorMessage(errorFor('items'))}</Callout>}
                   <Button variant="ghost" disabled={locked || changedItems.length === 0}
-                    onClick={() => { setQtyDraft({}); setReasonDraft({}); }}>
+                    onClick={() => { setQtyDraft({}); setReasonDraft({}); setPrefillNote(null); setPrefillDropped(false); }}>
                     되돌리기
                   </Button>
-                  <Button disabled={locked || changedItems.length === 0 || reasonInvalid} aria-busy={busy === 'items'} onClick={() => void saveItems()}>
+                  <Button disabled={locked || changedItems.length === 0 || reasonInvalid || prefillUnconfirmed} aria-busy={busy === 'items'} onClick={() => void saveItems()}>
                     {busy === 'items' ? '저장하는 중…' : changedItems.length ? `구매 수량 저장 (${changedItems.length})` : '구매 수량 저장'}
                   </Button>
                 </div>
@@ -607,7 +757,7 @@ function PurchaseView({ id }: { id: number }) {
                     {blockers.length ? `확정 전에 남은 일 ${blockers.length}가지` : '확정할 준비가 됐어요'}
                     <span>합계 {won(totalAmount)}</span>
                   </button>}>
-                    <Button size="lg" block disabled={!canConfirm} onClick={() => openAsk('confirm')}>구매 확정</Button>
+                    <Button size="lg" block disabled={!canConfirm} onClick={() => { setConfirmPath(aiPayload ? 'AI' : 'MANUAL'); openAsk('confirm'); }}>구매 확정</Button>
                   </ActionBar>
                   <div className={s.cancelBox}>
                     <p>산 음료가 하나도 없나요?</p>
@@ -617,6 +767,7 @@ function PurchaseView({ id }: { id: number }) {
                 </>
               ) : sheet.status === 'PURCHASE_CONFIRMED' ? (
                 <>
+                  {sheet.analysisUsage && <p className={s.usageNote}><Icon name="receipt" size={14} /> {USAGE_LABEL[sheet.analysisUsage]}</p>}
                   <Callout tone="info" icon={sheet.nothingToDeliver ? 'info' : 'pin'}>
                     {sheet.nothingToDeliver
                       ? '다른 참여자에게 전달할 음료가 없어요. 확인했다면 진행을 마쳐 주세요.'
@@ -629,9 +780,12 @@ function PurchaseView({ id }: { id: number }) {
                   </ActionBar>
                 </>
               ) : (
-                <Callout tone="success" icon="check">
-                  {sheet.nothingToDeliver ? '전달할 음료 없이 진행을 마쳤어요.' : '픽업까지 모두 마쳤어요.'}
-                </Callout>
+                <>
+                  {sheet.analysisUsage && <p className={s.usageNote}><Icon name="receipt" size={14} /> {USAGE_LABEL[sheet.analysisUsage]}</p>}
+                  <Callout tone="success" icon="check">
+                    {sheet.nothingToDeliver ? '전달할 음료 없이 진행을 마쳤어요.' : '픽업까지 모두 마쳤어요.'}
+                  </Callout>
+                </>
               )}
             </section>
           </aside>
@@ -656,11 +810,29 @@ function PurchaseView({ id }: { id: number }) {
       <Sheet open={ask === 'confirm' && editing} onClose={() => !locked && setAsk(null)} title="구매를 확정할까요?"
         subtitle="확정 후에는 구매 결과와 요청 금액을 바꿀 수 없어요."
         footer={<>
-          {errorFor('confirm') != null && <Callout tone="danger" icon="alert">{errorMessage(errorFor('confirm'))}</Callout>}
-          <Button block size="lg" disabled={!checked || !canConfirm} aria-busy={busy === 'confirm'} onClick={() => void confirm()}>
-            {busy === 'confirm' ? '확정하는 중…' : '구매 확정'}
+          {errorFor('confirm') != null && <Callout tone="danger" icon="alert">{confirmErrorText(errorFor('confirm'))}</Callout>}
+          <Button block size="lg" disabled={!checked || !canConfirm || (usingAi && !aiPayload)} aria-busy={busy === 'confirm'} onClick={() => void confirm()}>
+            {busy === 'confirm' ? '확정하는 중…' : usingAi ? 'AI 결과와 함께 확정' : '구매 확정'}
           </Button>
         </>}>
+        {(receipt.receipt?.image || aiPayload) && (
+          <div className={s.paths} role="radiogroup" aria-label="확인 방법">
+            <label className={`${s.path} ${usingAi ? s.pathOn : ''} ${!aiPayload ? s.pathOff : ''}`}>
+              <input type="radio" name="confirm-path" checked={usingAi} disabled={!aiPayload} onChange={() => setConfirmPath('AI')} />
+              <span>
+                <b>AI 분석 결과와 함께 확정</b>
+                <small>{aiPayload ? '검토를 마친 영수증 분석 결과를 확정 근거로 남겨요' : receipt.ai.reason}</small>
+              </span>
+            </label>
+            <label className={`${s.path} ${!usingAi ? s.pathOn : ''}`}>
+              <input type="radio" name="confirm-path" checked={!usingAi} onChange={() => setConfirmPath('MANUAL')} />
+              <span>
+                <b>직접 확인해 확정</b>
+                <small>분석 결과 없이 기록한 수량과 금액으로 확정해요</small>
+              </span>
+            </label>
+          </div>
+        )}
         <div className={s.finalSum}>
           <p>정상 {counts.FULL}, 일부 {counts.PARTIAL}, 미구매 {counts.NONE}</p>
           <p>요청 금액 합계 <b>{won(totalAmount)}</b></p>
@@ -671,7 +843,7 @@ function PurchaseView({ id }: { id: number }) {
           <span>실제로 산 음료와 수량, 요청 금액을 직접 확인했어요.</span>
         </label>
         <Callout tone="muted" icon="info">
-          미리는 실제 구매나 송금을 검증하지 않아요. 참여자에게는 각자의 구매 결과와 요청 금액만 보여요.
+          미리는 실제 구매나 송금을 검증하지 않아요. 참여자에게는 각자의 구매 결과와 요청 금액, 영수증 분석을 함께 확인했는지만 보여요.
         </Callout>
       </Sheet>
 
@@ -787,4 +959,23 @@ export function StepTitle({ n, children }: { n: number; children: ReactNode }) {
       {children}
     </span>
   );
+}
+
+/** 구매 확정 실패 문구. 영수증 분석 기준이 바뀐 경우 다시 확인하도록 안내한다 */
+function confirmErrorText(error: unknown): string {
+  if (error instanceof ApiError) {
+    switch (error.code) {
+      case 'RECEIPT_EDIT_CONFLICT':
+      case 'RECEIPT_REVISION_CONFLICT':
+      case 'RECEIPT_ANALYSIS_NOT_EFFECTIVE':
+        return '영수증이나 분석 결과가 바뀌어 최신 결과를 다시 불러왔어요. 바뀐 내용을 확인하고 다시 체크해 주세요.';
+      case 'RECEIPT_REVIEW_REQUIRED':
+        return '검토하지 않은 분석 항목이 있어요. 분석 결과를 검토하거나 직접 확인해 확정해 주세요.';
+      case 'RECEIPT_ANALYSIS_IN_PROGRESS':
+        return '영수증을 다시 분석하는 중이에요. 끝난 뒤 확정하거나 직접 확인해 확정해 주세요.';
+      case 'RECEIPT_ANALYSIS_EXPIRED':
+        return '분석 결과 보관 기간이 지났어요. 직접 확인해 확정해 주세요.';
+    }
+  }
+  return errorMessage(error);
 }

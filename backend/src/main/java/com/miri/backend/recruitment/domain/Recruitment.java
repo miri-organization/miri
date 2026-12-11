@@ -93,6 +93,17 @@ public class Recruitment extends BaseTimeEntity {
 	@Column(name = "confirmed_at")
 	private @Nullable Instant confirmedAt;
 
+	/** 확정 경로와 분석 활용 여부. 확정 전에는 둘 다 null, 확정 시 함께 설정한다(V15 CHECK, Task 8-5b). */
+	@Enumerated(EnumType.STRING)
+	@JdbcTypeCode(SqlTypes.VARCHAR)
+	@Column(name = "confirm_path", length = 12)
+	private @Nullable ConfirmPath confirmPath;
+
+	@Enumerated(EnumType.STRING)
+	@JdbcTypeCode(SqlTypes.VARCHAR)
+	@Column(name = "analysis_usage", length = 12)
+	private @Nullable AnalysisUsage analysisUsage;
+
 	@Column(name = "completed_at")
 	private @Nullable Instant completedAt;
 
@@ -246,6 +257,19 @@ public class Recruitment extends BaseTimeEntity {
 				"confirmedAt must not precede purchaseStartedAt");
 		this.status = RecruitmentStatus.PURCHASE_CONFIRMED;
 		this.confirmedAt = now;
+	}
+
+	/**
+	 * 확정 트랜잭션에서 {@link #confirmPurchase} 직후 한 번 기록한다. AI 활용 확정은 {@code AI_ASSISTED + USED}, 수동 확정은
+	 * {@code MANUAL + NO_RECEIPT|NOT_USED}다(계약서 §1). 확정 이후에는 바꾸지 않는다(요구사항 5.2).
+	 */
+	public void recordConfirmSummary(ConfirmPath path, AnalysisUsage usage) {
+		Assert.state(status == RecruitmentStatus.PURCHASE_CONFIRMED && confirmPath == null && analysisUsage == null,
+				"Confirm summary is recorded once at confirmation");
+		Assert.isTrue((path == ConfirmPath.AI_ASSISTED) == (usage == AnalysisUsage.USED),
+				"Only AI-assisted confirmation uses the analysis");
+		this.confirmPath = path;
+		this.analysisUsage = usage;
 	}
 
 	/** PURCHASE_CONFIRMED → COMPLETED(구매 정책 8.1). 완료 시각은 확정 시각 이후여야 한다(보완 5, J5). */

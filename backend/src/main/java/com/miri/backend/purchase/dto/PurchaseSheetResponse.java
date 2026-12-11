@@ -13,6 +13,8 @@ import com.miri.backend.payment.domain.Payment;
 import com.miri.backend.payment.domain.PurchasePayments;
 import com.miri.backend.purchase.domain.ConfirmBlocker;
 import com.miri.backend.purchase.domain.PurchaseConditions;
+import com.miri.backend.recruitment.domain.AnalysisUsage;
+import com.miri.backend.recruitment.domain.ConfirmPath;
 import com.miri.backend.recruitment.domain.Recruitment;
 import com.miri.backend.recruitment.domain.RecruitmentStatus;
 
@@ -25,10 +27,13 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * <p>결제 필수 모집(D17): {@code participants}는 구매 대상(담당자와 결제를 마친 참여자)만, {@code excludedParticipants}는 결제
  * 미완료로 제외된 참여자의 주문 이력이다. 수량 합계, 확정 조건, 전달할 음료 없음, {@code targetParticipantCount}는 구매 대상
  * 기준이다. 결제 필수가 아니면 제외자가 없고 기존과 같다.
+ *
+ * <p>{@code confirmPath}, {@code analysisUsage}는 확정 경로와 분석 활용 여부이며 확정 전에는 null이다(Task 8-5b).
  */
 public record PurchaseSheetResponse(Long recruitmentId, RecruitmentStatus status, List<Participant> participants,
 		int totalQuantity, int totalActualQuantity, List<ConfirmBlocker> blockers, boolean nothingToDeliver,
-		List<ExcludedParticipant> excludedParticipants, int targetParticipantCount) {
+		List<ExcludedParticipant> excludedParticipants, int targetParticipantCount, @Nullable ConfirmPath confirmPath,
+		@Nullable AnalysisUsage analysisUsage) {
 
 	/** 결제 필수가 아닌 모집의 구매 시트. */
 	public static PurchaseSheetResponse of(Recruitment recruitment, List<Participation> participations) {
@@ -60,7 +65,7 @@ public record PurchaseSheetResponse(Long recruitmentId, RecruitmentStatus status
 				&& PurchaseConditions.nothingToDeliver(hostId, participations);
 		return new PurchaseSheetResponse(recruitment.getId(), recruitment.getStatus(), participants,
 				items.stream().mapToInt(OrderItem::getQuantity).sum(), totalActualQuantity, blockers, nothingToDeliver,
-				excluded, participants.size());
+				excluded, participants.size(), recruitment.getConfirmPath(), recruitment.getAnalysisUsage());
 	}
 
 	/**

@@ -59,4 +59,4 @@ JDK 21.0.4의 512 MiB 힙에서 실제 내장 Tomcat, Testcontainers MySQL과 �
 
 ## 후속 계약
 
-분석 시도는 `receipt_image(receipt_id, revision)`을 복합 FK로 참조합니다. Task 8-5의 `analysis_line`과 `comparison_item`은 시도별 최초본 `INITIAL`과 담당자의 최신본 `CURRENT`을 유지합니다. Task 8-6의 분석 요청은 같은 모집 행 잠금을 공유하고 이미지 교체·확정·취소와 분석 결과 반영의 경쟁을 처리합니다. 분석 테이블과 상태 전이는 후속 마이그레이션에 속합니다.
+분석 시도는 `receipt_image(receipt_id, revision)`을 복합 FK로 참조합니다. Task 8-5의 `analysis_line`과 `comparison_item`은 시도별 최초본 `INITIAL`과 담당자의 최신본 `CURRENT`을 유지합니다. Task 8-6의 분석 요청은 같은 모집 행 잠금을 공유하고 이미지 교체·확정·취소와 분석 결과 반영의 경쟁을 처리합니다. 분석 저장·조회 테이블은 [V14 분석 설계](../receipt-analysis-persistence.md)에 속합니다. 시도 무효화 및 종료 후 7일 기한 단축의 연결은 후속 범위입니다.

@@ -6,6 +6,7 @@ import type { QueryState } from '../api/useApiQuery';
 import { ResultMark } from '../components/status';
 import { Button, Callout, Section } from '../components/ui';
 import { won } from '../domain/format';
+import { USAGE_LABEL } from '../domain/labels';
 import { orderKey } from '../domain/orderDraft';
 import s from './RecruitmentDetailPage.module.css';
 
@@ -57,6 +58,8 @@ function MyPurchaseResult({ order }: { order: MyOrder & { purchase: NonNullable<
         : <span className={s.purchaseAmountLabel}>요청 금액 <strong className={s.purchaseAmount}>{won(purchase.requestedAmount)}</strong></span>}
       <span className={s.purchaseCups}>실제 구매 <strong>{purchase.totalActualQuantity}잔</strong></span>
     </div>
+    {/* 참여자에게 공개하는 분석 정보는 활용 여부뿐이다(OCR-14) */}
+    {purchase.analysisUsage && <p className={s.muted}>{USAGE_LABEL[purchase.analysisUsage]}</p>}
   </Section>;
 }
 

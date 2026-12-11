@@ -9,6 +9,7 @@ import com.miri.backend.participation.domain.OrderItem;
 import com.miri.backend.participation.domain.OrderItemOption;
 import com.miri.backend.participation.domain.Participation;
 import com.miri.backend.participation.domain.PurchaseResult;
+import com.miri.backend.recruitment.domain.AnalysisUsage;
 import com.miri.backend.recruitment.domain.Recruitment;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -28,7 +29,8 @@ public record MyOrderResponse(Long recruitmentId, List<Item> items, int totalQua
 	/** 조회 응답. 확정 전과 취소된 모집은 구매 결과를 공개하지 않는다. */
 	public static MyOrderResponse of(Recruitment recruitment, Participation participation) {
 		boolean host = recruitment.isHostedBy(participation.getMember().getId());
-		MyPurchase purchase = recruitment.isPurchaseConfirmed() ? MyPurchase.of(participation, host) : null;
+		MyPurchase purchase = recruitment.isPurchaseConfirmed()
+				? MyPurchase.of(participation, host, recruitment.getAnalysisUsage()) : null;
 		return of(recruitment.getId(), participation, purchase);
 	}
 
@@ -38,14 +40,18 @@ public record MyOrderResponse(Long recruitmentId, List<Item> items, int totalQua
 				purchase);
 	}
 
-	/** 담당자 본인의 금액은 항상 null이다(PAY-10). 품목은 주문 품목과 같은 순서다. */
-	public record MyPurchase(List<ItemResult> items, int totalActualQuantity, @Nullable Integer requestedAmount) {
+	/**
+	 * 담당자 본인의 금액은 항상 null이다(PAY-10). 품목은 주문 품목과 같은 순서다. {@code analysisUsage}는 구매 확정 당시 영수증
+	 * 분석 활용 여부이며 참여자에게 공개하는 분석 정보는 이것뿐이다(OCR-14, 권한표 5장). 확정 요약이 없던 이전 데이터는 null이다.
+	 */
+	public record MyPurchase(List<ItemResult> items, int totalActualQuantity, @Nullable Integer requestedAmount,
+			@Nullable AnalysisUsage analysisUsage) {
 
-		static MyPurchase of(Participation participation, boolean host) {
+		static MyPurchase of(Participation participation, boolean host, @Nullable AnalysisUsage analysisUsage) {
 			List<ItemResult> items = participation.getItems().stream().map(ItemResult::from).toList();
 			int total = participation.getItems().stream().map(OrderItem::getActualQuantity).filter(Objects::nonNull)
 					.mapToInt(Integer::intValue).sum();
-			return new MyPurchase(items, total, host ? null : participation.getRequestedAmount());
+			return new MyPurchase(items, total, host ? null : participation.getRequestedAmount(), analysisUsage);
 		}
 
 	}
