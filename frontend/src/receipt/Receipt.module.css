@@ -1,0 +1,602 @@
+/* 영수증 등록·분석·검토. 프로토타입(ReceiptModal.module.css)의 시각 언어를 그대로 쓴다. */
+.btns {
+  display: flex;
+  gap: var(--sp-2);
+}
+.btns > * {
+  flex: 1;
+}
+.inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.muted {
+  font-size: var(--fs-14);
+  color: var(--text-secondary);
+}
+
+/* ── 등록 단계 ── */
+.steps {
+  display: flex;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-4);
+  counter-reset: s;
+}
+.steps li {
+  counter-increment: s;
+  flex: 1;
+  padding-top: var(--sp-2);
+  border-top: 3px solid var(--border-default);
+  font-size: var(--fs-14);
+  color: var(--text-tertiary);
+}
+.steps li::before {
+  content: counter(s) '. ';
+  font-family: var(--font-number);
+  font-weight: var(--fw-bold);
+}
+.steps .stepOn {
+  border-color: var(--text-primary);
+  color: var(--text-primary);
+  font-weight: var(--fw-semibold);
+}
+.steps .stepDone {
+  border-color: var(--text-secondary);
+  color: var(--text-secondary);
+}
+.pick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-6) var(--sp-4);
+  border-radius: 14px;
+  background: var(--bg-subtle);
+  text-align: center;
+}
+.pick p {
+  max-width: 36ch;
+  color: var(--text-secondary);
+}
+.pick small {
+  font-size: var(--fs-13);
+  color: var(--text-tertiary);
+}
+
+/* ── 자르기 ── */
+.cropWrap,
+.previewWrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.cropStage {
+  display: flex;
+  justify-content: center;
+  padding: var(--sp-3);
+  border-radius: 14px;
+  background: var(--bg-inverse);
+}
+.cropImageBox {
+  /* 너비는 화면 높이에 맞춰 인라인으로 정한다(min(100%, 62vh × 비율)) */
+  position: relative;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+.cropImageBox img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.cropFrame {
+  position: absolute;
+  border: 2px solid var(--attention-bg);
+  box-shadow: 0 0 0 9999px var(--scrim-strong);
+  cursor: move;
+  touch-action: none;
+}
+.handle {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  touch-action: none;
+}
+.handle::after {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  border: 4px solid var(--attention-bg);
+}
+.h_nw { top: -14px; left: -14px; cursor: nwse-resize; }
+.h_ne { top: -14px; right: -14px; cursor: nesw-resize; }
+.h_sw { bottom: -14px; left: -14px; cursor: nesw-resize; }
+.h_se { bottom: -14px; right: -14px; cursor: nwse-resize; }
+.h_nw::after { border-right: 0; border-bottom: 0; }
+.h_ne::after { border-left: 0; border-bottom: 0; }
+.h_sw::after { border-right: 0; border-top: 0; }
+.h_se::after { border-left: 0; border-top: 0; }
+.cropTools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+.cropHint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-14);
+  color: var(--text-tertiary);
+}
+.cropLoading {
+  padding: var(--sp-8);
+  text-align: center;
+  color: var(--text-tertiary);
+}
+.previewImg {
+  align-self: center;
+  max-width: 100%;
+  max-height: 55vh;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 2px var(--attention-bg), 0 0 0 6px var(--text-primary);
+}
+.previewMeta {
+  align-self: center;
+  font-family: var(--font-number);
+  font-size: var(--fs-13);
+  color: var(--text-tertiary);
+}
+
+/* ── 구매 관리 영수증 구역 ── */
+.box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-4);
+  border-radius: 14px;
+  background: var(--bg-subtle);
+}
+.empty p {
+  font-size: var(--fs-15);
+  color: var(--text-secondary);
+}
+.imageRow {
+  display: flex;
+  gap: var(--sp-3);
+  align-items: flex-start;
+}
+.thumb {
+  flex: none;
+  width: 72px;
+  height: 96px;
+  padding: 0;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.thumbOff {
+  display: grid;
+  place-items: center;
+  color: var(--text-tertiary);
+  cursor: default;
+}
+.imageMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+  font-size: var(--fs-14);
+  color: var(--text-secondary);
+}
+.imageMeta b {
+  font-size: var(--fs-15);
+  color: var(--text-primary);
+}
+.status {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: 12px;
+  background: var(--bg-subtle);
+}
+.statusHead {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-weight: var(--fw-semibold);
+}
+.statusHead svg {
+  flex: none;
+}
+.statusAi svg { color: var(--ai-unknown); }
+.statusDanger svg { color: var(--feedback-danger); }
+.statusOk svg { color: var(--ai-match); }
+.progress {
+  width: 100%;
+  height: 6px;
+  border-radius: var(--r-round);
+  background: var(--ai-unknown-bg);
+  overflow: hidden;
+}
+.progress span {
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ai-unknown);
+  animation: slide 1.4s ease-in-out infinite;
+}
+@keyframes slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress span {
+    animation: none;
+    width: 60%;
+  }
+}
+
+/* 결과 요약 */
+.counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  gap: var(--sp-2);
+}
+.counts div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  font-size: var(--fs-13);
+  color: var(--text-secondary);
+}
+.counts b {
+  font-family: var(--font-number);
+  font-size: var(--fs-24);
+  line-height: 1.1;
+  color: var(--text-primary);
+}
+.k_MATCH b { color: var(--ai-match); }
+.k_SHORTAGE b,
+.k_EXCESS b,
+.k_EXTRA b { color: var(--ai-mismatch); }
+.k_UNKNOWN b,
+.k_LINES b { color: var(--ai-unknown); }
+.zero b { color: var(--text-tertiary); }
+.tally {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-15);
+  font-weight: var(--fw-semibold);
+}
+.tallyLeft { color: var(--ai-mismatch); }
+.tallyDone { color: var(--ai-match); }
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.actions > * {
+  flex: 1 1 200px;
+}
+.usage {
+  font-size: var(--fs-14);
+  color: var(--text-secondary);
+}
+
+/* ── 검토 ── */
+.review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+.reviewImg {
+  display: block;
+  max-width: 100%;
+  max-height: 60vh;
+  margin: 0 auto;
+  border-radius: 6px;
+}
+.groupTitle {
+  font-size: var(--fs-16);
+  font-weight: var(--fw-semibold);
+}
+.cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--border-default);
+  border-left-width: 4px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+}
+.cardNeed { border-left-color: var(--ai-mismatch); }
+.cardDone { border-left-color: var(--ai-match); }
+.cardPlain { border-left-color: var(--border-default); }
+.cardHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.cardState {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-13);
+  font-weight: var(--fw-semibold);
+  color: var(--ai-mismatch);
+}
+.cardDone .cardState { color: var(--ai-match); }
+.cls {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--r-tag);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-bold);
+  color: var(--text-inverse);
+}
+.c_MATCH { background: var(--ai-match); }
+.c_SHORTAGE,
+.c_EXCESS,
+.c_EXTRA { background: var(--ai-mismatch); }
+.c_UNKNOWN,
+.c_LINE { background: var(--ai-unknown); }
+.c_EXCLUDED { background: var(--text-tertiary); }
+.itemName {
+  display: flex;
+  flex-direction: column;
+}
+.itemName b {
+  font-size: var(--fs-16);
+}
+.itemName span {
+  font-size: var(--fs-14);
+  color: var(--text-secondary);
+}
+.qtyRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  font-size: var(--fs-14);
+  color: var(--text-secondary);
+}
+.qtyRow b {
+  font-family: var(--font-number);
+  color: var(--text-primary);
+}
+.raw {
+  padding: var(--sp-2);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-13);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: var(--fs-13);
+  color: var(--text-secondary);
+}
+.fields b {
+  color: var(--text-primary);
+  font-weight: var(--fw-medium);
+}
+.issues {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.issues span {
+  padding: 1px 6px;
+  border-radius: var(--r-tag);
+  background: var(--ai-unknown-bg);
+  color: var(--ai-unknown);
+  font-size: var(--fs-12);
+}
+.related {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-13);
+  color: var(--text-secondary);
+}
+.reviewed {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: var(--sp-2);
+  border-radius: 8px;
+  background: var(--feedback-success-bg);
+  font-size: var(--fs-14);
+}
+.reviewed svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--feedback-success);
+}
+.reviewed p {
+  flex: 1;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.linkBtn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--text-brand);
+  font-size: var(--fs-14);
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+}
+.linkBtn:disabled {
+  color: var(--text-tertiary);
+  cursor: default;
+}
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+}
+.formTitle {
+  font-size: var(--fs-14);
+  font-weight: var(--fw-semibold);
+}
+.radios {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.radio {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  font-size: var(--fs-15);
+}
+.radio input {
+  margin-top: 4px;
+}
+.radio small {
+  display: block;
+  font-size: var(--fs-13);
+  color: var(--text-secondary);
+}
+.select {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-14);
+  font-weight: var(--fw-medium);
+}
+.select select {
+  height: var(--control-h);
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-control);
+  background: var(--bg-surface);
+  font: inherit;
+  font-weight: var(--fw-regular);
+}
+.splitRow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2) 0;
+  border-top: 1px solid var(--border-default);
+}
+.splitRow:first-of-type {
+  border-top: 0;
+}
+.splitTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-size: var(--fs-15);
+}
+.splitTop span {
+  font-size: var(--fs-13);
+  color: var(--text-secondary);
+}
+.check {
+  font-size: var(--fs-14);
+  color: var(--text-secondary);
+}
+.checkOk { color: var(--feedback-success); }
+.checkBad { color: var(--ai-mismatch); }
+.pickList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pickList label {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  font-size: var(--fs-14);
+}
+.fold {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: var(--sp-3) 0;
+  border: 0;
+  border-top: 1px solid var(--border-default);
+  background: none;
+  font: inherit;
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+}
+.fold svg {
+  transition: transform 0.15s;
+}
+.foldOpen svg {
+  transform: rotate(180deg);
+}
+.viewer {
+  display: block;
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+/* 보내기 전 확인 체크(구매 확정 시트의 확인 체크와 같은 모양) */
+.confirmCheck {
+  display: flex;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  font-size: var(--fs-15);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+}
+.confirmCheck input {
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  accent-color: var(--action-primary);
+  flex-shrink: 0;
+}

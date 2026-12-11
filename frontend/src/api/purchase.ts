@@ -76,6 +76,23 @@ export interface PurchaseSheet {
   excludedParticipants?: PurchaseExcludedParticipant[];
   /** 구매 대상 인원(담당자 포함) */
   targetParticipantCount?: number;
+  /** 확정 경로. 확정 전 null, 영수증 기능이 없는 서버는 필드가 없다 */
+  confirmPath?: ConfirmPath | null;
+  /** 확정 당시 영수증 분석 활용 여부. 확정 전 null */
+  analysisUsage?: AnalysisUsage | null;
+}
+
+/** 수동 확정과 영수증 분석 결과를 활용한 확정 */
+export type ConfirmPath = 'MANUAL' | 'AI_ASSISTED';
+/** 영수증 없음 · 영수증은 있으나 분석 결과 미사용 · 분석 결과 활용 */
+export type AnalysisUsage = 'NO_RECEIPT' | 'NOT_USED' | 'USED';
+
+/** AI 활용 확정에 보내는 값. 화면이 확인한 최신 유효 분석과 두 버전이다 */
+export interface AiAssistedConfirm {
+  receiptRevision: number;
+  analysisId: number;
+  comparisonVersion: number;
+  editVersion: number;
 }
 
 export interface PurchaseItemInput {
@@ -96,6 +113,8 @@ export interface MyPurchase {
   totalActualQuantity: number;
   /** 담당자 본인은 null */
   requestedAmount: number | null;
+  /** 확정 당시 영수증 분석 활용 여부(참여자에게 공개하는 분석 정보는 이것뿐). 이전 데이터는 null */
+  analysisUsage?: AnalysisUsage | null;
 }
 
 /** 요청 금액 상한(원) */
@@ -125,8 +144,11 @@ export function savePurchaseAmounts(id: number, amounts: PurchaseAmountInput[]) 
   return apiRequest<PurchaseSheet>(`${base(id)}/purchase/amounts`, { method: 'PATCH', json: { amounts } });
 }
 
-export function confirmPurchase(id: number) {
-  return apiRequest<PurchaseSheet>(`${base(id)}/purchase/confirm`, { method: 'POST' });
+/** 본문 없이 보내면 기존 수동 확정이다. AI 활용 확정은 기존 확정 조건을 모두 통과한 뒤 분석 조건을 추가로 검사한다 */
+export function confirmPurchase(id: number, ai?: AiAssistedConfirm) {
+  return apiRequest<PurchaseSheet>(`${base(id)}/purchase/confirm`, ai
+    ? { method: 'POST', json: { mode: 'AI_ASSISTED', ...ai } }
+    : { method: 'POST' });
 }
 
 /** 픽업 완료와 전달할 음료 없는 진행 종료는 같은 API다 */

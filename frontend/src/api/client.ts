@@ -233,6 +233,14 @@ export interface RequestOptions {
   json?: unknown;
   /** 폼 본문(`application/x-www-form-urlencoded`). 로그인에만 쓴다. */
   form?: URLSearchParams;
+  /** 멀티파트 본문. 경계 문자열이 들어간 Content-Type은 fetch가 정한다(영수증 이미지 등록) */
+  multipart?: FormData;
+  /** 추가 요청 헤더(예: `Idempotency-Key`). 계정·CSRF 헤더는 덮어쓰지 않는다 */
+  headers?: Record<string, string>;
+  /** 성공 응답 본문 형식. `blob`은 이미지 등 JSON이 아닌 응답이며, 오류 응답은 그대로 JSON으로 읽는다 */
+  responseType?: 'json' | 'blob';
+  /** `Accept` 헤더. 기본은 JSON */
+  accept?: string;
   /** 쿼리 문자열 */
   query?: URLSearchParams;
   signal?: AbortSignal;
@@ -318,7 +326,7 @@ function requireCurrentActor(bound: BoundRequest, signal?: AbortSignal) {
 }
 
 async function send<T>(path: string, options: RequestOptions, extraHeaders: Record<string, string> = {}, bound?: BoundRequest): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json', ...extraHeaders };
+  const headers: Record<string, string> = { ...options.headers, Accept: options.accept ?? 'application/json', ...extraHeaders };
   if (bound) {
     requireCurrentActor(bound, options.signal);
     headers[EXPECTED_ACTOR] = bound.expected;
@@ -330,6 +338,8 @@ async function send<T>(path: string, options: RequestOptions, extraHeaders: Reco
   } else if (options.form) {
     // fetch가 Content-Type을 application/x-www-form-urlencoded;charset=UTF-8로 정한다.
     body = options.form;
+  } else if (options.multipart) {
+    body = options.multipart;
   }
   const query = options.query?.toString();
   const url = `${API_BASE}${path}${query ? `?${query}` : ''}`;
@@ -360,6 +370,14 @@ async function send<T>(path: string, options: RequestOptions, extraHeaders: Reco
   }
 
   if (response.status === 204) return undefined as T;
+  if (response.ok && options.responseType === 'blob') {
+    try {
+      return (await response.blob()) as T;
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+      throw unexpectedResponse(response.status);
+    }
+  }
 
   const isJson = (response.headers.get('Content-Type') ?? '').includes('application/json');
   let data: unknown = null;
