@@ -60,7 +60,7 @@ import { RESULT_LABEL, STATUS_LABEL, USAGE_LABEL } from '../domain/labels';
 import { ITEM_CLASS_LABEL, classifyItem, optionLabel, type PrefillPlan } from '../receipt/analysisModel';
 import { ReceiptSection } from '../receipt/ReceiptSection';
 import { useReceipt } from '../receipt/useReceipt';
-import { useCaptureStore } from '../receipt/ReceiptCapture';
+import { useCaptureStore, type CaptureStore } from '../receipt/ReceiptCapture';
 import type { PurchaseResult } from '../domain/types';
 import { NotFoundPage } from './NotFoundPage';
 import L from './layout.module.css';
@@ -84,6 +84,18 @@ export function PurchasePage() {
 }
 
 function PurchaseView({ id }: { id: number }) {
+  const capture = useCaptureStore();
+
+  return (
+    <>
+      {/* 세션 재확인 중 구매 화면이 사라져도 파일 선택 결과를 받는다. */}
+      <input ref={capture.input} type="file" accept="image/*" hidden onChange={(e) => void capture.pick(e.target.files?.[0])} />
+      <PurchaseContent id={id} capture={capture} />
+    </>
+  );
+}
+
+function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore }) {
   const { session, verifySession } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
@@ -106,7 +118,6 @@ function PurchaseView({ id }: { id: number }) {
   // 취소된 모집도 담당자는 보관 기간 안의 영수증과 분석 결과를 볼 수만 있다(구매 시트는 없다).
   const cancelledHost = Boolean(r && r.viewerRole === 'HOST' && r.status === 'CANCELLED');
   const receipt = useReceipt({ id, enabled: readable || cancelledHost, onStale: () => refresh(), onConflict: () => sheetQuery.reload() });
-  const capture = useCaptureStore();
 
   const [qtyDraft, setQtyDraft] = useState<Record<number, number>>({});
   const [reasonDraft, setReasonDraft] = useState<Record<number, string>>({});

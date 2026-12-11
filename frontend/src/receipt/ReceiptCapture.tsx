@@ -28,8 +28,8 @@ import s from './Receipt.module.css';
 type Step = 'pick' | 'crop' | 'preview';
 
 /**
- * 등록 시트의 진행 상태. 구매 관리 화면(PurchaseView)이 들고 있어, 같은 계정으로 탭에 돌아와 세션을 다시 확인하는 동안
- * 화면이 잠시 바뀌어도 고른 사진과 자르기 영역이 남는다. 계정이 바뀌면 PurchaseView가 새로 만들어져 함께 버려진다.
+ * 구매 관리의 파일 입력과 등록 시트 상태. 같은 계정의 세션을 다시 확인하는 동안에도 파일 선택을 받을 수 있다.
+ * 계정이 바뀌면 PurchaseView가 새로 만들어져 고른 사진과 자르기 영역을 함께 버린다.
  */
 export function useCaptureStore() {
   const [open, setOpen] = useState(false);
@@ -43,6 +43,26 @@ export function useCaptureStore() {
   const [result, setResult] = useState<CroppedImage | null>(null);
   const [attempt, setAttempt] = useState<UploadAttempt | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [working, setWorking] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+
+  const pick = async (file: File | undefined) => {
+    if (!file) return;
+    setError(null);
+    setWorking(true);
+    try {
+      const next = await loadWorkImage(file);
+      setWork(next);
+      setRect(START_RECT);
+      setAdjusted(false);
+      setStep('crop');
+    } catch (e) {
+      setError(e instanceof ImageInputError ? e.message : '이 사진은 열 수 없어요. JPEG나 PNG 사진을 골라 주세요.');
+    } finally {
+      setWorking(false);
+      if (input.current) input.current.value = '';
+    }
+  };
   /** 처음부터 다시 연다 */
   const start = () => {
     setStep('pick');
@@ -57,7 +77,7 @@ export function useCaptureStore() {
   };
   return {
     open, setOpen, step, setStep, work, setWork, rect, setRect, adjusted, setAdjusted, confirmed, setConfirmed,
-    result, setResult, attempt, setAttempt, error, setError, start,
+    result, setResult, attempt, setAttempt, error, setError, input, pick, working, setWorking, start,
   };
 }
 
@@ -85,12 +105,10 @@ export function ReceiptCapture({
 }) {
   const {
     open, step, setStep, work, setWork, rect, setRect, adjusted, setAdjusted, confirmed, setConfirmed,
-    result, setResult, attempt, setAttempt, error, setError,
+    result, setResult, attempt, setAttempt, error, setError, input, working, setWorking,
   } = store;
   const [workUrl, setWorkUrl] = useState<string | null>(null);
   const [resultUrl, setResultUrl] = useState<string | null>(null);
-  const [working, setWorking] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!work) {
@@ -119,24 +137,6 @@ export function ReceiptCapture({
     setResultUrl(url);
     return () => URL.revokeObjectURL(url);
   }, [result]);
-
-  const pick = async (file: File | undefined) => {
-    if (!file) return;
-    setError(null);
-    setWorking(true);
-    try {
-      const next = await loadWorkImage(file);
-      setWork(next);
-      setRect(START_RECT);
-      setAdjusted(false);
-      setStep('crop');
-    } catch (e) {
-      setError(e instanceof ImageInputError ? e.message : '이 사진은 열 수 없어요. JPEG나 PNG 사진을 골라 주세요.');
-    } finally {
-      setWorking(false);
-      if (input.current) input.current.value = '';
-    }
-  };
 
   const crop = async () => {
     if (!work || !canCrop) return;
@@ -207,7 +207,6 @@ export function ReceiptCapture({
   return (
     <Sheet open={open} onClose={() => !busy && onClose()} variant="modal" title={title}
       subtitle="영수증과 분석 결과는 담당자에게만 보여요." footer={footer}>
-      <input ref={input} type="file" accept="image/*" hidden onChange={(e) => void pick(e.target.files?.[0])} />
       <ol className={s.steps} aria-label="등록 단계">
         <li className={step === 'pick' ? s.stepOn : s.stepDone}>사진</li>
         <li className={step === 'crop' ? s.stepOn : step === 'preview' ? s.stepDone : ''}>자르기</li>
