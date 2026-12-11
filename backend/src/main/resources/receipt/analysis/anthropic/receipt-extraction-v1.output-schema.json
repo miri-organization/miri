@@ -1,0 +1,49 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "coverage", "lines"],
+  "properties": {
+    "schemaVersion": {"type": "integer", "const": 1},
+    "coverage": {"type": "string", "enum": ["COMPLETE", "PARTIAL", "UNREADABLE"]},
+    "lines": {
+      "type": "array",
+      "description": "최대 100줄. coverage가 UNREADABLE이면 빈 배열, 그 밖에는 1줄 이상.",
+      "items": {"$ref": "#/$defs/line"}
+    }
+  },
+  "$defs": {
+    "text": {
+      "description": "1~160자. 읽지 못했거나 해당 없으면 null.",
+      "anyOf": [{"type": "string"}, {"type": "null"}]
+    },
+    "line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "rawText", "rawItemName", "normalizedMenuName", "temperature", "size", "options", "quantity", "issues"],
+      "properties": {
+        "kind": {"type": "string", "enum": ["ITEM", "UNASSIGNED_OPTION", "UNREADABLE_REGION"]},
+        "rawText": {
+          "description": "영수증에 인쇄된 근거 원문 1~500자. 읽을 수 없으면 null.",
+          "anyOf": [{"type": "string"}, {"type": "null"}]
+        },
+        "rawItemName": {"$ref": "#/$defs/text"},
+        "normalizedMenuName": {"$ref": "#/$defs/text"},
+        "temperature": {"enum": ["HOT", "ICE", null]},
+        "size": {"$ref": "#/$defs/text"},
+        "options": {
+          "description": "옵션 최대 16개, 각 1~100자. 관찰된 추가 옵션이 없으면 [], 소속이나 내용이 불명확하면 null.",
+          "anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}]
+        },
+        "quantity": {
+          "description": "1~999. 인쇄된 수량을 읽지 못했으면 null.",
+          "anyOf": [{"type": "integer"}, {"type": "null"}]
+        },
+        "issues": {
+          "type": "array",
+          "description": "중복 없이.",
+          "items": {"type": "string", "enum": ["NAME_UNCLEAR", "TEMPERATURE_UNCLEAR", "SIZE_UNCLEAR", "OPTIONS_UNCLEAR", "QUANTITY_UNCLEAR", "OPTION_ATTACHMENT_UNCLEAR", "CROPPED_OR_BLURRED"]}
+        }
+      }
+    }
+  }
+}

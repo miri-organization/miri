@@ -26,6 +26,8 @@ dependencies {
 	implementation 'org.flywaydb:flyway-mysql'
 	// Spring Boot 4.1 기준으로 빌드된 3.2.x. 3.2.1은 Boot 4.2와 swagger-core 3 기준이라 쓰지 않는다.
 	implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.0'
+	// Task 8-7 영수증 분석 공급자(Anthropic Claude) 공식 Java SDK. 키·모델명은 설정으로만 받는다.
+	implementation 'com.anthropic:anthropic-java:3.16.0'
 
 	compileOnly 'org.projectlombok:lombok'
 	annotationProcessor 'org.projectlombok:lombok'

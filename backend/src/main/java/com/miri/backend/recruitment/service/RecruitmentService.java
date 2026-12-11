@@ -24,6 +24,7 @@ import com.miri.backend.payment.PaymentProperties;
 import com.miri.backend.payment.service.PaymentGuard;
 import com.miri.backend.payment.service.PurchasePaymentService;
 import com.miri.backend.payment.service.RefundService;
+import com.miri.backend.receipt.service.ReceiptAnalysisInvalidator;
 import com.miri.backend.recruitment.domain.Recruitment;
 import com.miri.backend.recruitment.domain.RecruitmentContent;
 import com.miri.backend.recruitment.domain.RecruitmentPolicy;
@@ -72,6 +73,8 @@ public class RecruitmentService {
 	private final RefundService refundService;
 
 	private final ContributionPointService contributionPointService;
+
+	private final ReceiptAnalysisInvalidator receiptAnalysisInvalidator;
 
 	private final TransactionTemplate transactionTemplate;
 
@@ -183,6 +186,7 @@ public class RecruitmentService {
 			}
 			purchasePaymentService.requireProviderForCancel(recruitment);
 			recruitment.cancelPurchasing(reason, now);
+			receiptAnalysisInvalidator.onPurchaseEnded(recruitmentId, now);
 		}
 		else {
 			if (CANCELLABLE.contains(recruitment.statusAt(now))) {

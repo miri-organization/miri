@@ -88,6 +88,11 @@ public class ReceiptImage {
 		this.nextDeleteAt = fileExpiresAt;
 	}
 
+	/** 영수증의 현재 리비전인지. 교체되면 거짓이 된다. */
+	public boolean isCurrent() {
+		return current == 1;
+	}
+
 	public boolean isAvailableAt(Instant now) {
 		return storageKey != null && now.isBefore(fileExpiresAt);
 	}

@@ -72,7 +72,7 @@
 
 - 제약: `uk_trade_report_settlement_reporter`, `ck_trade_report_parties`(신고자 ≠ 피신고자), `ck_trade_report_reason`, `ck_trade_report_detail`(1~300자).
 - FK는 모두 `ON DELETE RESTRICT`다. 피신고자가 그 거래의 상대방인지는 DB로 표현하지 않고 서비스가 검증한다.
-- V12 다음의 예정 번호다. Task 8 영수증 마이그레이션(V10·V11 예정)이 보류돼 있어 main 통합 순서에 따라 미적용 마이그레이션의 번호를 다시 정해야 할 수 있다.
+- `main` `48543a9`에 V12 다음으로 반영됐다. 영수증 분석은 V14, 구매 확정 요약은 V15로 계획한다. [영수증 분석 DB 설계](receipt-analysis-persistence.md#2-db-마이그레이션v14)
 
 ## 3. 프론트엔드 연동
 

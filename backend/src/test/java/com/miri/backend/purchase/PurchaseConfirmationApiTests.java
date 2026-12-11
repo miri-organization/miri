@@ -533,7 +533,9 @@ class PurchaseConfirmationApiTests {
 				jsonPath("$.purchase.items.length()").value(2),
 				jsonPath("$.purchase.items[0].orderItemId").value(leeCoffee),
 				jsonPath("$.purchase.items[0].length()").value(4),
-				jsonPath("$.purchase.length()").value(3),
+				// Task 8-5b: 참여자는 확정 후 분석 활용 여부(OCR-14)를 함께 본다. 영수증이 없으면 NO_RECEIPT다.
+				jsonPath("$.purchase.length()").value(4),
+				jsonPath("$.purchase.analysisUsage").value("NO_RECEIPT"),
 				jsonPath("$.purchase.items[0].actualQuantity").value(1),
 				jsonPath("$.purchase.items[0].shortageReason").value("HOT 1잔만 가능"),
 				jsonPath("$.purchase.items[0].result").value("PARTIAL"),

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "coverage", "lines"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "coverage": {"enum": ["COMPLETE", "PARTIAL", "UNREADABLE"]},
+    "lines": {"type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/line"}}
+  },
+  "$defs": {
+    "text": {"type": ["string", "null"], "minLength": 1, "maxLength": 160},
+    "line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "rawText", "rawItemName", "normalizedMenuName", "temperature", "size", "options", "quantity", "issues"],
+      "properties": {
+        "kind": {"enum": ["ITEM", "UNASSIGNED_OPTION", "UNREADABLE_REGION"]},
+        "rawText": {"type": ["string", "null"], "minLength": 1, "maxLength": 500},
+        "rawItemName": {"$ref": "#/$defs/text"},
+        "normalizedMenuName": {"$ref": "#/$defs/text"},
+        "temperature": {"enum": ["HOT", "ICE", null]},
+        "size": {"$ref": "#/$defs/text"},
+        "options": {"type": ["array", "null"], "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 100}},
+        "quantity": {"type": ["integer", "null"], "minimum": 1, "maximum": 999},
+        "issues": {"type": "array", "uniqueItems": true, "items": {"enum": ["NAME_UNCLEAR", "TEMPERATURE_UNCLEAR", "SIZE_UNCLEAR", "OPTIONS_UNCLEAR", "QUANTITY_UNCLEAR", "OPTION_ATTACHMENT_UNCLEAR", "CROPPED_OR_BLURRED"]}}
+      }
+    }
+  },
+  "if": {"properties": {"coverage": {"const": "UNREADABLE"}}},
+  "then": {"properties": {"lines": {"maxItems": 0}}},
+  "else": {"properties": {"lines": {"minItems": 1}}}
+}

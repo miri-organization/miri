@@ -2,7 +2,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 상태 | 논리 ERD. 기준 모델, 카페·메뉴, 영수증 이미지 V8, 결제 V9(Task 9) 반영. AI 분석은 2차 마일스톤 후속 구현 |
+| 상태 | 논리 ERD. 기준 모델, 카페·메뉴, 영수증 이미지 V8, 결제 V9(Task 9), 영수증 분석 저장 V14(Task 8-5a) 반영 |
 | 승인 | 2026.11.25 (Task 2-2a), 2026.11.27 카페·메뉴 (Task 3-1), 2026.11.27 모집 (Task 4-2) |
 | 관련 문서 | [DB 논리 설계](logical-model.md), [회원 DB 설계](member-schema.md), [카페·메뉴 DB 설계](cafe-menu-schema.md) |
 
@@ -11,7 +11,7 @@
 | 기준 모델 | `member`, `local_credential`, `social_account`(Task 3), `recruitment`, `participation`, `order_item` |
 | 카페·메뉴 (2026.11.27) | `cafe`, `menu_category`, `menu`, `menu_option_group`, `menu_option`, `order_item_option` |
 | 영수증 이미지 (2차 마일스톤) | `receipt`, `receipt_image` ([V8 상세 설계](receipt-image-schema.md)) |
-| AI 분석 (후속 구현) | `receipt_analysis`, `analysis_line`, `comparison_item` |
+| AI 분석 (Task 8-5a, V14) | `receipt_analysis`, `analysis_line`, `comparison_item` ([저장·조회 설계](../receipt-analysis-persistence.md)) |
 | 결제·모의 정산 (Task 9) | `payment`, `payment_cancel`, `settlement`, `recruitment.payment_required` ([V9 상세 설계](payment-schema.md)) |
 
 `member`, `local_credential`, 카페·메뉴 5개 테이블, `recruitment`(V4, [모집 DB 설계](recruitment-schema.md))를 제외한 테이블의 타입, 길이, 인덱스는 도메인별 구현 직전에 확정한다. 공개 여부와 초대 코드(P1)는 포함하지 않았다. `social_account`의 "Task 3" 표기는 회원 설계 당시의 번호이며, 현재 Task 3은 카페·메뉴와 모집이다.
