@@ -96,7 +96,7 @@ function PurchaseView({ id }: { id: number }) {
 }
 
 function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore }) {
-  const { session, verifySession } = useAuth();
+  const { session, displaySession, verifySession } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const detail = useApiQuery((signal) => fetchRecruitment(id, signal), [id], { session, refetchOnVisible: true });
@@ -357,7 +357,8 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
   };
 
   // ── 화면 ──
-  if (!session) return <AuthPending title="구매 관리" back={`/r/${id}`} />;
+  // 탭 복귀 확인 중에는 입력 중인 구매 수량·금액을 유지한다. 저장은 확인이 끝날 때까지 공통 API 계층이 막는다.
+  if (!displaySession) return <AuthPending title="구매 관리" back={`/r/${id}`} />;
   const header = <MobileHeader back={`/r/${id}`} title="구매 관리" />;
   if (!r) {
     if (detail.error instanceof ApiError && detail.error.code === 'RECRUITMENT_NOT_FOUND') return <NotFoundPage />;

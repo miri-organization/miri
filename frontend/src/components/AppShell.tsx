@@ -23,7 +23,7 @@ export function Brand({ size = 28 }: { size?: number }) {
 
 export function AppShell() {
   const { pathname } = useLocation();
-  const { state: auth, session } = useAuth();
+  const { state: auth, displaySession: session } = useAuth();
   const { toast } = useToast();
   const authPage = pathname === '/login' || pathname === '/signup';
 

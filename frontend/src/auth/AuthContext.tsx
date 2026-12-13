@@ -41,8 +41,18 @@ interface AuthContextValue {
   revalidate: () => Promise<boolean>;
   /** 권한이 달라졌을 수 있을 때 회원별 화면을 가리고 세션을 다시 확인한다. */
   verifySession: () => void;
+  /**
+   * 탭을 떠났다가 돌아와 세션을 확인하는 중이다. 이때는 같은 회원의 마지막 화면을 유지한다
+   * (스크롤·입력 보존). 변경 요청은 확인이 끝날 때까지 공통 API 계층이 막는다.
+   */
+  holdingDisplay: boolean;
   /** 마지막 세션 확인이 `maxAgeMs`보다 오래됐는지 */
   isStale: (maxAgeMs: number) => boolean;
+  /**
+   * 화면 표시 여부를 판단할 때 쓰는 세션. 평소에는 session과 같고, 탭 복귀 확인 중에는
+   * 같은 회원·같은 인증 세대의 마지막 세션을 유지한다. 조회·변경 요청에는 session을 쓴다.
+   */
+  displaySession: ConfirmedSession | null;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -68,7 +78,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const activeCheck = useRef<{ controller: AbortController; foreground: boolean } | null>(null);
   const lastChecked = useRef(0);
   // 객체를 교체해 같은 회원으로 확인된 뒤에도 재확인 전에 시작한 조회를 구별한다.
-  const [verification, setVerification] = useState({ pending: false });
+  // hold: 탭 복귀 확인이라 화면을 가리지 않아도 되는 경우
+  const [verification, setVerification] = useState({ pending: false, hold: false });
   const verificationRef = useRef(verification);
   const actorRecoveries = useRef(new Set<string>());
 
@@ -82,10 +93,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const setSessionPending = useCallback((pending: boolean) => {
+  const setSessionPending = useCallback((pending: boolean, hold = false) => {
     const current = verificationRef.current;
-    if (current.pending === pending) return;
-    const next = { pending };
+    const nextHold = pending && hold;
+    if (current.pending === pending && current.hold === nextHold) return;
+    const next = { pending, hold: nextHold };
     verificationRef.current = next;
     setVerification(next);
   }, []);
@@ -130,13 +142,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   /** 세션을 확인한다. 회원이 바뀌었으면 true(실패·중단·지난 응답은 false) */
   const check = useCallback(
-    async (mode: 'initial' | 'background' | 'foreground'): Promise<boolean> => {
+    async (mode: 'initial' | 'background' | 'foreground', hold = false): Promise<boolean> => {
       if (mode === 'background' && verificationRef.current.pending) return false;
       const id = begin();
       const controller = new AbortController();
       activeCheck.current = { controller, foreground: mode === 'foreground' };
       if (mode === 'initial') apply({ status: 'restoring' });
-      if (mode === 'foreground') setSessionPending(true);
+      if (mode === 'foreground') setSessionPending(true, hold);
       const gen = generation.current;
       // 확인 중에 다른 확인이 시작됐거나 회원이 바뀌었으면 이 응답은 이미 지난 정보다.
       const current = () => id === seq.current && gen === generation.current;
@@ -234,9 +246,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return check('background');
   }, [check]);
 
-  const verifySession = useCallback(() => {
+  const verifySession = useCallback((hold = false) => {
     const status = stateRef.current.status;
-    if ((status === 'guest' || status === 'authenticated') && !activeCheck.current?.foreground) void check('foreground');
+    if ((status === 'guest' || status === 'authenticated') && !activeCheck.current?.foreground) void check('foreground', hold);
   }, [check]);
 
   const isStale = useCallback((maxAgeMs: number) => Date.now() - lastChecked.current > maxAgeMs, []);
@@ -283,14 +295,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
-        verifySession();
+        verifySession(true);
       } else if (memberIdOf(stateRef.current) !== undefined) {
         begin();
-        setSessionPending(true);
+        setSessionPending(true, true);
       }
     };
     const onFocus = (event: FocusEvent) => {
-      if (event.target === window && event.isTrusted && document.visibilityState === 'visible') verifySession();
+      if (event.target === window && event.isTrusted && document.visibilityState === 'visible') verifySession(true);
     };
     document.addEventListener('visibilitychange', onVisibility);
     // 다른 브라우저 창에서 돌아온 경우에도 화면의 focus 재조회보다 먼저 세션을 확인한다.
@@ -305,6 +317,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const authGeneration = generation.current;
   const session = useMemo(() => confirmedActor(memberId, authGeneration, verification),
     [authGeneration, confirmedActor, memberId, verification]);
+  const lastSession = useRef<ConfirmedSession | null>(null);
+  if (session) lastSession.current = session;
+  const holdingDisplay = verification.pending && verification.hold;
+  const held = lastSession.current;
+  const displaySession = session
+    ?? (holdingDisplay && held && held.generation === authGeneration && held.memberId === memberId ? held : null);
 
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -317,10 +335,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       retry,
       markUnverified,
       revalidate,
-      verifySession,
+      verifySession: () => verifySession(false),
       isStale,
+      holdingDisplay,
+      displaySession,
     }),
-    [state, authGeneration, session, login, logout, retry, markUnverified, revalidate, verifySession, isStale],
+    [state, authGeneration, session, login, logout, retry, markUnverified, revalidate, verifySession, isStale, holdingDisplay, displaySession],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

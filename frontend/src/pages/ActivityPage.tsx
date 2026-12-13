@@ -32,13 +32,14 @@ const BUCKETS: ActivityBucket[] = ['ongoing', 'done', 'cancelled'];
 const pick = <T extends string>(value: string | null, allowed: T[]): T => (allowed.includes(value as T) ? (value as T) : allowed[0]);
 
 export function ActivityPage() {
-  const { generation, session } = useAuth();
+  const { generation, displaySession } = useAuth();
   const [params, setParams] = useSearchParams();
   const relation = pick(params.get('relation'), RELATIONS);
   const bucket = pick(params.get('bucket'), BUCKETS);
   const [counts, setCounts] = useState<{ key: string; value: Counts } | null>(null);
 
-  if (!session) return <AuthPending title="내 활동" />;
+  // 탭 복귀 확인 중에는 화면을 유지한다(스크롤·선택 보존). 계정이 바뀌면 displaySession이 비어 가린다.
+  if (!displaySession) return <AuthPending title="내 활동" />;
 
   const select = (next: { relation?: ActivityRelation; bucket?: ActivityBucket }) =>
     setParams({ relation: next.relation ?? relation, bucket: next.bucket ?? bucket }, { replace: true });

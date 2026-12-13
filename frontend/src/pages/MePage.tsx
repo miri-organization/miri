@@ -33,7 +33,7 @@ export function MePage() {
 }
 
 function MeView() {
-  const { member, session, logout, revalidate } = useAuth();
+  const { member, session, displaySession, logout, revalidate } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [loggingOut, setLoggingOut] = useState(false);
@@ -52,7 +52,8 @@ function MeView() {
 
   // 세션 재확인 중(탭 복귀·계정 전환 확인)이거나 확인에 실패하면 이전 회원의 프로필·요약을 보여 주지 않는다.
   // 확인이 끝나 session이 다시 생기면 그 회원의 정보로 표시한다(내 활동과 같은 규칙).
-  if (!session || !member || session.memberId !== member.memberId) return <AuthPending title="내 정보" />;
+  // 탭 복귀 확인 중에는 같은 회원의 화면을 유지한다(displaySession). 계정 전환·확인 실패 때는 가린다.
+  if (!displaySession || !member || displaySession.memberId !== member.memberId) return <AuthPending title="내 정보" />;
   const nickname = saved && saved.memberId === member.memberId && saved.from === member.nickname ? saved.to : member.nickname;
 
   const onLogout = async () => {

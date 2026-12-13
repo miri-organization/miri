@@ -33,7 +33,7 @@ export function NewRecruitmentPage() {
 
 /** 수정: 실제 상세로 초안을 만든다. 담당자·모집 중일 때만 편집할 수 있다(서버가 최종 판단). */
 function EditLoader({ editParam }: { editParam: string }) {
-  const { session } = useAuth();
+  const { session, displaySession } = useAuth();
   const id = parseRecruitmentId(editParam);
   const query = useApiQuery((signal) => (id === null ? Promise.reject(notFound()) : fetchRecruitment(id, signal)), [id], { session, refetchOnVisible: true });
   const r = query.data;
@@ -41,7 +41,8 @@ function EditLoader({ editParam }: { editParam: string }) {
     session, enabled: r?.viewerRole === 'HOST' && r.status === 'OPEN' && !query.loading && !query.error,
   });
 
-  if (!session) return <FormMessage icon="clock" title="로그인 상태를 확인하고 있어요" />;
+  // 탭 복귀 확인 중에는 편집 중인 폼을 유지한다(입력값 보존)
+  if (!displaySession) return <FormMessage icon="clock" title="로그인 상태를 확인하고 있어요" />;
   if (query.loading && !query.data) return <FormMessage icon="clock" title="모집 정보를 불러오고 있어요" />;
   if (query.error || !r) {
     const missing = query.error instanceof ApiError && query.error.code === 'RECRUITMENT_NOT_FOUND';

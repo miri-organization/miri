@@ -78,7 +78,7 @@ function RecruitmentDetailRoute({ id }: { id: number }) {
 }
 
 function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: ConfirmedAuth; authAttempts: RefObject<number> }) {
-  const { session, verifySession } = useAuth();
+  const { session, displaySession, verifySession } = useAuth();
   const { showToast } = useToast();
   const [sheet, setSheet] = useState<SheetKind>(null);
   const draft = useRef<{ recruitment: RecruitmentDetail; order: MyOrder | null }>(null);
@@ -249,7 +249,8 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
       blocked={orderBlocked} pointGuide={pointGuide} onClose={() => openSheet(null)} onWithdraw={() => openSheet('withdraw')} onSubmit={commitOrder} />
   );
 
-  if (!session || reconciling) return <>{editor}<AuthPending title="모집 상세" back="/" /></>;
+  // 탭 복귀 확인 중에는 같은 회원의 화면을 유지한다(스크롤·입력 보존). 계정 전환·권한 재확인 때는 가린다.
+  if (!displaySession || reconciling) return <>{editor}<AuthPending title="모집 상세" back="/" /></>;
   if (!r) {
     if (query.error instanceof ApiError && query.error.code === 'RECRUITMENT_NOT_FOUND') return <NotFoundPage />;
     return (
