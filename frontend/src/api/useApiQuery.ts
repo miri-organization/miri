@@ -1,6 +1,6 @@
 /** 화면 단위 조회 훅. fetch·React 기본 기능만 사용한다. 이후 화면(F-4~F-6)도 같은 훅을 쓴다. */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ConfirmedSession } from '../auth/AuthContext';
+import { useAuth, type ConfirmedSession } from '../auth/AuthContext';
 import { isAbortError } from './client';
 
 export interface QueryState<T> {
@@ -36,19 +36,23 @@ export function useApiQuery<T>(
   options: QueryOptions = {},
 ): QueryState<T> {
   const { session } = options;
+  const auth = useAuth();
   const enabled = session !== null && (options.enabled ?? true);
-  const [result, setResult] = useState<{ session: typeof session; data?: T; error: unknown }>();
+  const [result, setResult] = useState<{ session: typeof session; deps: readonly unknown[]; data?: T; error: unknown }>();
   const [loading, setLoading] = useState(true);
   const [version, setVersion] = useState(0);
   const loadRef = useRef(load);
   loadRef.current = load;
+  const depsRef = useRef(deps);
+  depsRef.current = deps;
   /** 반영할 수 있는 응답의 세대. 새 조회를 시작하거나 변경 결과를 반영할 때마다 올린다. */
   const epoch = useRef(0);
   const inFlight = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (!enabled) {
-      setResult(undefined);
+      // 결과는 지우지 않는다. 표시 여부는 아래 sameActor·deps 비교가 정한다
+      // (탭 복귀 확인·상위 조회 재조회 동안 화면이 비었다가 다시 그려지며 스크롤이 초기화되지 않게).
       setLoading(true);
       return;
     }
@@ -58,16 +62,16 @@ export function useApiQuery<T>(
     const current = () => !controller.signal.aborted && mine === epoch.current && (session?.isCurrent() ?? true);
     if (!current()) return () => controller.abort();
     setLoading(true);
-    setResult((prev) => prev?.session === session && prev ? { ...prev, error: null } : undefined);
+    setResult((prev) => prev && sameActor(prev.session, session) ? { ...prev, error: null } : undefined);
     loadRef.current(controller.signal).then(
       (result) => {
         if (!current()) return;
-        setResult({ session, data: result, error: null });
+        setResult({ session, deps, data: result, error: null });
         setLoading(false);
       },
       (reason: unknown) => {
         if (!current() || isAbortError(reason)) return;
-        setResult((prev) => ({ session, data: prev?.session === session ? prev?.data : undefined, error: reason }));
+        setResult((prev) => ({ session, deps, data: prev && sameActor(prev.session, session) ? prev.data : undefined, error: reason }));
         setLoading(false);
       },
     );
@@ -85,14 +89,31 @@ export function useApiQuery<T>(
     if (session === null || (session && !session.isCurrent())) return;
     epoch.current += 1;
     inFlight.current?.abort();
-    setResult({ session, data: next, error: null });
+    setResult({ session, deps: depsRef.current, data: next, error: null });
     setLoading(false);
   }, [session]);
 
   useOnVisible(enabled && options.refetchOnVisible ? reload : undefined);
 
-  const visible = enabled && result?.session === session && (session?.isCurrent() ?? true) ? result : undefined;
-  return { data: visible?.data, error: visible?.error ?? null, loading: enabled && (loading || (session !== undefined && !visible)), reload, setData: set };
+  // 같은 회원·같은 인증 세대에서 받은 결과면 보여 준다. 계정이 바뀌면 세대가 달라져 숨긴다.
+  // 세션 확인 중(session === null)에는 탭 복귀 확인일 때만 마지막 화면을 유지한다.
+  const holding = session === null && auth.holdingDisplay && (auth.state.status === 'authenticated' || auth.state.status === 'guest');
+  const actorOk = !result ? false
+    : session === null ? holding && result.session != null && result.session.generation === auth.generation
+      && result.session.memberId === (auth.member?.memberId ?? null)
+    : sameActor(result.session, session) && (session?.isCurrent() ?? true);
+  const visible = actorOk && (enabled || sameDeps(result!.deps, deps)) ? result : undefined;
+  return { data: visible?.data, error: visible?.error ?? null, loading: holding || (enabled && (loading || (session !== undefined && !visible))), reload, setData: set };
+}
+
+/** 같은 회원·같은 인증 세대의 조회 범위인지. 탭 복귀 확인 뒤에는 세션 객체만 바뀌고 회원·세대는 같다. */
+function sameActor(a: ConfirmedSession | null | undefined, b: ConfirmedSession | null | undefined) {
+  if (a === b) return true;
+  return a != null && b != null && a.memberId === b.memberId && a.generation === b.generation;
+}
+
+function sameDeps(a: readonly unknown[], b: readonly unknown[]) {
+  return a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
 }
 
 /** 탭이 다시 보이면(다른 탭에서 돌아오거나 창이 앞으로 오면) `callback`을 부른다. 연달아 오는 이벤트는 한 번으로 묶는다. */

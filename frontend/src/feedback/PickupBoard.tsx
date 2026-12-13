@@ -79,7 +79,7 @@ export function PickupBoard({ r, now, editable, refreshing, onRefresh, onChangeR
             <dd>
               <strong>{whenSeoul(r.expectedReturnAt, now)}</strong>
               {until && <span className={f.boardMeta}>{until}</span>}
-              {late && <span className={f.boardLate}>예정 시각이 지났어요</span>}
+              {late && <span className={f.boardLate}>예정 시각이 지났습니다</span>}
             </dd>
             {editable && (
               <Button size="sm" variant="secondary" icon="edit" onClick={onChangeReturn}>변경</Button>
@@ -105,14 +105,11 @@ export function PickupBoard({ r, now, editable, refreshing, onRefresh, onChangeR
           <p className={f.boardNoticeBody}>{notice.body}</p>
         ) : (
           <p className={f.boardEmpty}>
-            {host ? '복귀가 늦어지거나 픽업 위치가 바뀌면 공지로 알려 주세요.' : '아직 공지가 없어요. 담당자가 공지를 올리면 여기에 보여요.'}
+            {host ? '등록된 공지 없음' : '공지 없음'}
           </p>
         )}
       </div>
 
-      {!host && (st === 'PURCHASE_CONFIRMED' || st === 'COMPLETED') && (
-        <p className={f.boardHint}>픽업할 때 닉네임과 주문 내역으로 서로 확인해요.</p>
-      )}
     </section>
   );
 }

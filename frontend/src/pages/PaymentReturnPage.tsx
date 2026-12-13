@@ -78,7 +78,7 @@ function SuccessView({ id }: { id: number }) {
       (result) => {
         if (!active || !session.isCurrent()) return;
         if (result.state === 'PAID') {
-          showToast(result.amount !== null ? `${won(result.amount)} 테스트 결제를 완료했어요` : '테스트 결제를 완료했어요');
+          showToast(result.amount !== null ? `${won(result.amount)} 결제 완료` : '결제 완료');
           back({});
         } else {
           // CONFIRMING 등은 상세의 내 결제 안내가 서버 상태로 설명한다.
@@ -93,7 +93,7 @@ function SuccessView({ id }: { id: number }) {
           setView({ kind: 'unknown', error });
           return;
         }
-        back({ payNotice: { tone: 'danger', title: '결제가 승인되지 않았어요', text: paymentErrorMessage(error) } });
+        back({ payNotice: { tone: 'danger', title: '결제가 승인되지 않았습니다', text: paymentErrorMessage(error) } });
       },
     );
     return () => { active = false; };
@@ -101,19 +101,19 @@ function SuccessView({ id }: { id: number }) {
 
   const header = <MobileHeader back={`/r/${id}`} title="결제 확인" />;
   if (view.kind === 'invalid') {
-    return <>{header}<ReturnBox icon="alert" title="결제 복귀 정보가 올바르지 않아요"
-      text="결제를 승인하지 않았어요. 모집 상세에서 결제 상태를 확인해 주세요."
+    return <>{header}<ReturnBox icon="alert" title="결제 복귀 정보가 올바르지 않습니다"
+      text="결제를 승인하지 않았습니다. 모집 상세에서 결제 상태를 확인해 주세요."
       actions={<Button to={`/r/${id}`} variant="secondary">모집 상세로</Button>} /></>;
   }
   if (view.kind === 'unknown') {
-    return <>{header}<ReturnBox icon="alert" title="결제 승인 결과를 확인하지 못했어요"
-      text={`${paymentErrorMessage(view.error)} 결제창에서 결제했다면 승인을 다시 요청해도 중복 결제되지 않아요.`}
+    return <>{header}<ReturnBox icon="alert" title="결제 승인 결과를 확인하지 못했습니다"
+      text={`${paymentErrorMessage(view.error)} 결제창에서 결제했다면 승인을 다시 요청해도 중복 결제되지 않습니다.`}
       actions={<>
         <Button onClick={() => { setView({ kind: 'confirming' }); setAttempt((n) => n + 1); }}>승인 다시 요청</Button>
         <Button variant="secondary" to={`/r/${id}`}>모집 상세에서 상태 확인</Button>
       </>} /></>;
   }
-  return <>{header}<ReturnBox icon="clock" title="결제 승인을 확인하고 있어요" text="창을 닫거나 새로고침하지 말고 잠시 기다려 주세요." busy /></>;
+  return <>{header}<ReturnBox icon="clock" title="결제 승인을 확인하는 중" text="창을 닫거나 새로고침하지 말고 잠시 기다려 주세요." busy /></>;
 }
 
 export function PaymentFailPage() {
@@ -128,13 +128,13 @@ export function PaymentFailPage() {
     if (id === null) return;
     const failure = toWindowError(code, message);
     const payNotice: PayNotice = failure.kind === 'cancel'
-      ? { tone: 'info', title: '결제하지 않았어요', text: failure.message }
-      : { tone: 'warn', title: '결제가 완료되지 않았어요', text: failure.message };
+      ? { tone: 'info', title: '결제하지 않았습니다', text: failure.message }
+      : { tone: 'warn', title: '결제가 완료되지 않았습니다', text: failure.message };
     navigate(`/r/${id}`, { replace: true, state: { payNotice } satisfies PayReturnState });
   }, [id, code, message, navigate]);
 
   if (id === null) return <NotFoundPage />;
-  return <><MobileHeader back={`/r/${id}`} title="결제 확인" /><ReturnBox icon="clock" title="결제 결과를 확인하고 있어요" busy /></>;
+  return <><MobileHeader back={`/r/${id}`} title="결제 확인" /><ReturnBox icon="clock" title="결제 결과를 확인하는 중" busy /></>;
 }
 
 function ReturnBox({ icon, title, text, actions, busy }: { icon: 'alert' | 'clock'; title: string; text?: string; actions?: ReactNode; busy?: boolean }) {

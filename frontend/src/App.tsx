@@ -31,7 +31,7 @@ export function App() {
           <Route
             path="r/:id/purchase"
             element={
-              <RequireAuth title="구매 관리" message="구매 관리는 모집 담당자가 로그인한 뒤 사용할 수 있어요.">
+              <RequireAuth title="구매 관리" message="구매 관리는 모집 담당자가 로그인한 뒤 사용할 수 있습니다.">
                 <PurchasePage />
               </RequireAuth>
             }
@@ -40,7 +40,7 @@ export function App() {
           <Route
             path="r/:id/pay/success"
             element={
-              <RequireAuth title="결제 확인" message="결제를 시작한 계정으로 로그인하면 결제 승인을 이어서 확인해요.">
+              <RequireAuth title="결제 확인" message="결제를 시작한 계정으로 로그인하면 결제 승인을 이어서 확인합니다.">
                 <PaymentSuccessPage />
               </RequireAuth>
             }
@@ -49,7 +49,7 @@ export function App() {
           <Route
             path="new"
             element={
-              <RequireAuth title="모집 작성" message="커피를 사러 갈 때 모집글을 올리면 같은 건물 사람들이 주문을 담아요.">
+              <RequireAuth title="모집 작성" message="커피를 사러 갈 때 모집글을 올리면 같은 건물 사람들이 주문을 담습니다.">
                 <NewRecruitmentPage />
               </RequireAuth>
             }
@@ -57,7 +57,7 @@ export function App() {
           <Route
             path="me"
             element={
-              <RequireAuth title="내 정보" message="로그인하면 닉네임과 내 활동을 확인할 수 있어요.">
+              <RequireAuth title="내 정보" message="로그인하면 닉네임과 내 활동을 확인할 수 있습니다.">
                 <MePage />
               </RequireAuth>
             }
@@ -65,7 +65,7 @@ export function App() {
           <Route
             path="me/activity"
             element={
-              <RequireAuth title="내 활동" message="작성하거나 참여한 모집을 다시 볼 수 있어요.">
+              <RequireAuth title="내 활동" message="작성하거나 참여한 모집을 다시 볼 수 있습니다.">
                 <ActivityPage />
               </RequireAuth>
             }

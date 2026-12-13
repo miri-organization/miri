@@ -27,13 +27,13 @@ export function NewRecruitmentPage() {
   const [params] = useSearchParams();
   const { generation } = useAuth();
   const editParam = params.get('edit');
-  if (editParam === null) return <RecruitmentForm key="new" />;
+  if (editParam === null) return <RecruitmentForm key={generation} />;
   return <EditLoader key={`${editParam}:${generation}`} editParam={editParam} />;
 }
 
 /** 수정: 실제 상세로 초안을 만든다. 담당자·모집 중일 때만 편집할 수 있다(서버가 최종 판단). */
 function EditLoader({ editParam }: { editParam: string }) {
-  const { session } = useAuth();
+  const { session, displaySession } = useAuth();
   const id = parseRecruitmentId(editParam);
   const query = useApiQuery((signal) => (id === null ? Promise.reject(notFound()) : fetchRecruitment(id, signal)), [id], { session, refetchOnVisible: true });
   const r = query.data;
@@ -41,14 +41,15 @@ function EditLoader({ editParam }: { editParam: string }) {
     session, enabled: r?.viewerRole === 'HOST' && r.status === 'OPEN' && !query.loading && !query.error,
   });
 
-  if (!session) return <FormMessage icon="clock" title="로그인 상태를 확인하고 있어요" />;
-  if (query.loading && !query.data) return <FormMessage icon="clock" title="모집 정보를 불러오고 있어요" />;
+  // 탭 복귀 확인 중에는 편집 중인 폼을 유지한다(입력값 보존)
+  if (!displaySession) return <FormMessage icon="clock" title="로그인 상태 확인 중" />;
+  if (query.loading && !query.data) return <FormMessage icon="clock" title="모집 정보를 불러오는 중" />;
   if (query.error || !r) {
     const missing = query.error instanceof ApiError && query.error.code === 'RECRUITMENT_NOT_FOUND';
     return (
       <FormMessage
         icon="alert"
-        title={missing ? '찾는 모집이 없어요' : '모집 정보를 불러오지 못했어요'}
+        title={missing ? '찾는 모집이 없습니다' : '모집 정보를 불러오지 못했습니다'}
         body={missing ? undefined : errorMessage(query.error)}
         onRetry={missing ? undefined : query.reload}
         back="/"
@@ -56,15 +57,15 @@ function EditLoader({ editParam }: { editParam: string }) {
     );
   }
   if (r.viewerRole !== 'HOST') {
-    return <FormMessage icon="lock" title="담당자만 모집 정보를 바꿀 수 있어요" back={`/r/${r.recruitmentId}`} />;
+    return <FormMessage icon="lock" title="담당자만 모집 정보를 바꿀 수 있습니다" back={`/r/${r.recruitmentId}`} />;
   }
   if (r.status !== 'OPEN') {
-    return <FormMessage icon="lock" title="모집 중일 때만 정보를 바꿀 수 있어요" body="마감 후에는 공지와 예상 복귀 시각만 바꿀 수 있어요." back={`/r/${r.recruitmentId}`} />;
+    return <FormMessage icon="lock" title="모집 중일 때만 정보를 바꿀 수 있습니다" body="마감 후에는 공지와 예상 복귀 시각만 바꿀 수 있습니다." back={`/r/${r.recruitmentId}`} />;
   }
   if (!orders.data) {
     return orders.error
-      ? <FormMessage icon="alert" title="참여 현황을 확인하지 못했어요" body={errorMessage(orders.error)} onRetry={orders.reload} back={`/r/${id}`} />
-      : <FormMessage icon="clock" title="참여 현황을 불러오고 있어요" />;
+      ? <FormMessage icon="alert" title="참여 현황을 확인하지 못했습니다" body={errorMessage(orders.error)} onRetry={orders.reload} back={`/r/${id}`} />
+      : <FormMessage icon="clock" title="참여 현황을 불러오는 중" />;
   }
   const hasOtherParticipants = orders.data.participants.some((participant) => !participant.host);
   const reload = () => { query.reload(); orders.reload(); };
@@ -180,16 +181,16 @@ function RecruitmentForm({ target, onConflict, hasOtherParticipants = false, ord
 
   const local: FieldErrors = {};
   if (!title.trim()) local.title = '제목을 입력해 주세요';
-  else if (length(title.trim()) > 40) local.title = '제목은 40자까지 쓸 수 있어요';
+  else if (length(title.trim()) > 40) local.title = '제목은 40자까지 쓸 수 있습니다';
   if (selectedCafe === null) local.cafe = cafeQuery.trim() ? '목록에서 카페를 골라 주세요' : '방문할 카페를 골라 주세요';
   if (!pickupPlace.trim()) local.place = '픽업 장소를 입력해 주세요';
-  else if (length(pickupPlace.trim()) > 60) local.place = '픽업 장소는 60자까지 쓸 수 있어요';
+  else if (length(pickupPlace.trim()) > 60) local.place = '픽업 장소는 60자까지 쓸 수 있습니다';
   if (!deadlineAt) local.deadline = '마감 시각을 입력해 주세요';
-  else if (deadlineAt.getTime() <= now.getTime()) local.deadline = '마감 시각이 지났어요. 다시 정해 주세요';
+  else if (deadlineAt.getTime() <= now.getTime()) local.deadline = '마감 시각이 지났습니다. 다시 정해 주세요';
   else if (deadlineAt.getTime() > addHours(now, 24).getTime()) local.deadline = '마감은 지금부터 24시간 안으로 정해 주세요';
-  else if (target && hasOtherParticipants && deadlineAt.getTime() < Date.parse(target.deadlineAt)) local.deadline = '다른 참여자가 있으면 마감 시각을 앞당길 수 없어요';
+  else if (target && hasOtherParticipants && deadlineAt.getTime() < Date.parse(target.deadlineAt)) local.deadline = '다른 참여자가 있으면 마감 시각을 앞당길 수 없습니다';
   if (!backAt) local.back = '예상 복귀 시각을 입력해 주세요';
-  else if (deadlineAt && backAt.getTime() <= deadlineAt.getTime()) local.back = `복귀 시각은 마감 시각보다 뒤여야 해요.${backConflictHint}`;
+  else if (deadlineAt && backAt.getTime() <= deadlineAt.getTime()) local.back = `복귀 시각은 마감 시각보다 뒤여야 합니다.${backConflictHint}`;
   else if (deadlineAt && backAt.getTime() > addHours(deadlineAt, 24).getTime()) local.back = `복귀는 마감부터 24시간 안으로 정해 주세요.${backConflictHint}`;
   if (max < currentOrdered) local.max = `현재 주문 ${currentOrdered}잔 이상으로 정해 주세요`;
 
@@ -219,7 +220,7 @@ function RecruitmentForm({ target, onConflict, hasOtherParticipants = false, ord
     setSubmitting(true);
     try {
       const saved = target ? await updateRecruitment(target.recruitmentId, request) : await createRecruitment(request);
-      showToast(target ? '수정 내용을 저장했어요' : '모집을 올렸어요');
+      showToast(target ? '수정 완료' : '모집 등록 완료');
       navigate(`/r/${saved.recruitmentId}`, { replace: true });
     } catch (err) {
       const field = err instanceof ApiError ? ERROR_FIELD[err.code] : undefined;
@@ -246,8 +247,11 @@ function RecruitmentForm({ target, onConflict, hasOtherParticipants = false, ord
 
   const heading = editing ? '모집 정보 수정' : '모집 작성';
   const back = editing ? `/r/${target!.recruitmentId}` : '/';
-  const deadlineHint = deadlineAt && !local.deadline ? `${whenSeoul(deadlineAt, now)}에 주문이 자동으로 마감돼요` : '지금부터 24시간 안으로 정해요';
-  const backHint = backAt && !local.back ? `${whenSeoul(backAt, now)} 픽업 장소 도착 예정` : '픽업 장소에 도착하는 시간';
+  // 시각 안내는 날짜가 오늘이 아닐 때(예: 내일 08:40)만 보여 준다. 입력한 시각 자체는 필드에 그대로 남는다.
+  const dayHint = (at: Date | null, invalid: string | undefined) =>
+    at && !invalid && whenSeoul(at, now) !== hmSeoul(at) ? whenSeoul(at, now) : undefined;
+  const deadlineHint = dayHint(deadlineAt, local.deadline);
+  const backHint = dayHint(backAt, local.back);
 
   return (
     <>
@@ -256,26 +260,26 @@ function RecruitmentForm({ target, onConflict, hasOtherParticipants = false, ord
         <header className={L.pageHead}>
           <div>
             <h1 className={L.desktopOnly}>{heading}</h1>
-            <p>{editing ? target!.title : '어느 카페에 가서 어디로 가져올지 알려 주세요. 올리면 바로 게시판에 보여요.'}</p>
+            {editing && <p>{target!.title}</p>}
           </div>
         </header>
 
         {hasOtherParticipants && (
-          <Callout tone="info" icon="lock" title="다른 참여자가 있어요">픽업 장소를 바꿀 수 없고, 마감 시각은 늘리기만 할 수 있어요.</Callout>
+          <Callout tone="info" icon="lock" title="다른 참여자가 있습니다">픽업 장소를 바꿀 수 없고, 마감 시각은 늘리기만 할 수 있습니다.</Callout>
         )}
         {editing && currentOrdered > 0 && (
-          <Callout tone="warn" icon="lock" title={`주문이 ${currentOrdered}잔 모였어요`}>
-            카페는 바꿀 수 없고, 최대 수량은 {currentOrdered}잔보다 줄일 수 없어요.
+          <Callout tone="warn" icon="lock" title={`주문이 ${currentOrdered}잔 모였습니다`}>
+            카페는 바꿀 수 없고, 최대 수량은 {currentOrdered}잔보다 줄일 수 없습니다.
           </Callout>
         )}
         {formError && (
-          <Callout tone="danger" icon="alert" title={editing ? '저장하지 못했어요' : '모집을 올리지 못했어요'}>
+          <Callout tone="danger" icon="alert" title={editing ? '저장하지 못했습니다' : '모집을 올리지 못했습니다'}>
             {formError}
           </Callout>
         )}
         {(deadlinePending || Boolean(readError)) && <Callout tone="warn" icon="clock" title="최신 모집 상태를 확인해 주세요"
           action={<Button variant="secondary" disabled={checking} onClick={onConflict}>모집 상태 다시 조회</Button>}>
-          {readError ? errorMessage(readError) : '예정된 마감 시각이 지났어요.'}
+          {readError ? errorMessage(readError) : '예정된 마감 시각이 지났습니다.'}
         </Callout>}
 
         <form
@@ -328,12 +332,12 @@ function RecruitmentForm({ target, onConflict, hasOtherParticipants = false, ord
                   label="픽업 장소"
                   icon="pin"
                   value={pickupPlace}
-                  locked={hasOtherParticipants ? '다른 참여자가 있어 바꿀 수 없어요' : undefined}
+                  locked={hasOtherParticipants ? '다른 참여자가 있어 바꿀 수 없습니다' : undefined}
                   onChange={(e) => {
                     setPlace(e.target.value);
                     clearServerError('place');
                   }}
-                  placeholder="예: AI공학관 1층 로비"
+                  placeholder="예: AI공학관 옥상 엘리베이터 앞"
                   maxLength={60}
                   error={shown('place')}
                 />
@@ -378,8 +382,8 @@ function RecruitmentForm({ target, onConflict, hasOtherParticipants = false, ord
             <legend>최대 주문 수량</legend>
             <div className={s.maxRow}>
               <div>
-                <p className={s.maxText}>담당자 본인 주문을 포함한 전체 잔 수예요.</p>
-                <CapacityMeter ordered={currentOrdered} max={max} lead={editing ? undefined : `최대 ${max}잔까지 받아요`} />
+                <p className={s.maxText}>담당자 주문 포함</p>
+                <CapacityMeter ordered={currentOrdered} max={max} lead={editing ? undefined : `최대 ${max}잔`} />
               </div>
               <Stepper
                 label="최대 주문 수량"
@@ -398,7 +402,7 @@ function RecruitmentForm({ target, onConflict, hasOtherParticipants = false, ord
                 {shown('max')}
               </p>
             ) : (
-              editing && currentOrdered > 0 && <p className={s.maxHint}>현재 주문 {currentOrdered}잔보다 적게 정할 수 없어요.</p>
+              editing && currentOrdered > 0 && <p className={s.maxHint}>현재 주문 {currentOrdered}잔보다 적게 정할 수 없습니다.</p>
             )}
           </fieldset>
 
@@ -501,10 +505,10 @@ function CafeCombobox({
   const hint = locked
     ? undefined
     : inactiveOriginal
-      ? '판매가 중단된 카페예요. 이 카페를 유지하거나 다른 카페로 바꿀 수 있어요.'
+      ? '판매가 중단된 카페입니다. 이 카페를 유지하거나 다른 카페로 바꿀 수 있습니다.'
       : cafes.error
-        ? `카페 목록을 불러오지 못했어요. ${errorMessage(cafes.error)}`
-        : '등록된 카페 중에서 골라요';
+        ? `카페 목록을 불러오지 못했습니다. ${errorMessage(cafes.error)}`
+        : undefined;
 
   return (
     <div className={`${s.cafeCombo} ${query && !locked ? s.cafeHasClear : ''}`} ref={wrapRef}>
@@ -525,7 +529,7 @@ function CafeCombobox({
         }}
         onKeyDown={onKeyDown}
         placeholder="카페 이름이나 주소로 검색"
-        locked={locked ? '주문이 있어 바꿀 수 없어요' : undefined}
+        locked={locked ? '주문이 있어 바꿀 수 없습니다' : undefined}
         error={error}
         hint={hint}
         autoComplete="off"
@@ -549,10 +553,10 @@ function CafeCombobox({
       {open && !locked && (
         <ul className={s.cafeDropdown} role="listbox" id={listId} aria-label="방문할 카페 목록">
           {cafes.loading && !cafes.data ? (
-            <li className={s.cafeEmpty}>카페 목록을 불러오고 있어요</li>
+            <li className={s.cafeEmpty}>카페 목록을 불러오는 중</li>
           ) : cafes.error && !cafes.data ? (
             <li className={s.cafeEmpty}>
-              카페 목록을 불러오지 못했어요.{' '}
+              카페 목록을 불러오지 못했습니다.{' '}
               <button type="button" onClick={cafes.reload}>
                 다시 시도
               </button>
@@ -578,7 +582,7 @@ function CafeCombobox({
             ))
           ) : (
             <li className={s.cafeEmpty}>
-              {(cafes.data ?? []).length === 0 ? '등록된 카페가 없어요' : '일치하는 등록 카페가 없어요'}
+              {(cafes.data ?? []).length === 0 ? '등록된 카페가 없습니다' : '일치하는 등록 카페가 없습니다'}
             </li>
           )}
         </ul>

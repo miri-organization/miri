@@ -88,19 +88,19 @@ export function TradeReportButton({ recruitmentId, participationId, counterpart,
       if (!current()) return;
       setOutcome('created');
       setOpen(false);
-      showToast('신고를 접수했어요');
+      showToast('신고 접수 완료');
     } catch (err) {
       if (!current()) return;
       const code = err instanceof ApiError ? err.code : '';
       if (code === TRADE_REPORT_ALREADY_EXISTS) {
         setOutcome('exists');
         setOpen(false);
-        showToast('이미 접수된 신고예요');
+        showToast('이미 접수된 신고입니다');
         return;
       }
       if (isOutcomeUnknown(err)) {
         // 네트워크 오류 뒤에 다시 보내도 서버에는 한 건만 남는다(중복이면 이미 접수됨).
-        setError('신고 접수 결과를 확인하지 못했어요. 다시 보내도 같은 거래의 신고는 한 번만 접수돼요.');
+        setError('신고 접수 결과를 확인하지 못했습니다. 다시 보내도 같은 거래의 신고는 한 번만 접수됩니다.');
         return;
       }
       setError(tradeReportErrorMessage(err));
@@ -117,7 +117,7 @@ export function TradeReportButton({ recruitmentId, participationId, counterpart,
         {label}
       </Button>
       <Sheet open={open} onClose={close}
-        title={reporter === 'host' ? `참여자 ${counterpart}님을 신고할까요?` : `담당자 ${counterpart}님과의 거래를 신고할까요?`}
+        title={reporter === 'host' ? `참여자 ${counterpart}님을 신고하시겠습니까?` : `담당자 ${counterpart}님과의 거래를 신고하시겠습니까?`}
         footer={<>
           {error && <Callout tone="danger" icon="alert">{error}</Callout>}
           <Button block size="lg" variant="danger" disabled={busy || (touched && (!reason || Boolean(detailError)))} aria-busy={busy}
@@ -127,10 +127,10 @@ export function TradeReportButton({ recruitmentId, participationId, counterpart,
         </>}>
         <div className={f.reportBody}>
           <p className={f.reportNote}>
-            신고는 기록으로 접수돼요. 정산·환불·기여 포인트는 바뀌지 않고, 상대방에게 내용이 보이지 않아요. 접수한 뒤에는 고치거나 취소할 수 없어요.
+            신고는 기록으로 접수됩니다. 정산·환불·기여 포인트는 바뀌지 않고, 상대방에게 내용이 보이지 않습니다. 접수한 뒤에는 고치거나 취소할 수 없습니다.
           </p>
           {reporter === 'participant' && (
-            <p className={f.reportNote}>음료를 받지 못했다면 "받지 못했어요"(미수령 신고)로 알려야 담당자 몫의 정산이 보류돼요.</p>
+            <p className={f.reportNote}>음료를 받지 못했다면 "받지 못했습니다"(미수령 신고)로 알려야 담당자 몫의 정산이 보류됩니다.</p>
           )}
           <fieldset className={f.reasons} disabled={busy} aria-describedby={touched && !reason ? `${groupId}-e` : undefined}>
             <legend className={f.reasonLegend}>신고 유형</legend>
@@ -147,7 +147,7 @@ export function TradeReportButton({ recruitmentId, participationId, counterpart,
             {touched && !reason && <p id={`${groupId}-e`} className={f.reasonError}>신고 유형을 골라 주세요</p>}
           </fieldset>
           <Field label="상세 사유" multiline rows={4} value={detail} disabled={busy}
-            placeholder="예: 확정된 내역과 다른 메뉴를 받았어요"
+            placeholder="예: 확정된 내역과 다른 메뉴를 받았습니다"
             error={touched ? detailError : undefined}
             hint={`줄바꿈 없이 ${TRADE_REPORT_DETAIL_MAX}자까지 · ${[...detail.trim()].length}/${TRADE_REPORT_DETAIL_MAX}`}
             onChange={(event) => { setDetail(event.target.value); setTouched(true); }} />
@@ -168,7 +168,7 @@ export function ParticipantTradeReport({ r, payment, onStale }: {
   return (
     <Section title="거래 신고" tone="private">
       <div className={f.inlineAction}>
-        <span>담당자와의 거래에 문제가 있었다면 알려 주세요. 정산이나 환불에는 영향이 없어요.</span>
+        <span>담당자와의 거래에 문제가 있었다면 알려 주세요. 정산이나 환불에는 영향이 없습니다.</span>
         <TradeReportButton recruitmentId={r.recruitmentId} counterpart={r.hostNickname} reporter="participant"
           onStale={() => { payment.reload(); onStale(); }} label="담당자 신고" />
       </div>

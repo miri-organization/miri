@@ -4,7 +4,7 @@ import { won } from '../domain/format';
 import { MOCK_SETTLEMENT_LABEL, TEST_PAYMENT_LABEL, type Tone } from './labels';
 import s from './payment.module.css';
 
-/** "테스트 결제 · 실제 돈이 나가지 않아요"(정책 10장). 모든 결제 화면에 붙인다 */
+/** "테스트 모드"(정책 10장). 결제 단계(결제 버튼·내 결제·결제 결과)에 붙인다 */
 export function TestPaymentBadge() {
   return (
     <span className={s.mode}>
@@ -14,7 +14,7 @@ export function TestPaymentBadge() {
   );
 }
 
-/** "모의 정산 · 실제 지급 없음"(정책 10장). 모든 정산 화면에 붙인다 */
+/** "모의 정산"(정책 10장). 정산 화면에 붙인다 */
 export function MockSettlementBadge() {
   return (
     <span className={`${s.mode} ${s.modeSettle}`}>
@@ -29,7 +29,7 @@ export function PaymentRequiredFlag() {
   return (
     <span className={s.mode}>
       <Icon name="check" size={13} strokeWidth={2.1} />
-      사전 테스트 결제
+      사전 결제
     </span>
   );
 }

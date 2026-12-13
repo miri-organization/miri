@@ -66,15 +66,15 @@ export function receiptErrorText(error: unknown): string {
   if (!(error instanceof ApiError)) return errorMessage(error);
   switch (error.code) {
     case 'RECEIPT_EDIT_CONFLICT':
-      return '다른 곳에서 결과가 먼저 바뀌어 최신 결과를 다시 불러왔어요. 확인하고 다시 시도해 주세요.';
+      return '다른 곳에서 결과가 먼저 바뀌어 최신 결과를 다시 불러왔습니다. 확인하고 다시 시도해 주세요.';
     case 'RECEIPT_ANALYSIS_IN_PROGRESS':
-      return '영수증을 다시 분석하는 중이라 지금은 고칠 수 없어요. 분석이 끝난 뒤 다시 시도해 주세요.';
+      return '영수증을 다시 분석하는 중이라 지금은 고칠 수 없습니다. 분석이 끝난 뒤 다시 시도해 주세요.';
     case 'RECEIPT_ANALYSIS_NOT_EFFECTIVE':
-      return '더 새로운 분석 결과가 있어 다시 불러왔어요. 새 결과로 다시 확인해 주세요.';
+      return '더 새로운 분석 결과가 있어 다시 불러왔습니다. 새 결과로 다시 확인해 주세요.';
     case 'RECEIPT_REVISION_CONFLICT':
-      return '영수증이 바뀌어 다시 불러왔어요. 새 영수증으로 다시 확인해 주세요.';
+      return '영수증이 바뀌어 다시 불러왔습니다. 새 영수증으로 다시 확인해 주세요.';
     case 'RECEIPT_ANALYSIS_EXPIRED':
-      return '분석 결과 보관 기간이 지났어요. 직접 확인해 확정해 주세요.';
+      return '분석 결과 보관 기간이 지났습니다. 직접 확인해 확정해 주세요.';
     default:
       return errorMessage(error);
   }
@@ -84,7 +84,8 @@ export function AnalysisReview({ open, onClose, state, sheet, canEdit, saveItems
   const { analysis } = state;
   const current = analysis?.result?.current;
   const [showImage, setShowImage] = useState(false);
-  const [showMatched, setShowMatched] = useState(false);
+  // 결과 중심: 일치한 항목도 기본으로 펼친다. 영수증 원문 줄은 필요할 때만 연다.
+  const [showMatched, setShowMatched] = useState(true);
   const [showLines, setShowLines] = useState(false);
   const busy = state.busy !== null || purchaseLocked;
 
@@ -95,33 +96,32 @@ export function AnalysisReview({ open, onClose, state, sheet, canEdit, saveItems
   }, [sheet]);
 
   return (
-    <Sheet open={open} onClose={onClose} variant="modal" wide title="영수증 분석 결과"
-      subtitle="AI 결과는 참고용이에요. 실제 구매 수량과 요청 금액은 직접 저장한 값으로 정해져요.">
+    <Sheet open={open} onClose={onClose} variant="modal" wide title="분석 결과">
       {!current ? (
         <Callout tone={state.analysisError ? 'danger' : 'muted'} icon={state.analysisError ? 'alert' : 'clock'}>
-          {state.analysisError ? receiptErrorText(state.analysisError) : '분석 결과를 불러오고 있어요.'}
+          {state.analysisError ? receiptErrorText(state.analysisError) : '분석 결과를 불러오는 중'}
         </Callout>
       ) : (
         // 충돌하면 입력 중이던 초안을 모두 버리고 최신 결과로 새로 그린다(key)
         <div className={s.review} key={state.conflict.epoch}>
           {(state.conflict.open || state.resyncing) && (
-            <Callout tone="warn" icon="alert" title="다른 곳에서 결과가 먼저 바뀌었어요">
+            <Callout tone="warn" icon="alert" title="다른 곳에서 결과가 먼저 바뀌었습니다">
               {state.resyncError != null ? (
-                <>최신 결과를 불러오지 못했어요. 입력 중이던 내용은 보내지 않고 지웠어요. 최신 결과를 불러온 뒤에 고칠 수 있어요.{' '}
+                <>최신 결과를 불러오지 못했습니다. 입력 중이던 내용은 저장되지 않았습니다.{' '}
                   <Button size="sm" variant="ghost" onClick={state.retryResync}>다시 불러오기</Button></>
               ) : state.resyncing
-                ? '입력 중이던 내용은 보내지 않고 지웠어요. 최신 결과를 불러오는 동안에는 고칠 수 없어요.'
-                : '최신 결과를 다시 불러왔어요. 입력 중이던 내용은 보내지 않고 지웠어요. 바뀐 내용을 확인한 뒤 다시 입력해 주세요.'}
+                ? '최신 결과를 불러오는 중입니다. 입력 중이던 내용은 저장되지 않았습니다.'
+                : '최신 결과로 바뀌었습니다. 입력 중이던 내용은 저장되지 않았으니 다시 입력해 주세요.'}
             </Callout>
           )}
           <Summary snapshot={current} />
           {analysis?.result?.coverage === 'PARTIAL' && (
-            <Callout tone="warn" icon="alert">영수증 일부만 읽었어요. 읽지 못한 부분도 확인하고 설명해 주세요.</Callout>
+            <Callout tone="warn" icon="alert">영수증 일부만 읽었습니다.</Callout>
           )}
           {!canEdit && !state.resyncing && (
             <Callout tone="muted" icon="lock">
-              {!sheet ? '취소된 모집이라 분석 결과는 볼 수만 있어요.'
-                : sheet.status === 'PURCHASING' ? '지금은 분석 결과를 고칠 수 없어요(다시 분석하는 중이거나 새 결과가 필요해요).' : '구매가 끝나 분석 결과는 볼 수만 있어요.'}
+              {!sheet ? '취소된 모집이라 분석 결과는 볼 수만 있습니다.'
+                : sheet.status === 'PURCHASING' ? '지금은 수정할 수 없습니다.' : '구매가 끝나 분석 결과는 볼 수만 있습니다.'}
             </Callout>
           )}
 
@@ -156,7 +156,7 @@ export function AnalysisReview({ open, onClose, state, sheet, canEdit, saveItems
 
           <div>
             <button type="button" className={`${s.fold} ${showLines ? s.foldOpen : ''}`} aria-expanded={showLines} onClick={() => setShowLines((v) => !v)}>
-              영수증에서 읽은 줄 {current.lines.length}개 {showLines ? '접기' : '보기'}
+              영수증 원문 {current.lines.length}줄 {showLines ? '접기' : '보기'}
               <Icon name="down" size={16} />
             </button>
             {showLines && (
@@ -182,7 +182,7 @@ export function Summary({ snapshot }: { snapshot: AnalysisSnapshot }) {
     { key: 'SHORTAGE', label: '부족', n: c.SHORTAGE },
     { key: 'EXCESS', label: '초과', n: c.EXCESS + c.EXTRA },
     { key: 'UNKNOWN', label: '확인 불가', n: c.UNKNOWN },
-    { key: 'LINES', label: '미식별 줄', n: c.unresolvedLines },
+    { key: 'LINES', label: '확인 필요', n: c.unresolvedLines },
   ];
   return (
     <>
@@ -197,10 +197,10 @@ export function Summary({ snapshot }: { snapshot: AnalysisSnapshot }) {
       <p className={`${s.tally} ${tally.remaining ? s.tallyLeft : s.tallyDone}`}>
         <Icon name={tally.remaining ? 'alert' : 'check'} size={16} />
         {tally.total === 0
-          ? '검토할 항목이 없어요'
+          ? '검토할 항목이 없습니다'
           : tally.remaining
-            ? `검토할 항목 ${tally.remaining}개가 남았어요 (${tally.reviewed}/${tally.total})`
-            : `검토할 항목 ${tally.total}개를 모두 확인했어요`}
+            ? `검토할 항목 ${tally.remaining}개가 남았습니다 (${tally.reviewed}/${tally.total})`
+            : `검토할 항목 ${tally.total}개를 모두 확인했습니다`}
       </p>
     </>
   );
@@ -224,7 +224,7 @@ function NeedsReview({ snapshot, state, sheet, canEdit, busy, nicknames, saveIte
   const sortedItems = [...items].sort((a, b) => Number(a.review !== null) - Number(b.review !== null));
   const sortedLines = [...lines].sort((a, b) => Number(a.review !== null) - Number(b.review !== null));
   if (items.length + lines.length === 0) {
-    return <Callout tone="success" icon="check">사전 주문과 영수증이 모두 일치해요.</Callout>;
+    return <Callout tone="success" icon="check">사전 주문과 영수증이 모두 일치합니다.</Callout>;
   }
   return (
     <div className={s.cards}>
@@ -274,7 +274,7 @@ function ItemCard({ item, snapshot, state, sheet, canEdit, busy, nicknames, save
         <span>영수증 <b>{receiptText}</b></span>
         {kind === 'SHORTAGE' && <span>부족 <b>{shortageOf(item)}잔</b></span>}
       </div>
-      {related.length > 0 && (
+      {needs && related.length > 0 && (
         <div className={s.related}>
           {related.map((l) => (
             <span key={l.lineNo}>{l.targetKey === item.targetKey ? '영수증 줄' : '관련될 수 있는 줄'}: {l.rawText ?? lineTitle(l)}</span>
@@ -320,12 +320,12 @@ function ItemReviewForm({ item, target, sheet, state, busy, saveItems }: {
 function placeholderFor(item: ComparisonItem) {
   switch (classifyItem(item)) {
     case 'SHORTAGE':
-      return '예: 품절로 1잔을 사지 못했어요';
+      return '예: 품절로 1잔을 사지 못했습니다';
     case 'EXCESS':
     case 'EXTRA':
-      return '예: 담당자가 따로 산 음료예요';
+      return '예: 담당자가 따로 산 음료입니다';
     default:
-      return '예: 영수증 인쇄가 흐려 수량이 보이지 않아요';
+      return '예: 영수증 인쇄가 흐려 수량이 보이지 않습니다';
   }
 }
 
@@ -371,21 +371,21 @@ function ShortagePanel({ item, target, rows, state, busy, saveItems }: {
       });
       const saved = await saveItems(inputs);
       if (!saved) {
-        setError('구매 수량을 저장하지 못했어요. 구매 수량 칸의 안내를 확인해 주세요.');
+        setError('구매 수량을 저장하지 못했습니다. 구매 수량 칸의 안내를 확인해 주세요.');
         return;
       }
     }
     const outcome = await state.review([target], { type: 'SHORTAGE', orderItemIds: check.orderItemIds });
-    if (outcome.ok) showToast('부족분을 구매 수량으로 설명했어요');
+    if (outcome.ok) showToast('부족분 저장 완료');
     else if (outcome.error !== null) setError(receiptErrorText(outcome.error));
   };
 
   const message = check.ok
-    ? `덜 산 ${check.orderItemIds.length}개 품목으로 부족 ${shortageOf(item)}잔을 설명해요.`
+    ? `덜 산 ${check.orderItemIds.length}개 품목으로 부족 ${shortageOf(item)}잔을 설명합니다.`
     : check.why === 'UNRECORDED'
       ? '같은 메뉴를 주문한 모든 품목의 실제 수량을 정해 주세요.'
       : check.why === 'SUM'
-        ? `덜 산 수량 합 ${check.recorded}잔이 영수증 부족분 ${check.expected}잔과 같아야 해요.`
+        ? `덜 산 수량 합 ${check.recorded}잔이 영수증 부족분 ${check.expected}잔과 같아야 합니다.`
         : '덜 산 품목마다 사지 못한 이유를 적어 주세요.';
 
   return (
@@ -411,7 +411,7 @@ function ShortagePanel({ item, target, rows, state, busy, saveItems }: {
         );
       })}
       <p className={`${s.check} ${check.ok ? s.checkOk : s.checkBad}`}>{message}</p>
-      {changed.length > 0 && <p className={s.muted}>설명을 저장하면 바꾼 실제 구매 수량 {changed.length}개도 함께 저장돼요.</p>}
+      {changed.length > 0 && <p className={s.muted}>설명을 저장하면 바꾼 실제 구매 수량 {changed.length}개도 함께 저장됩니다.</p>}
       {error && <Callout tone="danger" icon="alert">{error}</Callout>}
       <Button size="sm" disabled={busy || !check.ok || reasonBad} aria-busy={state.busy === 'review'} onClick={() => void submit()}>
         {changed.length > 0 ? '수량 저장하고 부족분 설명' : '부족분 설명 저장'}
@@ -436,7 +436,7 @@ function NoteForm({ busy, placeholder, onSubmit, label = '설명', submitLabel =
     const outcome = await onSubmit(note.trim());
     if (outcome.ok) {
       setNote('');
-      showToast('검토 내용을 저장했어요');
+      showToast('검토 저장 완료');
     } else if (outcome.error !== null) {
       setError(receiptErrorText(outcome.error));
     }
@@ -444,7 +444,7 @@ function NoteForm({ busy, placeholder, onSubmit, label = '설명', submitLabel =
   return (
     <div className={s.box}>
       <Field label={label} multiline rows={2} value={note} placeholder={placeholder} onChange={(e) => setNote(e.target.value)}
-        hint={`${length}/${REVIEW_NOTE_MAX}`} error={length > REVIEW_NOTE_MAX ? `${REVIEW_NOTE_MAX}자까지 쓸 수 있어요` : undefined} />
+        hint={`${length}/${REVIEW_NOTE_MAX}`} error={length > REVIEW_NOTE_MAX ? `${REVIEW_NOTE_MAX}자까지 쓸 수 있습니다` : undefined} />
       {error && <Callout tone="danger" icon="alert">{error}</Callout>}
       <Button size="sm" disabled={busy || length === 0 || length > REVIEW_NOTE_MAX} onClick={() => void submit()}>{submitLabel}</Button>
     </div>
@@ -476,7 +476,7 @@ function ReviewedBox({ review, nicknames, canEdit, busy, onClear }: {
   const clear = async () => {
     setError(null);
     const outcome = await onClear();
-    if (outcome.ok) showToast(review.type === 'GROUP_NOTE' ? '이 항목의 공통 설명을 지웠어요' : '검토 내용을 지웠어요');
+    if (outcome.ok) showToast(review.type === 'GROUP_NOTE' ? '공통 설명 삭제 완료' : '검토 삭제 완료');
     else if (outcome.error !== null) setError(receiptErrorText(outcome.error));
   };
   return (
@@ -504,19 +504,19 @@ function LineCard({ line, snapshot, state, canEdit, busy, withReview }: CardProp
   const status = line.matchStatus === 'MATCHED'
     ? `연결: ${linked ? `${linked.menuName}${optionLabel(linked) ? ` (${optionLabel(linked)})` : ''}` : '주문 품목'}`
     : line.matchStatus === 'EXCLUDED'
-      ? '비교에서 뺐어요'
+      ? '비교에서 뺐습니다'
       : line.candidateScope === 'SUBSET' && candidates.length
-        ? `어느 주문인지 확실하지 않아요. 후보: ${candidates.map((c) => `${c.menuName}${optionLabel(c) ? ` (${optionLabel(c)})` : ''}`).join(', ')}`
+        ? `어느 주문인지 확실하지 않습니다. 후보: ${candidates.map((c) => `${c.menuName}${optionLabel(c) ? ` (${optionLabel(c)})` : ''}`).join(', ')}`
         : line.candidateScope === 'NONE'
-          ? '주문에 없는 품목일 수 있어요'
-          : '어느 주문의 품목인지 알 수 없어요';
+          ? '주문에 없는 품목일 수 있습니다'
+          : '어느 주문의 품목인지 알 수 없습니다';
   const tone = needs ? (line.review ? s.cardDone : s.cardNeed) : s.cardPlain;
   const cls = line.matchStatus === 'EXCLUDED' ? 'EXCLUDED' : line.matchStatus === 'MATCHED' ? 'MATCH' : 'LINE';
 
   return (
     <div className={`${s.card} ${withReview ? tone : s.cardPlain}`}>
       <div className={s.cardHead}>
-        <span className={`${s.cls} ${s[`c_${cls}`]}`}>{line.matchStatus === 'MATCHED' ? '연결됨' : line.matchStatus === 'EXCLUDED' ? '제외' : '미식별'}</span>
+        <span className={`${s.cls} ${s[`c_${cls}`]}`}>{line.matchStatus === 'MATCHED' ? '연결됨' : line.matchStatus === 'EXCLUDED' ? '제외' : '확인 필요'}</span>
         {SOURCE_BADGE[line.source] && <Badge tone="edited">{SOURCE_BADGE[line.source]}</Badge>}
         {withReview && needs && (
           <span className={s.cardState}>{line.review ? <><Icon name="check" size={14} /> 검토함</> : '검토 필요'}</span>
@@ -541,7 +541,7 @@ function LineCard({ line, snapshot, state, canEdit, busy, withReview }: CardProp
       )}
       {withReview && needs && !line.review && canEdit && !editing && (
         <div className={s.form}>
-          <NoteForm busy={busy} placeholder="예: 다른 손님의 주문이 같이 찍혔어요"
+          <NoteForm busy={busy} placeholder="예: 다른 손님의 주문이 같이 찍혔습니다"
             onSubmit={(note) => state.review([target], { type: 'NOTE', note })} />
         </div>
       )}
@@ -595,10 +595,10 @@ function LineEditor({ line, snapshot, state, busy, onDone }: {
   const optionList = options.split(',').map((o) => o.trim()).filter(Boolean);
   const qty = quantity === '' ? null : Number(quantity);
   const problems = [
-    name.trim().length > LINE_LIMITS.text && `메뉴명은 ${LINE_LIMITS.text}자까지 쓸 수 있어요`,
-    size.trim().length > LINE_LIMITS.text && `사이즈는 ${LINE_LIMITS.text}자까지 쓸 수 있어요`,
-    optionList.length > LINE_LIMITS.options && `옵션은 ${LINE_LIMITS.options}개까지 쓸 수 있어요`,
-    optionList.some((o) => o.length > LINE_LIMITS.option) && `옵션 하나는 ${LINE_LIMITS.option}자까지 쓸 수 있어요`,
+    name.trim().length > LINE_LIMITS.text && `메뉴명은 ${LINE_LIMITS.text}자까지 쓸 수 있습니다`,
+    size.trim().length > LINE_LIMITS.text && `사이즈는 ${LINE_LIMITS.text}자까지 쓸 수 있습니다`,
+    optionList.length > LINE_LIMITS.options && `옵션은 ${LINE_LIMITS.options}개까지 쓸 수 있습니다`,
+    optionList.some((o) => o.length > LINE_LIMITS.option) && `옵션 하나는 ${LINE_LIMITS.option}자까지 쓸 수 있습니다`,
     qty !== null && (!Number.isInteger(qty) || qty < LINE_LIMITS.minQuantity || qty > LINE_LIMITS.maxQuantity)
       && `수량은 ${LINE_LIMITS.minQuantity}~${LINE_LIMITS.maxQuantity}잔으로 적어 주세요`,
     mode === 'SELECT' && !selected && '연결할 주문 품목을 골라 주세요',
@@ -627,7 +627,7 @@ function LineEditor({ line, snapshot, state, busy, onDone }: {
     const outcome = await state.editLines([change]);
     if (outcome.ok) {
       const { released } = outcome.value;
-      showToast(released > 0 ? `고친 내용으로 다시 비교했어요. 검토 ${released}개가 풀려 다시 확인해야 해요` : '고친 내용으로 다시 비교했어요');
+      showToast(released > 0 ? `다시 비교 완료 · 검토 ${released}개 다시 확인 필요` : '다시 비교 완료');
       onDone();
     } else if (outcome.error !== null) {
       setError(receiptErrorText(outcome.error));
@@ -648,11 +648,11 @@ function LineEditor({ line, snapshot, state, busy, onDone }: {
       <div className={s.radios} role="radiogroup" aria-label="주문과 연결하는 방법">
         <label className={s.radio}>
           <input type="radio" name={`m-${line.lineNo}`} checked={mode === 'AUTO'} onChange={() => setMode('AUTO')} />
-          <span>고친 내용으로 다시 찾기<small>메뉴명·온도·사이즈·옵션이 한 주문과 확실히 맞을 때만 연결해요</small></span>
+          <span>고친 내용으로 다시 찾기</span>
         </label>
         <label className={s.radio}>
           <input type="radio" name={`m-${line.lineNo}`} checked={mode === 'SELECT'} onChange={() => setMode('SELECT')} disabled={choices.length === 0} />
-          <span>주문 품목 직접 고르기<small>이 줄이 어느 주문 품목인지 알 때</small></span>
+          <span>주문 품목 직접 고르기</span>
         </label>
         {mode === 'SELECT' && (
           <label className={s.select}>
@@ -669,11 +669,11 @@ function LineEditor({ line, snapshot, state, busy, onDone }: {
         )}
         <label className={s.radio}>
           <input type="radio" name={`m-${line.lineNo}`} checked={mode === 'UNRESOLVED'} onChange={() => setMode('UNRESOLVED')} />
-          <span>판단 보류<small>연결하지 않고 검토에서 설명해요</small></span>
+          <span>판단 보류<small>연결하지 않음</small></span>
         </label>
         <label className={s.radio}>
           <input type="radio" name={`m-${line.lineNo}`} checked={mode === 'EXCLUDE'} onChange={() => setMode('EXCLUDE')} />
-          <span>비교에서 빼기<small>다른 손님 품목, 취소된 줄처럼 이번 주문과 관계없는 줄</small></span>
+          <span>비교에서 빼기<small>이번 주문과 관계없는 줄</small></span>
         </label>
       </div>
       {problems.length > 0 && <p className={`${s.check} ${s.checkBad}`}>{problems[0]}</p>}
@@ -699,7 +699,7 @@ function GroupNoteCard({ snapshot, state, busy }: { snapshot: AnalysisSnapshot; 
     ...snapshot.lines.filter((l) => lineNeedsReview(l) && !l.review).map((l) => ({
       id: `L${l.lineNo}`,
       target: { type: 'LINE', lineNo: l.lineNo } as ReviewTarget,
-      label: `${lineTitle(l)} · 미식별 줄`,
+      label: `${lineTitle(l)} · 확인 필요`,
     })),
   ];
   const [picked, setPicked] = useState<string[]>([]);
@@ -707,7 +707,7 @@ function GroupNoteCard({ snapshot, state, busy }: { snapshot: AnalysisSnapshot; 
   const chosen = candidates.filter((c) => picked.includes(c.id));
   return (
     <div className={s.form}>
-      <p className={s.formTitle}>같은 원인이면 한 번에 설명해요</p>
+      <p className={s.formTitle}>같은 원인이면 한 번에 설명합니다</p>
       <div className={s.pickList}>
         {candidates.map((c) => (
           <label key={c.id}>
@@ -718,7 +718,7 @@ function GroupNoteCard({ snapshot, state, busy }: { snapshot: AnalysisSnapshot; 
         ))}
       </div>
       {chosen.length >= 2 ? (
-        <NoteForm busy={busy} label={`공통 설명 (${chosen.length}개)`} submitLabel="공통 설명 저장" placeholder="예: 영수증 아래쪽 인쇄가 흐려요"
+        <NoteForm busy={busy} label={`공통 설명 (${chosen.length}개)`} submitLabel="공통 설명 저장" placeholder="예: 영수증 아래쪽 인쇄가 흐립니다"
           onSubmit={async (note) => {
             const outcome = await state.review(chosen.map((c) => c.target), { type: 'GROUP_NOTE', note } as ReviewResolution);
             if (outcome.ok) setPicked([]);

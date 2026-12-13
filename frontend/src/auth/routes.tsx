@@ -59,7 +59,7 @@ export function AuthRecovery() {
   return (
     <div className={L.empty}>
       <Icon name="alert" size={28} />
-      <h2><span role="alert">로그인 상태를 확인하지 못했어요</span></h2>
+      <h2><span role="alert">로그인 상태를 확인하지 못했습니다</span></h2>
       <p>로그인 상태를 다시 확인하거나 로그인해 주세요.</p>
       <Button variant="secondary" onClick={retry}>다시 시도</Button>
       <Button to={`/login?next=${next}`}>로그인</Button>
@@ -88,7 +88,7 @@ export function AuthPending({ title, back }: { title: string; back?: string }) {
       <div className={`${L.page} ${L.narrow}`}>
         <div className={L.empty} role="status">
           <Icon name="clock" size={28} />
-          <h2>로그인 상태를 확인하고 있어요</h2>
+          <h2>로그인 상태를 확인하는 중</h2>
         </div>
       </div>
     </>

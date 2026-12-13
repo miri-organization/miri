@@ -70,7 +70,7 @@ export function isAbortError(error: unknown): boolean {
 /** 화면에 보여 줄 문장. 서버 메시지가 있으면 그대로 쓴다. */
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) return error.message;
-  return '요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.';
+  return '요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.';
 }
 
 /** 다른 계정으로 바뀌어 요청이 처리되지 않았는지(위 표). 일반 CSRF 오류와 구분한다. */
@@ -83,14 +83,14 @@ function accountChanged(rejected?: ApiError) {
   return new ApiError(
     0,
     'ACCOUNT_CHANGED',
-    '로그인한 계정이 바뀌어 요청을 처리하지 않았어요. 화면을 확인하고 다시 시도해 주세요.',
+    '로그인한 계정이 바뀌어 요청을 처리하지 않았습니다. 화면을 확인하고 다시 시도해 주세요.',
     null,
     rejected,
   );
 }
 
 function sessionEnded(rejected?: ApiError) {
-  return new ApiError(401, 'UNAUTHENTICATED', '로그인이 만료됐어요. 다시 로그인해 주세요.', null, rejected);
+  return new ApiError(401, 'UNAUTHENTICATED', '로그인이 만료됐습니다. 다시 로그인해 주세요.', null, rejected);
 }
 
 // ── 인증 상태와의 연결 ─────────────────────────────
@@ -211,7 +211,7 @@ function bindsActor(method: Method, path: string) {
 }
 
 function unverifiedActor(status = 0) {
-  return new ApiError(status, 'UNVERIFIED_ACTOR', '요청을 처리한 계정을 확인하지 못했어요. 로그인 상태와 변경 결과를 다시 확인해 주세요.');
+  return new ApiError(status, 'UNVERIFIED_ACTOR', '요청을 처리한 계정을 확인하지 못했습니다. 로그인 상태와 변경 결과를 다시 확인해 주세요.');
 }
 
 function captureBoundRequest(method: Method, path: string): BoundRequest | undefined {
@@ -355,7 +355,7 @@ async function send<T>(path: string, options: RequestOptions, extraHeaders: Reco
     });
   } catch (error) {
     if (isAbortError(error)) throw error;
-    throw new ApiError(0, 'NETWORK_ERROR', '서버에 연결하지 못했어요. 네트워크 상태를 확인하고 다시 시도해 주세요.');
+    throw new ApiError(0, 'NETWORK_ERROR', '서버에 연결하지 못했습니다. 네트워크 상태를 확인하고 다시 시도해 주세요.');
   }
 
   if (bound) {
@@ -364,7 +364,7 @@ async function send<T>(path: string, options: RequestOptions, extraHeaders: Reco
     if (response.ok && actual === null) throw unverifiedActor(response.status);
     if (actual !== null && actual !== bound.expected) {
       throw new ApiError(response.status, 'ACCOUNT_CHANGED',
-        '요청을 처리한 계정이 달라요. 로그인 상태와 변경 결과를 다시 확인해 주세요.');
+        '요청을 처리한 계정이 다릅니다. 로그인 상태와 변경 결과를 다시 확인해 주세요.');
     }
     if (actual !== null) authHooks?.onActorVerified(bound.actor, bound.request);
   }
@@ -403,7 +403,7 @@ async function send<T>(path: string, options: RequestOptions, extraHeaders: Reco
 }
 
 function unexpectedResponse(status: number) {
-  return new ApiError(status, 'UNEXPECTED_RESPONSE', '서버 응답을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.');
+  return new ApiError(status, 'UNEXPECTED_RESPONSE', '서버 응답을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.');
 }
 
 function isServerError(data: unknown): data is { code: string; message: string } {

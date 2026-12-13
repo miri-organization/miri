@@ -131,7 +131,6 @@ export function BoardPage() {
         <header className={s.hero}>
           <div>
             <h1>커피 한 잔, 같이 시켜요.</h1>
-            <p>가까운 사람들과 함께 주문하고 편하게 픽업하세요.</p>
           </div>
           <span className={L.desktopOnly}>
             {/* 비로그인이면 작성 화면이 로그인 안내를 보여 주고, 로그인 후 작성 화면으로 돌아온다. */}
@@ -154,7 +153,7 @@ export function BoardPage() {
                   모집 상태 다시 조회
                 </Button>
               }>
-                예정된 마감 시각이 지난 모집이 있어요.
+                예정된 마감 시각이 지난 모집이 있습니다.
               </Callout>
             </div>
           )}
@@ -165,7 +164,7 @@ export function BoardPage() {
             empty={
               <>
                 <Icon name="cup" size={28} />
-                <h2>지금 모집 중인 공동 주문이 없어요</h2>
+                <h2>지금 모집 중인 공동 주문이 없습니다</h2>
                 <p>커피를 사러 갈 때 모집을 올려 보세요.</p>
                 <Button to="/new" variant="secondary" icon="write">
                   모집 작성
@@ -179,7 +178,6 @@ export function BoardPage() {
           <h2 id="ongoing-h" className={s.groupTitle}>
             마감 후 진행 중 {!ongoing.loading && !(ongoing.error && ongoing.items.length === 0) && <span>{countLabel(ongoing)}</span>}
           </h2>
-          <p className={s.groupNote}>주문을 더 받지 않는 모집이에요. 참여자는 내 활동에서 진행 상황을 볼 수 있어요.</p>
           <ListBody
             list={ongoing}
             now={now}
@@ -187,7 +185,7 @@ export function BoardPage() {
             empty={
               <>
                 <Icon name="clock" size={28} />
-                <h2>마감 후 진행 중인 모집이 없어요</h2>
+                <h2>마감 후 진행 중인 모집이 없습니다</h2>
               </>
             }
           />
@@ -206,7 +204,7 @@ function ListBody({ list, now, onRetry, empty }: { list: PagedList; now: Date; o
   if (list.loading && list.items.length === 0) {
     return (
       <div className={L.empty} role="status">
-        <p>모집을 불러오고 있어요</p>
+        <p>모집을 불러오는 중</p>
       </div>
     );
   }
@@ -214,7 +212,7 @@ function ListBody({ list, now, onRetry, empty }: { list: PagedList; now: Date; o
     return (
       <div className={L.empty}>
         <Icon name="alert" size={28} />
-        <h2>모집을 불러오지 못했어요</h2>
+        <h2>모집을 불러오지 못했습니다</h2>
         <p>{errorMessage(list.error)}</p>
         <Button variant="secondary" onClick={onRetry}>
           다시 시도

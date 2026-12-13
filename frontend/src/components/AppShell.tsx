@@ -23,7 +23,7 @@ export function Brand({ size = 28 }: { size?: number }) {
 
 export function AppShell() {
   const { pathname } = useLocation();
-  const { state: auth, session } = useAuth();
+  const { state: auth, displaySession: session, accountContentHidden } = useAuth();
   const { toast } = useToast();
   const authPage = pathname === '/login' || pathname === '/signup';
 
@@ -47,7 +47,7 @@ export function AppShell() {
         </nav>
         {/* 하단: 사용자 정보 (향후 테마 설정 자리 포함) */}
         <div className={s.sideBottom}>
-          {!session && auth.status !== 'error' ? null : auth.status === 'authenticated' ? (
+          {accountContentHidden || (!session && auth.status !== 'error') ? null : auth.status === 'authenticated' ? (
             <Link to="/me" className={s.me}>
               <span className={s.avatar} aria-hidden>
                 {auth.member.nickname.slice(0, 1)}
@@ -59,11 +59,11 @@ export function AppShell() {
             </Link>
           ) : auth.status === 'error' ? (
             <div className={s.guest}>
-              <p>로그인 상태를 확인하지 못했어요.</p>
+              <p>로그인 상태를 확인하지 못했습니다.</p>
             </div>
           ) : (
             <div className={s.guest}>
-              <p>로그인하면 주문을 담고 모집을 올릴 수 있어요.</p>
+              <p>로그인하면 주문을 담고 모집을 올릴 수 있습니다.</p>
               <Link to="/login" className={s.sideCta}>
                 로그인
               </Link>
@@ -75,7 +75,10 @@ export function AppShell() {
         </div>
       </aside>
 
-      <main className={`${s.main} ${authPage ? s.mainAuth : ''}`}>
+      <main
+        inert={accountContentHidden}
+        style={accountContentHidden ? { visibility: 'hidden' } : undefined}
+        className={`${s.main} ${authPage ? s.mainAuth : ''}`}>
         <Outlet />
       </main>
 
@@ -88,7 +91,7 @@ export function AppShell() {
         ))}
       </nav>
 
-      {toast && (
+      {toast && !accountContentHidden && auth.status !== 'restoring' && auth.status !== 'error' && (
         <div className={s.toast} role="status">
           {toast}
         </div>

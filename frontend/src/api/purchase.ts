@@ -171,8 +171,8 @@ export function resultMark(result: ApiPurchaseResult): PurchaseResult {
 /** 미구매 사유 검사(서버 규칙과 같음: 줄바꿈·제어 문자 불가, 공백 제거 후 1~100자). 빈 값은 사유 없음 */
 export function shortageReasonError(value: string): string | undefined {
   if (LINE_BREAK.test(value)) return '줄바꿈 없이 입력해 주세요';
-  if (CONTROL.test(value)) return '사용할 수 없는 문자가 있어요';
-  if ([...value.trim()].length > SHORTAGE_REASON_MAX) return `${SHORTAGE_REASON_MAX}자까지 쓸 수 있어요`;
+  if (CONTROL.test(value)) return '사용할 수 없는 문자가 있습니다';
+  if ([...value.trim()].length > SHORTAGE_REASON_MAX) return `${SHORTAGE_REASON_MAX}자까지 쓸 수 있습니다`;
   return undefined;
 }
 

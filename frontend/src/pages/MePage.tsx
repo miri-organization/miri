@@ -33,7 +33,7 @@ export function MePage() {
 }
 
 function MeView() {
-  const { member, session, logout, revalidate } = useAuth();
+  const { member, session, displaySession, logout, revalidate } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [loggingOut, setLoggingOut] = useState(false);
@@ -52,7 +52,8 @@ function MeView() {
 
   // 세션 재확인 중(탭 복귀·계정 전환 확인)이거나 확인에 실패하면 이전 회원의 프로필·요약을 보여 주지 않는다.
   // 확인이 끝나 session이 다시 생기면 그 회원의 정보로 표시한다(내 활동과 같은 규칙).
-  if (!session || !member || session.memberId !== member.memberId) return <AuthPending title="내 정보" />;
+  // 탭 복귀 확인 중에는 같은 회원의 화면을 유지한다(displaySession). 계정 전환·확인 실패 때는 가린다.
+  if (!displaySession || !member || displaySession.memberId !== member.memberId) return <AuthPending title="내 정보" />;
   const nickname = saved && saved.memberId === member.memberId && saved.from === member.nickname ? saved.to : member.nickname;
 
   const onLogout = async () => {
@@ -61,7 +62,7 @@ function MeView() {
     setLoggingOut(true);
     try {
       await logout();
-      showToast('로그아웃했어요');
+      showToast('로그아웃 완료');
       navigate('/');
     } catch (err) {
       // 실패를 로그아웃 성공처럼 표시하지 않는다.
@@ -92,7 +93,7 @@ function MeView() {
       const updated = await changeNickname(next);
       setSaved({ memberId: updated.memberId, from: member.nickname, to: updated.nickname });
       setEditing(false);
-      showToast('닉네임을 바꿨어요');
+      showToast('닉네임 변경 완료');
       void revalidate();
     } catch (err) {
       // 규칙 위반·중복은 입력 칸에, 그 밖의 실패(네트워크, 계정 변경)는 입력을 유지한 채 알린다.
@@ -153,7 +154,7 @@ function MeView() {
             </div>
           </form>
         )}
-        <p className={s.note}>닉네임은 모집글과 픽업 장소에서 다른 사람에게 보여요. 이메일은 나만 볼 수 있어요.</p>
+        <p className={s.note}>닉네임은 모집글과 픽업 장소에서 다른 사람에게 보입니다. 이메일은 나만 볼 수 있습니다.</p>
 
         <button type="button" className={s.row} onClick={() => navigate('/me/activity')}>
           <Icon name="activity" />

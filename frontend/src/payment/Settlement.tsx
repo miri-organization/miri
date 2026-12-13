@@ -100,7 +100,7 @@ export function MyPickupSection({ r, payment, onStale, onReceived }: {
       setSheet(null);
       setReason('');
       setTouched(false);
-      showToast(kind === 'confirm' ? '음료를 받았다고 확인했어요' : '받지 못했다고 알렸어요. 정산이 보류돼요.');
+      showToast(kind === 'confirm' ? '수령 확인 완료' : '미수령 접수 완료 · 정산 보류');
     } catch (err) {
       if (!current()) return;
       const code = err instanceof ApiError ? err.code : '';
@@ -129,7 +129,7 @@ export function MyPickupSection({ r, payment, onStale, onReceived }: {
       <div className={s.headRow}>
         <StateTag tone={settlementTone(settle.status)}>{settlementText(settle)}</StateTag>
         <StateTag tone={settle.receivedAt ? 'done' : 'neutral'}>
-          {settle.receivedAt ? `받았어요 · ${whenSeoul(settle.receivedAt, now)}` : '수령 확인 전'}
+          {settle.receivedAt ? `받았습니다 · ${whenSeoul(settle.receivedAt, now)}` : '수령 확인 전'}
         </StateTag>
       </div>
 
@@ -138,7 +138,7 @@ export function MyPickupSection({ r, payment, onStale, onReceived }: {
         <PickupGuide settle={settle} status={r.status} />
 
         {payment.error != null && (
-          <Callout tone="warn" icon="alert" title="최신 정산 상태를 확인하지 못했어요"
+          <Callout tone="warn" icon="alert" title="최신 정산 상태를 확인하지 못했습니다"
             action={<Button size="sm" variant="secondary" onClick={payment.reload}>다시 조회</Button>}>
             {paymentErrorMessage(payment.error)}
           </Callout>
@@ -146,9 +146,9 @@ export function MyPickupSection({ r, payment, onStale, onReceived }: {
 
         {canConfirm && (
           <div className={s.actions}>
-            <Button icon="check" disabled={busy} onClick={() => { setError(null); setSheet('confirm'); }}>받았어요</Button>
+            <Button icon="check" disabled={busy} onClick={() => { setError(null); setSheet('confirm'); }}>받았습니다</Button>
             {canReport && (
-              <Button variant="secondary" disabled={busy} onClick={() => { setError(null); setSheet('issue'); }}>받지 못했어요</Button>
+              <Button variant="secondary" disabled={busy} onClick={() => { setError(null); setSheet('issue'); }}>받지 못했습니다</Button>
             )}
           </div>
         )}
@@ -158,18 +158,18 @@ export function MyPickupSection({ r, payment, onStale, onReceived }: {
         footer={<>
           {error && <Callout tone="danger" icon="alert">{error}</Callout>}
           <Button block size="lg" disabled={busy} aria-busy={busy} onClick={() => void submit('confirm')}>
-            {busy ? '확인하는 중…' : '받았어요'}
+            {busy ? '확인하는 중…' : '받았습니다'}
           </Button>
         </>}>
         <div className={s.stack}>
           <MockSettlementBadge />
           <p className={s.note}>
-            확인하면 되돌릴 수 없어요.{' '}
+            확인하면 되돌릴 수 없습니다.{' '}
             {settle.holdReason === 'REFUND_INCOMPLETE'
-              ? '환불이 끝나지 않아 정산 보류는 그대로 남고 수령 사실만 기록돼요.'
-              : `필요한 환불까지 끝나면 담당자 몫 ${won(settle.amount)}이 모의 정산돼요. 실제로 돈이 지급되지는 않아요.`}
+              ? '환불이 끝나지 않아 정산 보류는 그대로 남고 수령 사실만 기록됩니다.'
+              : `필요한 환불까지 끝나면 담당자 몫 ${won(settle.amount)}이 모의 정산됩니다.`}
           </p>
-          {settle.holdReason === 'NON_RECEIPT' && <p className={s.note}>받지 못했다는 신고가 풀리고 정산 보류도 해제돼요.</p>}
+          {settle.holdReason === 'NON_RECEIPT' && <p className={s.note}>받지 못했다는 신고가 풀리고 정산 보류도 해제됩니다.</p>}
         </div>
       </Sheet>
 
@@ -184,10 +184,10 @@ export function MyPickupSection({ r, payment, onStale, onReceived }: {
         <div className={s.stack}>
           <MockSettlementBadge />
           <p className={s.note}>
-            알리면 담당자 몫의 정산이 보류돼요. 자동 환불이나 분쟁 처리는 없으니 담당자와 직접 이야기해 주세요. 나중에 받으면 "받았어요"로 보류를 풀 수 있어요.
+            알리면 담당자 몫의 정산이 보류됩니다. 자동 환불이나 분쟁 처리는 없으니 담당자와 직접 이야기해 주세요. 나중에 받으면 "받았습니다"로 보류를 풀 수 있습니다.
           </p>
           <Field label="받지 못한 이유" value={reason} maxLength={PICKUP_ISSUE_REASON_MAX * 2}
-            placeholder="예: 픽업 장소에 음료가 없었어요"
+            placeholder="예: 픽업 장소에 음료가 없었습니다"
             error={touched ? reasonError : undefined}
             hint={`줄바꿈 없이 ${PICKUP_ISSUE_REASON_MAX}자까지 · ${[...reason.trim()].length}/${PICKUP_ISSUE_REASON_MAX}`}
             onChange={(event) => { setReason(event.target.value); setTouched(true); }} />
@@ -201,37 +201,37 @@ export function MyPickupSection({ r, payment, onStale, onReceived }: {
 function PickupGuide({ settle, status }: { settle: SettlementView; status: RecruitmentDetail['status'] }) {
   if (settle.status === 'RELEASED') {
     return (
-      <Callout tone="success" icon="check" title="모의 정산이 끝났어요">
-        수령 확인과 필요한 환불이 모두 끝나 담당자 몫이 모의 정산됐어요. 실제로 돈이 지급되지는 않아요.
+      <Callout tone="success" icon="check" title="모의 정산이 끝났습니다">
+        수령 확인과 필요한 환불이 모두 끝나 담당자 몫이 모의 정산됐습니다.
       </Callout>
     );
   }
   if (settle.holdReason === 'REFUND_INCOMPLETE') {
     return (
-      <Callout tone="danger" icon="alert" title="환불이 끝나지 않아 정산이 보류됐어요">
-        차액 환불을 완료하지 못해 담당자 몫의 정산이 보류됐어요. 미리에는 보류를 푸는 기능이 없으니 담당자에게 알려 주세요.
-        {settle.receivedAt === null && ' 음료를 받았다면 수령은 확인할 수 있어요.'}
+      <Callout tone="danger" icon="alert" title="환불이 끝나지 않아 정산이 보류됐습니다">
+        차액 환불을 완료하지 못해 담당자 몫의 정산이 보류됐습니다. 미리에는 보류를 푸는 기능이 없으니 담당자에게 알려 주세요.
+        {settle.receivedAt === null && ' 음료를 받았다면 수령은 확인할 수 있습니다.'}
       </Callout>
     );
   }
   if (settle.holdReason === 'NON_RECEIPT') {
     return (
-      <Callout tone="warn" icon="alert" title="받지 못했다고 알렸어요">
-        {settle.issueReason ? `사유: ${settle.issueReason}. ` : ''}담당자 몫의 정산이 보류돼요. 자동 환불은 없어요. 나중에 받았다면 "받았어요"를 눌러 주세요.
+      <Callout tone="warn" icon="alert" title="받지 못했다고 알렸습니다">
+        {settle.issueReason ? `사유: ${settle.issueReason}. ` : ''}담당자 몫의 정산이 보류됩니다. 자동 환불은 없습니다. 나중에 받았다면 "받았습니다"를 눌러 주세요.
       </Callout>
     );
   }
   if (settle.receivedAt) {
     return (
-      <Callout tone="info" icon="clock" title="수령을 확인했어요">
-        필요한 환불이 끝나면 모의 정산이 완료돼요. 환불 상태는 내 결제에서 볼 수 있어요.
+      <Callout tone="info" icon="clock" title="수령을 확인했습니다">
+        필요한 환불이 끝나면 모의 정산이 완료됩니다. 환불 상태는 내 결제에서 볼 수 있습니다.
       </Callout>
     );
   }
   if (!actionable(status)) return null;
   return (
     <Callout tone="info" icon="info" title="음료를 받았다면 직접 확인해 주세요">
-      {status === 'COMPLETED' ? '담당자가 픽업 완료를 눌렀어도 ' : ''}담당자의 픽업 완료와 별개로 참여자가 받았다고 확인해야 정산이 진행돼요. 받지 못했다면 "받지 못했어요"로 알려 주세요.
+      {status === 'COMPLETED' ? '담당자가 픽업 완료를 눌렀어도 ' : ''}담당자의 픽업 완료와 별개로 참여자가 받았다고 확인해야 정산이 진행됩니다. 받지 못했다면 "받지 못했습니다"로 알려 주세요.
     </Callout>
   );
 }
@@ -260,7 +260,7 @@ export function HostSettlementSummary({ data, rowAction }: {
       </div>
 
       {shares.length === 0 ? (
-        <p className={s.note}>정산할 몫이 없어요. 요청 금액이 모두 0원이면 정산 없이 전액 환불돼요.</p>
+        <p className={s.note}>정산할 몫이 없습니다. 요청 금액이 모두 0원이면 정산 없이 전액 환불됩니다.</p>
       ) : (
         <>
           <dl className={s.counts}>
@@ -298,17 +298,17 @@ export function HostSettlementSummary({ data, rowAction }: {
               ? `결제 ${won(data.paidTotal)} = 정산 몫 ${won(settled)} + 환불 ${won(refunds)}`
               : gap > 0 && refundFailed
                 ? `결제 ${won(data.paidTotal)} = 정산 몫 ${won(settled)} + 환불 ${won(refunds)} + 환불하지 못한 금액 ${won(gap)}`
-                : `결제 ${won(data.paidTotal)}와 정산 몫 ${won(settled)} + 환불 ${won(refunds)}이 ${won(Math.abs(gap))} 달라요. 결제 상태를 다시 확인해 주세요.`} />
+                : `결제 ${won(data.paidTotal)}와 정산 몫 ${won(settled)} + 환불 ${won(refunds)}이 ${won(Math.abs(gap))} 다릅니다. 결제 상태를 다시 확인해 주세요.`} />
         </>
       )}
 
       {nonReceipt.length > 0 && (
         <Callout tone="warn" icon="alert" title={`받지 못했다고 알린 참여자 ${nonReceipt.length}명`}>
-          {nonReceipt.map((row) => row.nickname).join(', ')}. 그 몫의 정산은 보류되고 자동 환불은 없어요. 참여자가 나중에 받았다고 확인하면 보류가 풀려요.
+          {nonReceipt.map((row) => row.nickname).join(', ')}. 그 몫의 정산은 보류되고 자동 환불은 없습니다. 참여자가 나중에 받았다고 확인하면 보류가 풀립니다.
         </Callout>
       )}
       <p className={s.small}>
-        픽업 완료는 모집을 마치는 담당자 기록이에요. 정산은 참여자가 직접 받았다고 확인하고 필요한 환불이 끝나야 완료돼요.
+        픽업 완료는 모집을 마치는 담당자 기록입니다. 정산은 참여자가 직접 받았다고 확인하고 필요한 환불이 끝나야 완료됩니다.
       </p>
     </div>
   );

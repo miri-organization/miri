@@ -32,13 +32,14 @@ const BUCKETS: ActivityBucket[] = ['ongoing', 'done', 'cancelled'];
 const pick = <T extends string>(value: string | null, allowed: T[]): T => (allowed.includes(value as T) ? (value as T) : allowed[0]);
 
 export function ActivityPage() {
-  const { generation, session } = useAuth();
+  const { generation, displaySession } = useAuth();
   const [params, setParams] = useSearchParams();
   const relation = pick(params.get('relation'), RELATIONS);
   const bucket = pick(params.get('bucket'), BUCKETS);
   const [counts, setCounts] = useState<{ key: string; value: Counts } | null>(null);
 
-  if (!session) return <AuthPending title="내 활동" />;
+  // 탭 복귀 확인 중에는 화면을 유지한다(스크롤·선택 보존). 계정이 바뀌면 displaySession이 비어 가린다.
+  if (!displaySession) return <AuthPending title="내 활동" />;
 
   const select = (next: { relation?: ActivityRelation; bucket?: ActivityBucket }) =>
     setParams({ relation: next.relation ?? relation, bucket: next.bucket ?? bucket }, { replace: true });
@@ -159,7 +160,7 @@ function ActivityList({ relation, bucket, onCounts }: { relation: ActivityRelati
       return (
         <div className={`${L.empty} ${s.emptyBox}`}>
           <Icon name="alert" size={28} />
-          <h2>내 활동을 불러오지 못했어요</h2>
+          <h2>내 활동을 불러오지 못했습니다</h2>
           <p>{errorMessage(query.error)}</p>
           <Button variant="secondary" onClick={query.reload}>
             다시 시도
@@ -169,7 +170,7 @@ function ActivityList({ relation, bucket, onCounts }: { relation: ActivityRelati
     }
     return (
       <div className={`${L.empty} ${s.emptyBox}`} role="status">
-        <p>내 활동을 불러오고 있어요</p>
+        <p>내 활동을 불러오는 중</p>
       </div>
     );
   }
@@ -177,7 +178,7 @@ function ActivityList({ relation, bucket, onCounts }: { relation: ActivityRelati
   if (data.items.length === 0) {
     return (
       <div className={`${L.empty} ${s.emptyBox}`}>
-        <h2>{bucket === 'ongoing' ? '진행 중인 모집이 없어요' : bucket === 'done' ? '완료된 모집이 없어요' : '취소된 모집이 없어요'}</h2>
+        <h2>{bucket === 'ongoing' ? '진행 중인 모집이 없습니다' : bucket === 'done' ? '완료된 모집이 없습니다' : '취소된 모집이 없습니다'}</h2>
         <p>{relation === 'joined' ? '게시판에서 마감 전인 모집에 주문을 담아 보세요.' : '커피 사러 갈 때 모집을 올려 보세요.'}</p>
         <Button variant="secondary" to={relation === 'joined' ? '/' : '/new'}>
           {relation === 'joined' ? '게시판 보기' : '모집 작성'}

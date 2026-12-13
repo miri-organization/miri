@@ -57,7 +57,7 @@ export function useCaptureStore() {
       setAdjusted(false);
       setStep('crop');
     } catch (e) {
-      setError(e instanceof ImageInputError ? e.message : '이 사진은 열 수 없어요. JPEG나 PNG 사진을 골라 주세요.');
+      setError(e instanceof ImageInputError ? e.message : '이 사진은 열 수 없습니다. JPEG나 PNG 사진을 골라 주세요.');
     } finally {
       setWorking(false);
       if (input.current) input.current.value = '';
@@ -121,7 +121,7 @@ export function ReceiptCapture({
       if (cancelled) return;
       url = URL.createObjectURL(blob);
       setWorkUrl(url);
-    }, () => !cancelled && setError('사진을 보여 주지 못했어요. 다른 사진을 골라 주세요.'));
+    }, () => !cancelled && setError('사진을 보여 주지 못했습니다. 다른 사진을 골라 주세요.'));
     return () => {
       cancelled = true;
       if (url) URL.revokeObjectURL(url);
@@ -150,7 +150,7 @@ export function ReceiptCapture({
       setAttempt({ blob: next.blob, key: newIdempotencyKey(), expectedRevision });
       setStep('preview');
     } catch (e) {
-      setError(e instanceof ImageInputError ? e.message : '사진을 자르지 못했어요. 다시 시도해 주세요.');
+      setError(e instanceof ImageInputError ? e.message : '사진을 자르지 못했습니다. 다시 시도해 주세요.');
     } finally {
       setWorking(false);
     }
@@ -180,7 +180,7 @@ export function ReceiptCapture({
     // 처리 여부를 모르는 실패(네트워크·서버 응답 확인 실패)만 같은 키로 다시 보낼 수 있다. 서버가 거절했으면 새로 자르게 한다.
     const unknown = e instanceof ApiError && (e.isNetworkError || e.code === 'UNEXPECTED_RESPONSE' || e.status >= 500);
     if (e instanceof ApiError && e.code === 'RECEIPT_REVISION_CONFLICT') {
-      setError('다른 곳에서 영수증이 먼저 바뀌었어요. 화면을 확인한 뒤 다시 등록해 주세요.');
+      setError('다른 곳에서 영수증이 먼저 바뀌었습니다. 화면을 확인한 뒤 다시 등록해 주세요.');
     } else {
       setError(errorMessage(e));
     }
@@ -206,7 +206,7 @@ export function ReceiptCapture({
 
   return (
     <Sheet open={open} onClose={() => !busy && onClose()} variant="modal" title={title}
-      subtitle="영수증과 분석 결과는 담당자에게만 보여요." footer={footer}>
+      subtitle="영수증과 분석 결과는 담당자에게만 보입니다." footer={footer}>
       <ol className={s.steps} aria-label="등록 단계">
         <li className={step === 'pick' ? s.stepOn : s.stepDone}>사진</li>
         <li className={step === 'crop' ? s.stepOn : step === 'preview' ? s.stepDone : ''}>자르기</li>
@@ -217,12 +217,12 @@ export function ReceiptCapture({
       {step === 'pick' && (
         <div className={s.pick}>
           <Icon name="receipt" size={32} />
-          <p>영수증 전체가 보이게 찍은 사진을 골라 주세요. 다음 단계에서 품목 부분만 잘라 보내요.</p>
+          <p>영수증 전체가 보이게 찍은 사진을 골라 주세요. 다음 단계에서 품목 부분만 잘라 보냅니다.</p>
           {replacing && replaceWarning && <Callout tone="warn" icon="alert">{replaceWarning}</Callout>}
           <Button icon="camera" disabled={working} aria-busy={working} onClick={() => input.current?.click()}>
             {working ? '사진을 여는 중…' : '사진 선택'}
           </Button>
-          <small>JPEG·PNG 등 사진 파일. 보낼 때 5MB 이하 JPEG로 줄여요.</small>
+          <small>JPEG·PNG 등 사진 파일. 보낼 때 5MB 이하 JPEG로 줄입니다.</small>
         </div>
       )}
 
@@ -234,15 +234,15 @@ export function ReceiptCapture({
           {workUrl ? (
             <Cropper src={workUrl} aspect={work.width / work.height} rect={rect} onChange={changeRect} />
           ) : (
-            <div className={s.cropLoading} role="status">사진을 준비하고 있어요</div>
+            <div className={s.cropLoading} role="status">사진을 준비하는 중</div>
           )}
           <div className={s.cropTools}>
             <Button size="sm" variant="ghost" onClick={() => rotate(-1)}>왼쪽으로 돌리기</Button>
             <Button size="sm" variant="ghost" onClick={() => rotate(1)}>오른쪽으로 돌리기</Button>
           </div>
-          <p className={s.cropHint}><Icon name="hand" size={16} /> 모서리를 끌어 크기를, 안쪽을 끌어 위치를 바꿔요.</p>
+          <p className={s.cropHint}><Icon name="hand" size={16} /> 모서리를 끌어 크기를, 안쪽을 끌어 위치를 바꿉니다.</p>
           {!adjusted && <p className={`${s.check} ${s.checkBad}`}>품목 부분에 맞게 영역을 직접 옮기거나 줄여 주세요.</p>}
-          {adjusted && whole && <p className={`${s.check} ${s.checkBad}`}>사진 전체는 보낼 수 없어요. 품목 부분만 남게 줄여 주세요.</p>}
+          {adjusted && whole && <p className={`${s.check} ${s.checkBad}`}>사진 전체는 보낼 수 없습니다. 품목 부분만 남게 줄여 주세요.</p>}
         </div>
       )}
 
@@ -250,13 +250,13 @@ export function ReceiptCapture({
         <div className={s.previewWrap}>
           {resultUrl && <img className={s.previewImg} src={resultUrl} alt="보낼 영수증 이미지" />}
           <p className={s.previewMeta}>{result.width}×{result.height} · {formatBytes(result.blob.size)}</p>
-          <Callout tone="info" icon="info" title="이 이미지만 보내요">
-            개인정보가 보이면 다시 잘라 주세요. 자르기만으로 모든 개인정보가 지워진다고 보장하지는 않아요.
+          <Callout tone="info" icon="info" title="이 이미지만 보냅니다">
+            개인정보가 보이면 다시 잘라 주세요. 자르기만으로 모든 개인정보가 지워진다고 보장하지는 않습니다.
           </Callout>
           {replacing && replaceWarning && <Callout tone="warn" icon="alert">{replaceWarning}</Callout>}
           <label className={s.confirmCheck}>
             <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-            <span>품목명과 수량만 보이고 카드번호·승인번호·전화번호 같은 정보는 보이지 않는 것을 확인했어요.</span>
+            <span>품목명과 수량만 보이고 카드번호·승인번호·전화번호 같은 정보는 보이지 않는 것을 확인했습니다.</span>
           </label>
         </div>
       )}

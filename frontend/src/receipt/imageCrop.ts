@@ -43,7 +43,7 @@ export interface WorkImage {
 /** 파일을 확인하고 방향을 적용해 작업 캔버스로 읽는다 */
 export async function loadWorkImage(file: File): Promise<WorkImage> {
   if (!file.type.startsWith('image/')) throw new ImageInputError('사진 파일을 골라 주세요.');
-  if (file.size > SOURCE_MAX_BYTES) throw new ImageInputError('사진이 너무 커요. 30MB 이하의 사진을 골라 주세요.');
+  if (file.size > SOURCE_MAX_BYTES) throw new ImageInputError('사진이 너무 큽니다. 30MB 이하의 사진을 골라 주세요.');
   const source = await decode(file);
   try {
     const scale = Math.min(1, WORK_MAX_SIDE / Math.max(source.width, source.height));
@@ -53,7 +53,7 @@ export async function loadWorkImage(file: File): Promise<WorkImage> {
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
-    if (!ctx) throw new ImageInputError('이 브라우저에서는 사진을 자를 수 없어요.');
+    if (!ctx) throw new ImageInputError('이 브라우저에서는 사진을 자를 수 없습니다.');
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, width, height);
     ctx.drawImage(source.image, 0, 0, width, height);
@@ -89,7 +89,7 @@ async function decode(file: File): Promise<Decoded> {
     return { image: img, width: img.naturalWidth, height: img.naturalHeight, close: () => URL.revokeObjectURL(url) };
   } catch {
     URL.revokeObjectURL(url);
-    throw new ImageInputError('이 사진은 열 수 없어요. JPEG나 PNG 사진을 골라 주세요.');
+    throw new ImageInputError('이 사진은 열 수 없습니다. JPEG나 PNG 사진을 골라 주세요.');
   }
 }
 
@@ -108,7 +108,7 @@ export function rotateWork(work: WorkImage, direction: 1 | -1): WorkImage {
 
 export function canvasBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> {
   return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new ImageInputError('사진을 만들지 못했어요. 다시 시도해 주세요.'))), type, quality);
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new ImageInputError('사진을 만들지 못했습니다. 다시 시도해 주세요.'))), type, quality);
   });
 }
 
@@ -121,13 +121,13 @@ export interface CroppedImage {
 /** 자른 영역을 한도 안의 JPEG로 만든다. 너무 작으면 오류, 크면 줄이고 용량이 넘치면 화질·크기를 낮춘다 */
 export async function cropToJpeg(work: WorkImage, rect: CropRect): Promise<CroppedImage> {
   const limits = RECEIPT_IMAGE_LIMITS;
-  if (isWholeImage(rect)) throw new ImageInputError('사진 전체는 보낼 수 없어요. 품목 부분만 남게 영역을 줄여 주세요.');
+  if (isWholeImage(rect)) throw new ImageInputError('사진 전체는 보낼 수 없습니다. 품목 부분만 남게 영역을 줄여 주세요.');
   const sx = Math.round(rect.x * work.width);
   const sy = Math.round(rect.y * work.height);
   const sw = Math.max(1, Math.round(rect.w * work.width));
   const sh = Math.max(1, Math.round(rect.h * work.height));
   if (sw < limits.minWidth || sh < limits.minHeight) {
-    throw new ImageInputError(`자른 영역이 너무 작아요. 가로 ${limits.minWidth}px, 세로 ${limits.minHeight}px 이상으로 넓게 잘라 주세요.`);
+    throw new ImageInputError(`자른 영역이 너무 작습니다. 가로 ${limits.minWidth}px, 세로 ${limits.minHeight}px 이상으로 넓게 잘라 주세요.`);
   }
   let scale = Math.min(1, limits.maxSide / Math.max(sw, sh), Math.sqrt(limits.maxPixels / (sw * sh)));
   for (let attempt = 0; attempt < 6; attempt += 1) {
@@ -148,7 +148,7 @@ export async function cropToJpeg(work: WorkImage, rect: CropRect): Promise<Cropp
     }
     scale *= 0.8;
   }
-  throw new ImageInputError('사진 용량을 줄이지 못했어요. 품목 부분만 더 좁게 잘라 주세요.');
+  throw new ImageInputError('사진 용량을 줄이지 못했습니다. 품목 부분만 더 좁게 잘라 주세요.');
 }
 
 /** 한 변이 최소 비율보다 작아지지 않게 영역을 자른다 */

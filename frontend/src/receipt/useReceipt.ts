@@ -203,7 +203,7 @@ export function useReceipt({ id, enabled, onStale, onConflict }: {
     return () => controller.abort();
   }, [id, session, resyncSeq, resyncFailed]);
 
-  // 현재 이미지(보관 중일 때만). 응답에 리비전을 함께 담아 교체 직후 이전 이미지를 보여 주지 않는다.
+  // 현재 이미지(보관 중일 때만). 조회 결과와 오류 모두 리비전에 묶어 교체 뒤에는 이전 응답을 버린다.
   // 보관 기한(`expiresAt`)이 지나거나 이미지 조회가 만료(410)로 거절되면 그 리비전은 만료로 보고 이미지와 확대 보기를 지운 뒤
   // 영수증 정보를 다시 읽는다(서버 판단으로 갱신).
   const [expiredRevision, setExpiredRevision] = useState<number | null>(null);
@@ -229,28 +229,38 @@ export function useReceipt({ id, enabled, onStale, onConflict }: {
     return () => window.clearTimeout(timer);
   }, [imageRevision, expiresAt]);
   const imageQuery = useApiQuery(
-    async (signal) => ({ revision: imageRevision as number, blob: await fetchReceiptImage(id, imageRevision as number, signal) }),
+    async (signal) => {
+      const revision = imageRevision as number;
+      try {
+        return { revision, blob: await fetchReceiptImage(id, revision, signal), error: null };
+      } catch (error) {
+        if (isAbortError(error)) throw error;
+        return { revision, blob: null, error };
+      }
+    },
     [id, imageRevision],
     { session, enabled: enabled && imageRevision !== null },
   );
+  const imageResult = imageQuery.data?.revision === imageRevision ? imageQuery.data : undefined;
+  const imageError = imageResult?.error ?? null;
   useEffect(() => {
-    const e = imageQuery.error;
-    if (imageRevision !== null && e instanceof ApiError && (e.status === 410 || e.code === 'RECEIPT_IMAGE_EXPIRED')) {
+    if (imageRevision !== null && imageError instanceof ApiError && (imageError.status === 410 || imageError.code === 'RECEIPT_IMAGE_EXPIRED')) {
       setExpiredRevision(imageRevision);
       reloadInfo.current();
     }
-  }, [imageQuery.error, imageRevision]);
-  const imageBlob = imageQuery.data && imageQuery.data.revision === imageRevision ? imageQuery.data.blob : null;
-  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  }, [imageError, imageRevision]);
+  const imageBlob = imageResult?.blob ?? null;
+  const [preview, setPreview] = useState<{ revision: number; url: string } | null>(null);
+  const imageUrl = imageBlob && preview?.revision === imageRevision ? preview.url : null;
   useEffect(() => {
-    if (!imageBlob) {
-      setImageUrl(null);
+    if (!imageBlob || imageRevision === null) {
+      setPreview(null);
       return;
     }
     const url = URL.createObjectURL(imageBlob);
-    setImageUrl(url);
+    setPreview({ revision: imageRevision, url });
     return () => URL.revokeObjectURL(url);
-  }, [imageBlob]);
+  }, [imageBlob, imageRevision]);
 
   // ── 변경 요청 ──
   const [busy, setBusy] = useState<ReceiptScope | null>(null);
@@ -374,13 +384,13 @@ export function useReceipt({ id, enabled, onStale, onConflict }: {
 
   /** AI 활용 확정에 보낼 값과, 지금 고를 수 없으면 그 이유 */
   const ai = useMemo((): { payload: AiAssistedConfirm | null; reason: string | null; remaining: number } => {
-    if (!receipt?.image) return { payload: null, reason: '등록한 영수증이 없어요', remaining: 0 };
-    if (active) return { payload: null, reason: '영수증 분석이 진행 중이에요', remaining: 0 };
-    if (!receipt.effectiveAnalysisId) return { payload: null, reason: '사용할 수 있는 분석 결과가 없어요', remaining: 0 };
-    if (!analysis?.result || !analysis.effective) return { payload: null, reason: '분석 결과를 불러오고 있어요', remaining: 0 };
-    if (!receipt.analysisEditable) return { payload: null, reason: '지금은 분석 결과를 쓸 수 없어요', remaining: 0 };
+    if (!receipt?.image) return { payload: null, reason: '등록한 영수증이 없습니다', remaining: 0 };
+    if (active) return { payload: null, reason: '영수증 분석이 진행 중입니다', remaining: 0 };
+    if (!receipt.effectiveAnalysisId) return { payload: null, reason: '사용할 수 있는 분석 결과가 없습니다', remaining: 0 };
+    if (!analysis?.result || !analysis.effective) return { payload: null, reason: '분석 결과를 불러오는 중', remaining: 0 };
+    if (!receipt.analysisEditable) return { payload: null, reason: '지금은 분석 결과를 쓸 수 없습니다', remaining: 0 };
     const { remaining } = reviewTally(analysis.result.current);
-    if (remaining > 0) return { payload: null, reason: `검토할 항목 ${remaining}개가 남았어요`, remaining };
+    if (remaining > 0) return { payload: null, reason: `검토할 항목 ${remaining}개가 남았습니다`, remaining };
     return {
       payload: {
         receiptRevision: analysis.receiptRevision,
@@ -424,7 +434,7 @@ export function useReceipt({ id, enabled, onStale, onConflict }: {
     imageUrl,
     /** 이미지를 볼 수 있는지(서버가 보관 중이라 하고, 화면 기준으로도 기한이 지나지 않았는지) */
     imageAvailable: imageRevision !== null,
-    imageError: imageQuery.error,
+    imageError,
     busy,
     errorFor,
     clearFailure,

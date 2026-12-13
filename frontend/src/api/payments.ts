@@ -177,10 +177,10 @@ export const PICKUP_ISSUE_REASON_MAX = 100;
 /** 미수령 사유 검사(서버 규칙: 공백 제거 후 1~100자, 줄바꿈·제어 문자 불가). 문제가 없으면 undefined */
 export function pickupIssueReasonError(value: string): string | undefined {
   if (LINE_BREAK.test(value)) return '줄바꿈 없이 입력해 주세요';
-  if (CONTROL.test(value)) return '사용할 수 없는 문자가 있어요';
+  if (CONTROL.test(value)) return '사용할 수 없는 문자가 있습니다';
   const length = [...value.trim()].length;
   if (length === 0) return '받지 못한 이유를 적어 주세요';
-  if (length > PICKUP_ISSUE_REASON_MAX) return `${PICKUP_ISSUE_REASON_MAX}자까지 쓸 수 있어요`;
+  if (length > PICKUP_ISSUE_REASON_MAX) return `${PICKUP_ISSUE_REASON_MAX}자까지 쓸 수 있습니다`;
   return undefined;
 }
 
@@ -204,43 +204,43 @@ export function paymentErrorMessage(error: unknown): string {
   if (!(error instanceof ApiError)) return errorMessage(error);
   switch (error.code) {
     case 'PAYMENT_NOT_OPEN':
-      return '구매가 시작됐거나 취소된 모집이라 결제할 수 없어요.';
+      return '구매가 시작됐거나 취소된 모집이라 결제할 수 없습니다.';
     case 'PAYMENT_IN_PROGRESS':
-      return '결제 승인을 확인하는 중이에요. 잠시 후 상태를 다시 확인해 주세요.';
+      return '결제 승인을 확인하는 중입니다. 잠시 후 상태를 다시 확인해 주세요.';
     case 'PAYMENT_ALREADY_COMPLETED':
-      return '이미 결제를 마쳤어요.';
+      return '이미 결제를 마쳤습니다.';
     case 'PAYMENT_AMOUNT_OUT_OF_RANGE':
-      return `테스트 결제는 ${MIN_PAYMENT_AMOUNT.toLocaleString('ko-KR')}원~${MAX_PAYMENT_AMOUNT.toLocaleString('ko-KR')}원만 할 수 있어요. 주문 금액을 확인해 주세요.`;
+      return `결제는 ${MIN_PAYMENT_AMOUNT.toLocaleString('ko-KR')}원~${MAX_PAYMENT_AMOUNT.toLocaleString('ko-KR')}원만 할 수 있습니다. 주문 금액을 확인해 주세요.`;
     case 'PAYMENT_AMOUNT_MISMATCH':
-      return '결제창의 금액이 결제 준비 금액과 달라 승인하지 않았어요. 다시 결제해 주세요.';
+      return '결제창의 금액이 결제 준비 금액과 달라 승인하지 않았습니다. 다시 결제해 주세요.';
     case 'PAYMENT_EXPIRED':
-      return '결제 준비 후 30분이 지나 승인하지 않았어요. 다시 결제해 주세요.';
+      return '결제 준비 후 30분이 지나 승인하지 않았습니다. 다시 결제해 주세요.';
     case 'PAYMENT_ORDER_CHANGED':
-      return '결제 준비 뒤 주문이 바뀌어 승인하지 않았어요. 바뀐 주문으로 다시 결제해 주세요.';
+      return '결제 준비 뒤 주문이 바뀌어 승인하지 않았습니다. 바뀐 주문으로 다시 결제해 주세요.';
     case 'PAYMENT_REJECTED':
-      return '결제가 승인되지 않았어요. 다시 결제해 주세요.';
+      return '결제가 승인되지 않았습니다. 다시 결제해 주세요.';
     case 'PAYMENT_FAILED':
-      return '이 결제 시도는 실패로 끝났어요. 다시 결제해 주세요.';
+      return '이 결제 시도는 실패로 끝났습니다. 다시 결제해 주세요.';
     case 'PAYMENT_NOT_FOUND':
-      return '이 계정의 결제 시도를 찾지 못했어요. 결제를 시작한 계정으로 로그인했는지 확인해 주세요.';
+      return '이 계정의 결제 시도를 찾지 못했습니다. 결제를 시작한 계정으로 로그인했는지 확인해 주세요.';
     case 'PAYMENT_NOT_CANCELLABLE':
-      return '구매가 시작됐거나 취소할 결제가 없어 결제를 취소할 수 없어요.';
+      return '구매가 시작됐거나 취소할 결제가 없어 결제를 취소할 수 없습니다.';
     case 'ORDER_LOCKED_BY_PAYMENT':
-      return '결제했거나 결제·취소를 처리하는 중이라 주문을 바꿀 수 없어요. 바꾸려면 먼저 결제를 취소해 주세요.';
+      return '결제했거나 결제·취소를 처리하는 중이라 주문을 바꿀 수 없습니다. 바꾸려면 먼저 결제를 취소해 주세요.';
     case 'PAYMENT_GATEWAY_UNAVAILABLE':
-      return '결제 서비스에 연결하지 못했어요. 잠시 후 상태를 다시 확인해 주세요.';
+      return '결제 서비스에 연결하지 못했습니다. 잠시 후 상태를 다시 확인해 주세요.';
     case 'PAYMENT_PROVIDER_UNAVAILABLE':
-      return '이 결제를 처리한 결제 서비스를 지금 사용할 수 없어요. 상태는 바뀌지 않았어요. 관리자에게 문의해 주세요.';
+      return '이 결제를 처리한 결제 서비스를 지금 사용할 수 없습니다. 상태는 바뀌지 않았습니다. 관리자에게 문의해 주세요.';
     case 'NO_PAID_PARTICIPANTS':
-      return '결제를 마친 참여자가 없어 구매를 시작할 수 없어요. 참여자의 결제를 기다리거나 모집을 취소해 주세요.';
+      return '결제를 마친 참여자가 없어 구매를 시작할 수 없습니다. 참여자의 결제를 기다리거나 모집을 취소해 주세요.';
     case 'PAYMENT_REFUND_IN_PROGRESS':
-      return '결제 취소를 처리하는 참여자가 있어 지금은 구매를 시작할 수 없어요. 상태를 다시 확인해 주세요.';
+      return '결제 취소를 처리하는 참여자가 있어 지금은 구매를 시작할 수 없습니다. 상태를 다시 확인해 주세요.';
     case 'SETTLEMENT_NOT_ACTIONABLE':
-      return '지금은 수령 확인이나 미수령 신고를 할 수 없어요. 상태를 다시 확인해 주세요.';
+      return '지금은 수령 확인이나 미수령 신고를 할 수 없습니다. 상태를 다시 확인해 주세요.';
     case 'PICKUP_ALREADY_CONFIRMED':
-      return '이미 수령을 확인했어요.';
+      return '이미 수령을 확인했습니다.';
     case 'SETTLEMENT_NOT_FOUND':
-      return '이 모집에 내 정산 몫이 없어요.';
+      return '이 모집에 내 정산 몫이 없습니다.';
     default:
       return error.message;
   }

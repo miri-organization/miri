@@ -27,7 +27,7 @@ export function checkOptions(menu: MenuDetail | null, optionIds: readonly number
   for (const group of menu.optionGroups) {
     const options = group.options.filter((option) => selected.has(option.optionId));
     if (options.length < group.minSelect) return { issue: `${group.name} 옵션을 ${group.minSelect}개 이상 골라 주세요.`, price: null };
-    if (options.length > group.maxSelect) return { issue: `${group.name} 옵션은 ${group.maxSelect}개까지 고를 수 있어요.`, price: null };
+    if (options.length > group.maxSelect) return { issue: `${group.name} 옵션은 ${group.maxSelect}개까지 고를 수 있습니다.`, price: null };
     matched += options.length;
     price += options.reduce((sum, option) => sum + option.extraPrice, 0);
   }
@@ -65,8 +65,8 @@ export function evaluateOrder(lines: OrderDraftLine[], original: readonly OrderI
     const saved = snapshots.get(key);
     const current = checkOptions(group.menu, group.request.optionIds);
     const unitPrice = saved?.unitPrice ?? current.price;
-    const growthIssue = !cafeActive ? '카페의 판매가 중단되어 주문을 추가하거나 늘릴 수 없어요.'
-      : current.issue ?? (!saved && unitPrice !== null && unitPrice > 2_147_483_647 ? '이 조합의 가격이 주문 범위를 넘어요.' : null);
+    const growthIssue = !cafeActive ? '카페의 판매가 중단되어 주문을 추가하거나 늘릴 수 없습니다.'
+      : current.issue ?? (!saved && unitPrice !== null && unitPrice > 2_147_483_647 ? '이 조합의 가격이 주문 범위를 넘습니다.' : null);
     const savedQuantity = saved?.quantity ?? 0;
     const issue = group.request.quantity > savedQuantity ? growthIssue : null;
     const increaseLimit = growthIssue ? Math.max(0, savedQuantity - group.request.quantity) : 30;

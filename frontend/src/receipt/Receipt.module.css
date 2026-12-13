@@ -469,7 +469,7 @@
   cursor: pointer;
 }
 .linkBtn:disabled {
-  color: var(--text-tertiary);
+  color: var(--text-disabled);
   cursor: default;
 }
 .form {

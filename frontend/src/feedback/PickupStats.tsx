@@ -32,13 +32,13 @@ export function MyPickupStats({ query }: { query: QueryState<PickupStats | null>
           )
         ) : error ? (
           <div className={f.inlineAction}>
-            <span>픽업 실적을 불러오지 못했어요. {errorMessage(error)}</span>
+            <span>픽업 실적을 불러오지 못했습니다. {errorMessage(error)}</span>
             <Button size="sm" variant="secondary" onClick={reload} disabled={loading}>다시 시도</Button>
           </div>
         ) : (
-          <p className={f.pending} role="status">픽업 실적을 불러오고 있어요.</p>
+          <p className={f.pending} role="status">픽업 실적을 불러오는 중</p>
         )}
-        <p className={f.help}>사전 결제 모집에서 참여자가 음료를 받았다고 확인한 거래만 세요.</p>
+        <p className={f.help}>참여자가 수령을 확인한 거래만 집계합니다.</p>
       </div>
     </section>
   );

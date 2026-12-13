@@ -41,8 +41,20 @@ interface AuthContextValue {
   revalidate: () => Promise<boolean>;
   /** 권한이 달라졌을 수 있을 때 회원별 화면을 가리고 세션을 다시 확인한다. */
   verifySession: () => void;
+  /**
+   * 세션 확인 중 마지막 화면 상태를 유지한다(스크롤·입력 보존).
+   * 회원 정보는 가리고 변경 요청은 확인이 끝날 때까지 차단한다.
+   */
+  holdingDisplay: boolean;
+  /** 세션 확인 중 이전 회원의 화면과 개인정보를 가린다. */
+  accountContentHidden: boolean;
   /** 마지막 세션 확인이 `maxAgeMs`보다 오래됐는지 */
   isStale: (maxAgeMs: number) => boolean;
+  /**
+   * 화면을 마운트하는 데 쓰는 세션. 확인 중에는 같은 인증 세대의 마지막 세션을 유지한다.
+   * 표시 제한은 accountContentHidden으로 처리하고 조회·변경 요청에는 session을 쓴다.
+   */
+  displaySession: ConfirmedSession | null;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -68,7 +80,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const activeCheck = useRef<{ controller: AbortController; foreground: boolean } | null>(null);
   const lastChecked = useRef(0);
   // 객체를 교체해 같은 회원으로 확인된 뒤에도 재확인 전에 시작한 조회를 구별한다.
-  const [verification, setVerification] = useState({ pending: false });
+  // hold: 확인 중에도 화면 상태와 스크롤을 유지할지 여부
+  const [verification, setVerification] = useState({ pending: false, hold: false });
   const verificationRef = useRef(verification);
   const actorRecoveries = useRef(new Set<string>());
 
@@ -82,10 +95,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const setSessionPending = useCallback((pending: boolean) => {
+  const setSessionPending = useCallback((pending: boolean, hold = false) => {
     const current = verificationRef.current;
-    if (current.pending === pending) return;
-    const next = { pending };
+    const nextHold = pending && hold;
+    if (current.pending === pending && current.hold === nextHold) return;
+    const next = { pending, hold: nextHold };
     verificationRef.current = next;
     setVerification(next);
   }, []);
@@ -117,7 +131,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const prevId = memberIdOf(prev);
       const nextId = me ? me.memberId : null;
       if (prevId !== undefined && prevId !== nextId) {
-        showToast(nextId === null ? '로그인이 만료됐어요. 다시 로그인해 주세요.' : '로그인한 계정이 바뀌어 화면을 새로 고쳤어요.');
+        showToast(nextId === null ? '로그인이 만료됐습니다. 다시 로그인해 주세요.' : '로그인한 계정이 바뀌어 화면을 새로 고쳤습니다.');
       }
       if (me === null) {
         if (prev.status !== 'guest') apply({ status: 'guest' });
@@ -130,13 +144,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   /** 세션을 확인한다. 회원이 바뀌었으면 true(실패·중단·지난 응답은 false) */
   const check = useCallback(
-    async (mode: 'initial' | 'background' | 'foreground'): Promise<boolean> => {
+    async (mode: 'initial' | 'background' | 'foreground', hold = false): Promise<boolean> => {
       if (mode === 'background' && verificationRef.current.pending) return false;
       const id = begin();
       const controller = new AbortController();
       activeCheck.current = { controller, foreground: mode === 'foreground' };
       if (mode === 'initial') apply({ status: 'restoring' });
-      if (mode === 'foreground') setSessionPending(true);
+      if (mode === 'foreground') setSessionPending(true, hold);
+      if (mode === 'background' && stateRef.current.status === 'authenticated') setSessionPending(true, true);
       const gen = generation.current;
       // 확인 중에 다른 확인이 시작됐거나 회원이 바뀌었으면 이 응답은 이미 지난 정보다.
       const current = () => id === seq.current && gen === generation.current;
@@ -147,12 +162,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return generation.current !== gen;
       } catch (error) {
         if (isAbortError(error) || !current()) return false;
-        // 백그라운드 확인 실패는 현재 상태를 유지한다(다음 요청에서 다시 판단).
-        if (mode !== 'background') apply({ status: 'error' });
+        // 회원 정보가 있는 화면은 확인에 실패하면 복구 안내로 전환한다.
+        if (mode !== 'background' || stateRef.current.status === 'authenticated') apply({ status: 'error' });
         return false;
       } finally {
         if (activeCheck.current?.controller === controller) activeCheck.current = null;
-        if (mode !== 'background' && id === seq.current) setSessionPending(false);
+        if (id === seq.current) setSessionPending(false);
       }
     },
     [apply, applyServerMember, begin, setSessionPending],
@@ -180,7 +195,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw new ApiError(
           0,
           'ACCOUNT_CHANGED',
-          me ? '로그인한 계정과 현재 세션의 계정이 달라요. 로그인 상태를 확인해 주세요.' : '로그인 상태를 확인하지 못했어요. 다시 로그인해 주세요.',
+          me ? '로그인한 계정과 현재 세션의 계정이 다릅니다. 로그인 상태를 확인해 주세요.' : '로그인 상태를 확인하지 못했습니다. 다시 로그인해 주세요.',
         );
       }
       lastChecked.current = Date.now();
@@ -206,7 +221,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         (error.code === 'UNAUTHENTICATED' || (isAccountChanged(error) && memberIdOf(stateRef.current) === null));
       if (!ended) {
         if (isAccountChanged(error) && memberIdOf(stateRef.current) !== expected) {
-          throw new ApiError(0, 'ACCOUNT_CHANGED', '다른 계정으로 로그인되어 있어 로그아웃하지 않았어요. 화면을 새로 고쳤어요.', null, error);
+          throw new ApiError(0, 'ACCOUNT_CHANGED', '다른 계정으로 로그인되어 있어 로그아웃하지 않았습니다. 화면을 새로 고쳤습니다.', null, error);
         }
         throw error;
       }
@@ -234,9 +249,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return check('background');
   }, [check]);
 
-  const verifySession = useCallback(() => {
+  const verifySession = useCallback((hold = false) => {
     const status = stateRef.current.status;
-    if ((status === 'guest' || status === 'authenticated') && !activeCheck.current?.foreground) void check('foreground');
+    if ((status === 'guest' || status === 'authenticated') && !activeCheck.current?.foreground) void check('foreground', hold);
   }, [check]);
 
   const isStale = useCallback((maxAgeMs: number) => Date.now() - lastChecked.current > maxAgeMs, []);
@@ -283,14 +298,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
-        verifySession();
+        verifySession(true);
       } else if (memberIdOf(stateRef.current) !== undefined) {
         begin();
-        setSessionPending(true);
+        setSessionPending(true, true);
       }
     };
     const onFocus = (event: FocusEvent) => {
-      if (event.target === window && event.isTrusted && document.visibilityState === 'visible') verifySession();
+      if (event.target === window && event.isTrusted && document.visibilityState === 'visible') verifySession(true);
     };
     document.addEventListener('visibilitychange', onVisibility);
     // 다른 브라우저 창에서 돌아온 경우에도 화면의 focus 재조회보다 먼저 세션을 확인한다.
@@ -305,6 +320,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const authGeneration = generation.current;
   const session = useMemo(() => confirmedActor(memberId, authGeneration, verification),
     [authGeneration, confirmedActor, memberId, verification]);
+  const lastSession = useRef<ConfirmedSession | null>(null);
+  if (session) lastSession.current = session;
+  const holdingDisplay = verification.pending && verification.hold;
+  const accountContentHidden = verification.pending && state.status === 'authenticated';
+  const held = lastSession.current;
+  const displaySession = session
+    ?? (holdingDisplay && held && held.generation === authGeneration && held.memberId === memberId ? held : null);
 
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -317,13 +339,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       retry,
       markUnverified,
       revalidate,
-      verifySession,
+      verifySession: () => verifySession(false),
       isStale,
+      holdingDisplay,
+      accountContentHidden,
+      displaySession,
     }),
-    [state, authGeneration, session, login, logout, retry, markUnverified, revalidate, verifySession, isStale],
+    [state, authGeneration, session, login, logout, retry, markUnverified, revalidate, verifySession, isStale, holdingDisplay, accountContentHidden, displaySession],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+/** 공용 시트는 인증 화면 밖에서도 사용할 수 있다. */
+export function useAccountContentHidden(): boolean {
+  return useContext(AuthContext)?.accountContentHidden ?? false;
 }
 
 export function useAuth() {
