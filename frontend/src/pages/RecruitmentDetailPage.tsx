@@ -78,7 +78,7 @@ function RecruitmentDetailRoute({ id }: { id: number }) {
 }
 
 function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: ConfirmedAuth; authAttempts: RefObject<number> }) {
-  const { session, displaySession, verifySession } = useAuth();
+  const { session, displaySession, verifySession, holdingDisplay } = useAuth();
   const { showToast } = useToast();
   const [sheet, setSheet] = useState<SheetKind>(null);
   const draft = useRef<{ recruitment: RecruitmentDetail; order: MyOrder | null }>(null);
@@ -239,11 +239,13 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
     }
   };
 
-  // 확인 중에는 시트를 렌더링하지 않는다. 같은 세대가 확인되면 기존 초안을 이어서 쓸 수 있다.
+  // 세션 재확인 중에는 Sheet가 내용을 가리고 초안과 스크롤을 유지한다.
   const started = draft.current;
-  const editable = Boolean(session && r?.status === 'OPEN' && !reconciling && !deadlinePending && memberCanRead && myOrder.data !== undefined);
+  const keepOrderSheet = holdingDisplay && displaySession !== null;
+  const showOrderSheet = r?.status === 'OPEN' && !reconciling && !deadlinePending
+    && (keepOrderSheet || (memberCanRead && myOrder.data !== undefined));
   const editor = sheet === 'order' && started && (
-    <OrderSheet open={editable} cafe={(r ?? started.recruitment).cafe}
+    <OrderSheet open={showOrderSheet} cafe={(r ?? started.recruitment).cafe}
       order={myOrder.data === undefined ? started.order : myOrder.data}
       orderedQuantity={(r ?? started.recruitment).orderedQuantity} maxQuantity={(r ?? started.recruitment).maxQuantity}
       blocked={orderBlocked} pointGuide={pointGuide} onClose={() => openSheet(null)} onWithdraw={() => openSheet('withdraw')} onSubmit={commitOrder} />

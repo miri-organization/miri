@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useAccountContentHidden } from '../auth/AuthContext';
 import { IconButton } from './ui';
 import s from './Sheet.module.css';
 
@@ -26,9 +27,12 @@ export function Sheet({
   variant?: 'sheet' | 'modal';
   wide?: boolean;
 }) {
+  const accountContentHidden = useAccountContentHidden();
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  closeRef.current = () => {
+    if (!accountContentHidden) onClose();
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -46,7 +50,10 @@ export function Sheet({
   if (!open) return null;
 
   return createPortal(
-    <div className={`${s.root} ${variant === 'modal' ? s.modal : s.sheet}`}>
+    <div
+      inert={accountContentHidden}
+      style={accountContentHidden ? { visibility: 'hidden' } : undefined}
+      className={`${s.root} ${variant === 'modal' ? s.modal : s.sheet}`}>
       <div className={s.scrim} onClick={onClose} aria-hidden />
       <div
         ref={panelRef}

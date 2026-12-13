@@ -42,15 +42,17 @@ interface AuthContextValue {
   /** 권한이 달라졌을 수 있을 때 회원별 화면을 가리고 세션을 다시 확인한다. */
   verifySession: () => void;
   /**
-   * 탭을 떠났다가 돌아와 세션을 확인하는 중이다. 이때는 같은 회원의 마지막 화면을 유지한다
-   * (스크롤·입력 보존). 변경 요청은 확인이 끝날 때까지 공통 API 계층이 막는다.
+   * 세션 확인 중 마지막 화면 상태를 유지한다(스크롤·입력 보존).
+   * 회원 정보는 가리고 변경 요청은 확인이 끝날 때까지 차단한다.
    */
   holdingDisplay: boolean;
+  /** 세션 확인 중 이전 회원의 화면과 개인정보를 가린다. */
+  accountContentHidden: boolean;
   /** 마지막 세션 확인이 `maxAgeMs`보다 오래됐는지 */
   isStale: (maxAgeMs: number) => boolean;
   /**
-   * 화면 표시 여부를 판단할 때 쓰는 세션. 평소에는 session과 같고, 탭 복귀 확인 중에는
-   * 같은 회원·같은 인증 세대의 마지막 세션을 유지한다. 조회·변경 요청에는 session을 쓴다.
+   * 화면을 마운트하는 데 쓰는 세션. 확인 중에는 같은 인증 세대의 마지막 세션을 유지한다.
+   * 표시 제한은 accountContentHidden으로 처리하고 조회·변경 요청에는 session을 쓴다.
    */
   displaySession: ConfirmedSession | null;
 }
@@ -78,7 +80,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const activeCheck = useRef<{ controller: AbortController; foreground: boolean } | null>(null);
   const lastChecked = useRef(0);
   // 객체를 교체해 같은 회원으로 확인된 뒤에도 재확인 전에 시작한 조회를 구별한다.
-  // hold: 탭 복귀 확인이라 화면을 가리지 않아도 되는 경우
+  // hold: 확인 중에도 화면 상태와 스크롤을 유지할지 여부
   const [verification, setVerification] = useState({ pending: false, hold: false });
   const verificationRef = useRef(verification);
   const actorRecoveries = useRef(new Set<string>());
@@ -149,6 +151,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       activeCheck.current = { controller, foreground: mode === 'foreground' };
       if (mode === 'initial') apply({ status: 'restoring' });
       if (mode === 'foreground') setSessionPending(true, hold);
+      if (mode === 'background' && stateRef.current.status === 'authenticated') setSessionPending(true, true);
       const gen = generation.current;
       // 확인 중에 다른 확인이 시작됐거나 회원이 바뀌었으면 이 응답은 이미 지난 정보다.
       const current = () => id === seq.current && gen === generation.current;
@@ -159,12 +162,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return generation.current !== gen;
       } catch (error) {
         if (isAbortError(error) || !current()) return false;
-        // 백그라운드 확인 실패는 현재 상태를 유지한다(다음 요청에서 다시 판단).
-        if (mode !== 'background') apply({ status: 'error' });
+        // 회원 정보가 있는 화면은 확인에 실패하면 복구 안내로 전환한다.
+        if (mode !== 'background' || stateRef.current.status === 'authenticated') apply({ status: 'error' });
         return false;
       } finally {
         if (activeCheck.current?.controller === controller) activeCheck.current = null;
-        if (mode !== 'background' && id === seq.current) setSessionPending(false);
+        if (id === seq.current) setSessionPending(false);
       }
     },
     [apply, applyServerMember, begin, setSessionPending],
@@ -320,6 +323,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const lastSession = useRef<ConfirmedSession | null>(null);
   if (session) lastSession.current = session;
   const holdingDisplay = verification.pending && verification.hold;
+  const accountContentHidden = verification.pending && state.status === 'authenticated';
   const held = lastSession.current;
   const displaySession = session
     ?? (holdingDisplay && held && held.generation === authGeneration && held.memberId === memberId ? held : null);
@@ -338,12 +342,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       verifySession: () => verifySession(false),
       isStale,
       holdingDisplay,
+      accountContentHidden,
       displaySession,
     }),
-    [state, authGeneration, session, login, logout, retry, markUnverified, revalidate, verifySession, isStale, holdingDisplay, displaySession],
+    [state, authGeneration, session, login, logout, retry, markUnverified, revalidate, verifySession, isStale, holdingDisplay, accountContentHidden, displaySession],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+/** 공용 시트는 인증 화면 밖에서도 사용할 수 있다. */
+export function useAccountContentHidden(): boolean {
+  return useContext(AuthContext)?.accountContentHidden ?? false;
 }
 
 export function useAuth() {

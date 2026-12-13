@@ -27,7 +27,7 @@ export function NewRecruitmentPage() {
   const [params] = useSearchParams();
   const { generation } = useAuth();
   const editParam = params.get('edit');
-  if (editParam === null) return <RecruitmentForm key="new" />;
+  if (editParam === null) return <RecruitmentForm key={generation} />;
   return <EditLoader key={`${editParam}:${generation}`} editParam={editParam} />;
 }
 
