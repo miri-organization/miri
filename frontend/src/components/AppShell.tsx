@@ -59,11 +59,11 @@ export function AppShell() {
             </Link>
           ) : auth.status === 'error' ? (
             <div className={s.guest}>
-              <p>로그인 상태를 확인하지 못했어요.</p>
+              <p>로그인 상태를 확인하지 못했습니다.</p>
             </div>
           ) : (
             <div className={s.guest}>
-              <p>로그인하면 주문을 담고 모집을 올릴 수 있어요.</p>
+              <p>로그인하면 주문을 담고 모집을 올릴 수 있습니다.</p>
               <Link to="/login" className={s.sideCta}>
                 로그인
               </Link>

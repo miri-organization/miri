@@ -160,7 +160,7 @@ function ActivityList({ relation, bucket, onCounts }: { relation: ActivityRelati
       return (
         <div className={`${L.empty} ${s.emptyBox}`}>
           <Icon name="alert" size={28} />
-          <h2>내 활동을 불러오지 못했어요</h2>
+          <h2>내 활동을 불러오지 못했습니다</h2>
           <p>{errorMessage(query.error)}</p>
           <Button variant="secondary" onClick={query.reload}>
             다시 시도
@@ -170,7 +170,7 @@ function ActivityList({ relation, bucket, onCounts }: { relation: ActivityRelati
     }
     return (
       <div className={`${L.empty} ${s.emptyBox}`} role="status">
-        <p>내 활동을 불러오고 있어요</p>
+        <p>내 활동을 불러오는 중</p>
       </div>
     );
   }
@@ -178,7 +178,7 @@ function ActivityList({ relation, bucket, onCounts }: { relation: ActivityRelati
   if (data.items.length === 0) {
     return (
       <div className={`${L.empty} ${s.emptyBox}`}>
-        <h2>{bucket === 'ongoing' ? '진행 중인 모집이 없어요' : bucket === 'done' ? '완료된 모집이 없어요' : '취소된 모집이 없어요'}</h2>
+        <h2>{bucket === 'ongoing' ? '진행 중인 모집이 없습니다' : bucket === 'done' ? '완료된 모집이 없습니다' : '취소된 모집이 없습니다'}</h2>
         <p>{relation === 'joined' ? '게시판에서 마감 전인 모집에 주문을 담아 보세요.' : '커피 사러 갈 때 모집을 올려 보세요.'}</p>
         <Button variant="secondary" to={relation === 'joined' ? '/' : '/new'}>
           {relation === 'joined' ? '게시판 보기' : '모집 작성'}

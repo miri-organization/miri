@@ -54,7 +54,7 @@ export function ReceiptSection({ state, capture, sheet, saveItems, purchaseLocke
       <Section id="sec-receipt" title={title}>
         {state.error
           ? <Callout tone="danger" icon="alert">{errorMessage(state.error)} <Button size="sm" variant="ghost" onClick={state.reloadAll}>다시 시도</Button></Callout>
-          : <p className={s.muted} role="status">영수증 정보를 불러오고 있어요.</p>}
+          : <p className={s.muted} role="status">영수증 정보를 불러오는 중</p>}
       </Section>
     );
   }
@@ -64,8 +64,8 @@ export function ReceiptSection({ state, capture, sheet, saveItems, purchaseLocke
     return (
       <Section id="sec-receipt" title={title}>
         {state.error
-          ? <Callout tone="danger" icon="alert">영수증은 바꿨지만 새 영수증 정보를 불러오지 못했어요. <Button size="sm" variant="ghost" onClick={state.reloadAll}>다시 불러오기</Button></Callout>
-          : <p className={s.muted} role="status">새 영수증을 반영하고 있어요.</p>}
+          ? <Callout tone="danger" icon="alert">영수증은 바꿨지만 새 영수증 정보를 불러오지 못했습니다. <Button size="sm" variant="ghost" onClick={state.reloadAll}>다시 불러오기</Button></Callout>
+          : <p className={s.muted} role="status">새 영수증을 반영하는 중</p>}
       </Section>
     );
   }
@@ -84,14 +84,14 @@ export function ReceiptSection({ state, capture, sheet, saveItems, purchaseLocke
     const outcome = await state.upload(attempt);
     if (outcome.ok) {
       capture.setOpen(false);
-      showToast(image ? '영수증을 바꿨어요. 새 영수증으로 다시 분석해 주세요.' : '영수증을 등록했어요');
+      showToast(image ? '영수증 교체 완료' : '영수증 등록 완료');
     }
     return outcome;
   };
 
   const analyze = async () => {
     const outcome = await state.analyze();
-    if (outcome.ok) showToast('분석을 요청했어요. 끝나면 이 화면에 결과가 보여요.');
+    if (outcome.ok) showToast('분석 요청 완료');
   };
 
   const prefill = () => {
@@ -101,21 +101,20 @@ export function ReceiptSection({ state, capture, sheet, saveItems, purchaseLocke
   };
 
   const replaceWarning = receipt.effectiveAnalysisId || active
-    ? '교체하면 지금 영수증의 분석 결과와 검토 내용은 더 이상 쓰지 않아요. 새 영수증은 다시 분석해야 해요.'
+    ? '교체하면 지금 영수증의 분석 결과와 검토 내용은 더 이상 쓰지 않습니다. 새 영수증은 다시 분석해야 합니다.'
     : null;
 
   return (
-    <Section id="sec-receipt" title={title}
-      description={editing ? '영수증 사진을 올리면 AI가 사전 주문과 비교해 줘요. 결과는 참고용이고 구매 확정은 직접 해요.' : undefined}>
+    <Section id="sec-receipt" title={title}>
       <div className={s.box}>
         {!image ? (
           editing ? (
             <div className={s.empty}>
-              <p>등록한 영수증이 없어요. 영수증 없이도 직접 확인해 확정할 수 있어요.</p>
+              <p>등록한 영수증이 없습니다. 영수증 없이 직접 확인해 확정할 수도 있습니다.</p>
               <Button size="sm" icon="camera" disabled={busy} onClick={() => { state.clearFailure(); capture.start(); }}>영수증 사진 등록</Button>
             </div>
           ) : (
-            <p className={s.muted}>등록한 영수증이 없어요.</p>
+            <p className={s.muted}>등록한 영수증이 없습니다.</p>
           )
         ) : (
           <div className={s.imageRow}>
@@ -130,9 +129,9 @@ export function ReceiptSection({ state, capture, sheet, saveItems, purchaseLocke
               <b>{image.revision > 1 ? `${image.revision}번째로 등록한 영수증` : '등록한 영수증'}</b>
               <span>{formatAt(image.uploadedAt)} 등록</span>
               {available
-                ? <span>{formatAt(image.expiresAt)}까지 보관해요</span>
-                : <span>보관 기간이 지나 이미지를 볼 수 없어요</span>}
-              {available && !state.imageUrl && state.imageError != null && <span>이미지를 불러오지 못했어요</span>}
+                ? <span>{formatAt(image.expiresAt)}까지 보관합니다</span>
+                : <span>보관 기간이 지나 이미지를 볼 수 없습니다</span>}
+              {available && !state.imageUrl && state.imageError != null && <span>이미지를 불러오지 못했습니다</span>}
             </div>
             {editing && (
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => { state.clearFailure(); capture.start(); }}>교체</Button>
@@ -144,26 +143,26 @@ export function ReceiptSection({ state, capture, sheet, saveItems, purchaseLocke
         {image && active && (
           <div className={`${s.status} ${s.statusAi}`} role="status">
             <p className={s.statusHead}><Icon name="sparkle" size={18} />
-              {finished ? '분석이 끝났어요. 결과를 불러오고 있어요' : status === 'PENDING' ? '분석 순서를 기다리고 있어요' : '영수증을 읽고 있어요'}
+              {finished ? '결과를 불러오는 중' : status === 'PENDING' ? '분석 대기 중' : '분석 중'}
             </p>
             <div className={s.progress} aria-hidden><span /></div>
             {state.error != null && (
               <p className={s.muted}>
-                최신 상태를 확인하지 못했어요. <Button size="sm" variant="ghost" onClick={state.reloadAll}>다시 확인</Button>
+                최신 상태를 확인하지 못했습니다. <Button size="sm" variant="ghost" onClick={state.reloadAll}>다시 확인</Button>
               </p>
             )}
             <p className={s.muted}>
-              보통 몇 초에서 1분 안에 끝나요. 화면을 떠나도 분석은 계속되고, 기다리지 않고 직접 확인해 확정해도 돼요.
-              {receipt.effectiveAnalysisId ? ' 새 결과가 나올 때까지 이전 결과는 볼 수만 있어요.' : ''}
+              화면을 떠나도 분석은 계속됩니다. 기다리지 않고 직접 확인해 확정할 수도 있습니다.
+              {receipt.effectiveAnalysisId ? ' 새 결과가 나올 때까지 이전 결과는 볼 수만 있습니다.' : ''}
             </p>
           </div>
         )}
         {image && !active && latest?.status === 'FAILED' && (
           <div className={`${s.status} ${s.statusDanger}`}>
-            <p className={s.statusHead}><Icon name="alert" size={18} />분석하지 못했어요</p>
+            <p className={s.statusHead}><Icon name="alert" size={18} />분석하지 못했습니다</p>
             <p className={s.muted}>
               {latest.failureCode ? FAILURE_TEXT[latest.failureCode] : ''}
-              {receipt.effectiveAnalysisId ? ' 이전 분석 결과는 그대로 쓸 수 있어요.' : ' 다시 분석하거나 직접 확인해 확정해 주세요.'}
+              {receipt.effectiveAnalysisId ? ' 이전 분석 결과는 그대로 쓸 수 있습니다.' : ' 다시 분석하거나 직접 확인해 확정해 주세요.'}
             </p>
           </div>
         )}
@@ -178,16 +177,13 @@ export function ReceiptSection({ state, capture, sheet, saveItems, purchaseLocke
             {canAnalyze && (
               <Button icon="sparkle" variant={receipt.effectiveAnalysisId ? 'secondary' : 'primary'} disabled={busy}
                 aria-busy={state.busy === 'analyze'} onClick={() => void analyze()}>
-                {state.busy === 'analyze' ? '요청하는 중…' : `${latest ? '다시 분석' : 'AI로 분석하기'} (${remaining}회 남음)`}
+                {state.busy === 'analyze' ? '요청하는 중…' : `${latest ? '다시 분석' : '분석하기'} (${remaining}회 남음)`}
               </Button>
             )}
           </div>
         )}
         {image && editing && !active && available && remaining === 0 && (
-          <p className={s.muted}>이 모집의 분석 요청 횟수를 모두 썼어요. 결과를 직접 확인해 확정해 주세요.</p>
-        )}
-        {image && editing && !active && receipt.effectiveAnalysisId && canAnalyze && (
-          <p className={s.muted}>다시 분석이 실패해도 지금 결과는 그대로 남아요.</p>
+          <p className={s.muted}>분석 횟수를 모두 사용했습니다. 직접 확인해 확정해 주세요.</p>
         )}
         {state.errorFor('analyze') != null && <Callout tone="danger" icon="alert">{receiptErrorText(state.errorFor('analyze'))}</Callout>}
 
@@ -196,7 +192,7 @@ export function ReceiptSection({ state, capture, sheet, saveItems, purchaseLocke
           snapshot ? (
             <>
               <Summary snapshot={snapshot} />
-              {analysis?.result?.coverage === 'PARTIAL' && <Callout tone="warn" icon="alert">영수증 일부만 읽었어요.</Callout>}
+              {analysis?.result?.coverage === 'PARTIAL' && <Callout tone="warn" icon="alert">영수증 일부만 읽었습니다.</Callout>}
               <div className={s.actions}>
                 <Button variant={tally?.remaining ? 'primary' : 'secondary'} icon="receipt" onClick={() => setReviewOpen(true)}>
                   {canEdit && tally?.remaining ? '결과 확인하고 검토하기' : '분석 결과 보기'}
@@ -211,7 +207,7 @@ export function ReceiptSection({ state, capture, sheet, saveItems, purchaseLocke
               {receiptErrorText(state.analysisError)}
             </Callout>
           ) : (
-            <p className={s.muted} role="status">분석 결과를 불러오고 있어요.</p>
+            <p className={s.muted} role="status">분석 결과를 불러오는 중</p>
           )
         )}
 

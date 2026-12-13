@@ -11,8 +11,8 @@ export function NotFoundPage() {
       <div className={`${L.page} ${L.narrow}`}>
         <div className={L.empty}>
           <Icon name="alert" size={28} />
-          <h2>찾는 모집이 없어요</h2>
-          <p>주소가 바뀌었거나 비공개 모집일 수 있어요.</p>
+          <h2>찾는 모집이 없습니다</h2>
+          <p>주소가 바뀌었거나 비공개 모집일 수 있습니다.</p>
           <Button to="/" variant="secondary">
             게시판으로
           </Button>
@@ -32,7 +32,7 @@ export function LoginRequired({ title, message }: { title: string; message: stri
       <div className={`${L.page} ${L.narrow}`}>
         <div className={L.empty}>
           <Icon name="lock" size={28} />
-          <h2>로그인 후 이용할 수 있어요</h2>
+          <h2>로그인 후 이용할 수 있습니다</h2>
           <p>{message}</p>
           <Button to={`/login${next}`}>로그인</Button>
           <Button to={`/signup${next}`} variant="quiet">

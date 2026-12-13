@@ -16,7 +16,7 @@ import { Button, Callout, Section } from '../components/ui';
 import { won } from '../domain/format';
 import type { RecruitmentStatus } from '../domain/types';
 import { afterConfirm, beforePurchase, paymentStateLabel } from './labels';
-import { AmountRows, StateTag, TestPaymentBadge } from './PaymentParts';
+import { AmountRows, StateTag } from './PaymentParts';
 import s from './payment.module.css';
 
 export interface HostPaymentSync {
@@ -48,7 +48,7 @@ export function useHostPaymentSync({ id, status, onStale }: { id: number; status
     try {
       await syncPayments(id);
       if (!mounted.current || !session.isCurrent()) return;
-      if (!quiet) showToast('결제 상태를 다시 확인했어요');
+      if (!quiet) showToast('결제 상태 확인 완료');
     } catch (err) {
       if (!mounted.current || !session.isCurrent()) return;
       if (!quiet || !(err instanceof ApiError && err.isNetworkError)) setError(err);
@@ -98,27 +98,27 @@ export function StartGuide({ data, compact = false }: { data: PaymentStatus; com
     <div className={s.stack}>
       {c.confirming > 0 && (
         <Callout tone="danger" icon="alert" title={`결제 확인 중인 참여자 ${c.confirming}명`}>
-          결제 승인 결과가 확인될 때까지 구매를 시작할 수 없어요. 잠시 후 상태를 다시 확인해 주세요.
+          결제 승인 결과가 확인될 때까지 구매를 시작할 수 없습니다. 잠시 후 상태를 다시 확인해 주세요.
         </Callout>
       )}
       {c.refundPending > 0 && (
         <Callout tone="danger" icon="alert" title={`결제 취소를 처리 중인 참여자 ${c.refundPending}명`}>
-          결제 취소가 끝날 때까지 구매를 시작할 수 없어요. 잠시 후 상태를 다시 확인해 주세요.
+          결제 취소가 끝날 때까지 구매를 시작할 수 없습니다. 잠시 후 상태를 다시 확인해 주세요.
         </Callout>
       )}
       {excluded.length > 0 && (
-        <Callout tone="warn" icon="info" title={`결제하지 않은 참여자 ${excluded.length}명은 구매 대상에서 제외돼요`}>
+        <Callout tone="warn" icon="info" title={`결제하지 않은 참여자 ${excluded.length}명은 구매 대상에서 제외됩니다`}>
           {compact ? excluded.map((row) => row.nickname).join(', ') + '. ' : ''}
-          구매를 시작하는 순간 결제를 마친 참여자만 구매 목록과 수량에 들어가요. 제외된 주문은 이력으로만 남아요.
+          구매를 시작하는 순간 결제를 마친 참여자만 구매 목록과 수량에 들어갑니다. 제외된 주문은 이력으로만 남습니다.
         </Callout>
       )}
       {c.targets === 0 && (
-        <Callout tone="warn" icon="lock" title="결제를 마친 참여자가 아직 없어요">
-          결제한 참여자가 없으면 구매를 시작할 수 없어요. 결제를 기다리거나 모집을 취소할 수 있어요.
+        <Callout tone="warn" icon="lock" title="결제를 마친 참여자가 아직 없습니다">
+          결제한 참여자가 없으면 구매를 시작할 수 없습니다. 결제를 기다리거나 모집을 취소할 수 있습니다.
         </Callout>
       )}
       {c.confirming === 0 && c.refundPending === 0 && excluded.length === 0 && c.targets > 0 && (
-        <Callout tone="success" icon="check" title="모든 참여자가 결제를 마쳤어요">결제한 {c.targets}명의 주문으로 구매를 시작할 수 있어요.</Callout>
+        <Callout tone="success" icon="check" title="모든 참여자가 결제를 마쳤습니다">결제한 {c.targets}명의 주문으로 구매를 시작할 수 있습니다.</Callout>
       )}
     </div>
   );
@@ -139,11 +139,11 @@ export function HostPaymentSection({ r, status, sync, settlement }: {
     return (
       <Section title="참여자 결제 현황" tone="host">
         {error ? (
-          <Callout tone="warn" icon="alert" title="결제 현황을 불러오지 못했어요"
+          <Callout tone="warn" icon="alert" title="결제 현황을 불러오지 못했습니다"
             action={<Button size="sm" variant="secondary" onClick={reload}>결제 현황 다시 조회</Button>}>
             {paymentErrorMessage(error)}
           </Callout>
-        ) : <p className={s.note} role="status">{loading ? '결제 현황을 불러오고 있어요.' : '결제 현황이 없어요.'}</p>}
+        ) : <p className={s.note} role="status">{loading ? '결제 현황을 불러오는 중' : '결제 현황이 없습니다.'}</p>}
       </Section>
     );
   }
@@ -152,9 +152,6 @@ export function HostPaymentSection({ r, status, sync, settlement }: {
   const before = beforePurchase(st);
   return (
     <Section title="참여자 결제 현황" tone="host">
-      <div className={s.headRow}>
-        <TestPaymentBadge />
-      </div>
       <div className={s.stack}>
         <dl className={s.counts}>
           <div><dt>결제 완료</dt><dd>{c.paid}</dd></div>
@@ -166,8 +163,8 @@ export function HostPaymentSection({ r, status, sync, settlement }: {
 
         {before && <StartGuide data={data} />}
         {st === 'CANCELLED' && (c.refundPending > 0 || c.refundFailed > 0) && (
-          <Callout tone="warn" icon="clock" title="환불을 확인하지 못한 참여자가 있어요">
-            모집 취소에 따른 테스트 환불이 끝나지 않았어요. 상태를 다시 확인해 주세요.
+          <Callout tone="warn" icon="clock" title="환불을 확인하지 못한 참여자가 있습니다">
+            모집 취소에 따른 환불이 끝나지 않았습니다. 상태를 다시 확인해 주세요.
           </Callout>
         )}
 
@@ -185,7 +182,7 @@ export function HostPaymentSection({ r, status, sync, settlement }: {
         )}
         {afterConfirm(st) && settlement?.(data)}
 
-        {sync.error != null && <Callout tone="warn" icon="alert" title="결제 상태를 확인하지 못했어요">{paymentErrorMessage(sync.error)}</Callout>}
+        {sync.error != null && <Callout tone="warn" icon="alert" title="결제 상태를 확인하지 못했습니다">{paymentErrorMessage(sync.error)}</Callout>}
         <div className={s.actions}>
           <Button size="sm" variant="ghost" disabled={sync.busy || loading} aria-busy={sync.busy} onClick={() => void sync.recheck()}>
             {sync.busy ? '확인하는 중…' : '결제 상태 다시 확인'}
@@ -210,7 +207,7 @@ function RowGroup({ title, rows, status }: { title: string; rows: PaymentStatusR
 function PaymentRow({ row, status }: { row: PaymentStatusRow; status: RecruitmentStatus }) {
   const label = paymentStateLabel(row.paymentState, status, row.refundFailed);
   const detail = row.host
-    ? '담당자 본인 주문은 결제·정산 대상이 아니에요'
+    ? '담당자 본인 주문은 결제·정산 대상이 아닙니다'
     : row.amount === null
       ? '결제 없음'
       : [

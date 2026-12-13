@@ -214,7 +214,7 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
       query.reload();
       if (r.viewerRole === 'HOST') hostOrders.reload();
       openSheet(null);
-      showToast(items ? (reserving ? `주문을 저장했어요. 기여 포인트 ${POINTS_PER_ORDER}P를 예약했어요` : '주문을 저장했어요') : '주문을 철회했어요');
+      showToast(items ? (reserving ? `주문 저장 완료 · 기여 포인트 ${POINTS_PER_ORDER}P 예약` : '주문 저장 완료') : '주문 철회 완료');
     } catch (error) {
       if (viewMounted.current && session.isCurrent()) {
         if (shouldReload(error) || error instanceof ApiError && (error.isNetworkError || error.status >= 500)) refreshOrders();
@@ -261,7 +261,7 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
           {query.error ? (
             <div className={L.empty}>
               <Icon name="alert" size={28} />
-              <h2>모집을 불러오지 못했어요</h2>
+              <h2>모집을 불러오지 못했습니다</h2>
               <p>{errorMessage(query.error)}</p>
               <Button variant="secondary" onClick={query.reload}>
                 다시 시도
@@ -269,7 +269,7 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
             </div>
           ) : (
             <div className={L.empty} role="status">
-              <p>모집을 불러오고 있어요</p>
+              <p>모집을 불러오는 중</p>
             </div>
           )}
         </div>
@@ -315,7 +315,7 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
                   모집 상태 다시 조회
                 </Button>
               }>
-                {query.error ? errorMessage(query.error) : '예정된 마감 시각이 지났어요.'}
+                {query.error ? errorMessage(query.error) : '예정된 마감 시각이 지났습니다.'}
               </Callout>
             ) : (
               <div className={s.runCard}>
@@ -330,7 +330,7 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
             {!deadlinePending && (Boolean(query.error) || orderInconsistent) && (
               <Callout tone="warn" icon="alert" title="최신 모집과 주문 상태를 확인해 주세요"
                 action={<Button variant="secondary" disabled={query.loading} onClick={refreshOrders}>모집 상태 다시 조회</Button>}>
-                {query.error ? errorMessage(query.error) : '조회한 모집과 내 주문 정보가 달라요.'}
+                {query.error ? errorMessage(query.error) : '조회한 모집과 내 주문 정보가 다릅니다.'}
               </Callout>
             )}
           </div>
@@ -367,13 +367,13 @@ function RecruitmentDetailView({ id, auth, authAttempts }: { id: number; auth: C
         payment={paymentRequired && role === 'HOST' ? { status: hostPayment.data, loading: hostPayment.loading, sync: hostSync, reload: hostPayment.reload } : undefined}
       />
       {sheet === 'withdraw' && status === 'OPEN' && !deadlinePending && (
-        <Sheet open title="주문을 철회할까요?" onClose={() => { if (!withdrawing) setSheet(null); }}
+        <Sheet open title="주문을 철회하시겠습니까?" onClose={() => { if (!withdrawing) setSheet(null); }}
           footer={<>
             {Boolean(withdrawError) && <Callout tone="danger" icon="alert">{errorMessage(withdrawError)}</Callout>}
             <Button block size="lg" variant="danger" disabled={orderBlocked || withdrawing || !myOrder.data}
               aria-busy={withdrawing} onClick={() => void confirmWithdraw()}>주문 철회</Button>
           </>}>
-          <p className={s.sheetText}>내 주문의 모든 품목이 지워져요. 마감 전이면 다시 주문할 수 있어요.</p>
+          <p className={s.sheetText}>내 주문의 모든 품목이 지워집니다. 마감 전이면 다시 주문할 수 있습니다.</p>
         </Sheet>
       )}
     </>
@@ -422,17 +422,17 @@ function useAuthReconcile(
 function runCaption(r: RecruitmentDetail, role: Role, now: Date): string {
   switch (r.status) {
     case 'OPEN':
-      return `${whenSeoul(r.deadlineAt, now)}에 주문을 마감해요. ${remainText(r.deadlineAt, now)}`;
+      return `${whenSeoul(r.deadlineAt, now)}에 주문을 마감합니다. ${remainText(r.deadlineAt, now)}`;
     case 'CLOSED':
-      return role === 'HOST' ? '사전 주문이 확정됐어요. 카페에 도착하면 구매를 시작하세요.' : '주문이 마감됐어요. 담당자가 곧 구매를 시작해요.';
+      return role === 'HOST' ? '사전 주문이 확정됐습니다. 카페에 도착하면 구매를 시작하세요.' : '주문이 마감됐습니다. 담당자가 곧 구매를 시작합니다.';
     case 'PURCHASING':
-      return role === 'HOST' ? '구매 결과와 요청 금액을 정리한 뒤 확정하세요.' : '담당자가 카페에서 구매하고 있어요.';
+      return role === 'HOST' ? '구매 결과와 요청 금액을 정리한 뒤 확정하세요.' : '담당자가 카페에서 구매하는 중';
     case 'PURCHASE_CONFIRMED':
-      return `구매 결과가 확정됐어요. ${whenSeoul(r.expectedReturnAt, now)}쯤 픽업 장소로 와 주세요.`;
+      return `구매 결과가 확정됐습니다. ${whenSeoul(r.expectedReturnAt, now)}쯤 픽업 장소로 와 주세요.`;
     case 'COMPLETED':
-      return '담당자가 진행을 마쳤어요.';
+      return '담당자가 진행을 마쳤습니다.';
     case 'CANCELLED':
-      return '담당자가 모집을 취소했어요.';
+      return '담당자가 모집을 취소했습니다.';
   }
 }
 
@@ -443,7 +443,7 @@ function SummaryPanel({ r, now, deadlinePending }: { r: RecruitmentDetail; now: 
     <div className={s.summary}>
       <div className={s.sumCap}>
         <CapacityMeter ordered={r.orderedQuantity} max={r.maxQuantity} size="lg" lead={open ? undefined : '주문 수량 확정'} />
-        {open && !deadlinePending && r.remainingQuantity <= 0 && <p className={s.sumCapText}>수량을 줄이는 수정은 할 수 있어요.</p>}
+        {open && !deadlinePending && r.remainingQuantity <= 0 && <p className={s.sumCapText}>수량을 줄이는 수정은 할 수 있습니다.</p>}
       </div>
       <div className={s.sumTimes}>
         {/* 마감 후에는 실제 마감 시각(수동 마감은 closedAt, 시간 마감은 deadlineAt과 같음)을 보여 준다. */}
@@ -491,7 +491,7 @@ function DetailActions({ r, role, full, deadlinePending, orderBlocked, onOpen, p
   const st = r.status;
   if (role === 'GUEST') {
     return st === 'OPEN' ? (
-      <ActionBar note="주문은 로그인한 회원만 할 수 있어요.">
+      <ActionBar note="주문은 로그인한 회원만 할 수 있습니다.">
         <Button to={deadlinePending ? undefined : `/login?next=${encodeURIComponent(`/r/${r.recruitmentId}`)}`} size="lg" block disabled={deadlinePending}>
           로그인하고 주문하기
         </Button>
@@ -499,7 +499,7 @@ function DetailActions({ r, role, full, deadlinePending, orderBlocked, onOpen, p
     ) : (
       <ActionBar>
         <Button size="lg" block disabled>
-          마감된 모집이에요
+          마감된 모집입니다
         </Button>
       </ActionBar>
     );
@@ -509,14 +509,14 @@ function DetailActions({ r, role, full, deadlinePending, orderBlocked, onOpen, p
       return (
         <ActionBar>
           <Button size="lg" block disabled>
-            마감된 모집이에요
+            마감된 모집입니다
           </Button>
         </ActionBar>
       );
     const blocked = orderBlocked || full || !r.cafe.active || Boolean(pointsShort);
     return (
-      <ActionBar note={!r.cafe.active ? '판매가 중단된 카페라 새로 주문할 수 없어요.' : full ? '정원이 다 차서 새로 참여할 수 없어요.'
-        : pointsShort ? '사용할 수 있는 기여 포인트가 없어 새로 참여할 수 없어요. 내 정보에서 예약 포인트를 확인해 주세요.' : undefined}>
+      <ActionBar note={!r.cafe.active ? '판매가 중단된 카페라 새로 주문할 수 없습니다.' : full ? '정원이 다 차서 새로 참여할 수 없습니다.'
+        : pointsShort ? '사용할 수 있는 기여 포인트가 없어 새로 참여할 수 없습니다. 내 정보에서 예약 포인트를 확인해 주세요.' : undefined}>
         <Button size="lg" block icon="plus" disabled={blocked} onClick={() => onOpen('order')}>
           주문 담기
         </Button>
@@ -529,7 +529,7 @@ function DetailActions({ r, role, full, deadlinePending, orderBlocked, onOpen, p
       const { actions, payment, expectedAmount } = pay;
       if (actions.canPay) {
         return (
-          <ActionBar note={<>구매 시작 전까지 결제하지 않으면 구매 대상에서 제외돼요. <TestPaymentBadge /></>}>
+          <ActionBar note={<>구매 시작 전까지 결제하지 않으면 구매 대상에서 제외됩니다. <TestPaymentBadge /></>}>
             {st === 'OPEN' && (
               <Button size="lg" variant="secondary" icon="edit" disabled={orderBlocked || Boolean(actions.busy)} onClick={() => onOpen('order')}>
                 주문 수정
@@ -543,7 +543,7 @@ function DetailActions({ r, role, full, deadlinePending, orderBlocked, onOpen, p
       }
       if (st === 'OPEN' && payment?.orderLocked) {
         return (
-          <ActionBar note="결제한 주문은 바꿀 수 없어요. 바꾸려면 내 결제에서 결제를 취소해 주세요.">
+          <ActionBar note="결제한 주문은 바꿀 수 없습니다. 바꾸려면 내 결제에서 결제를 취소해 주세요.">
             <Button size="lg" block disabled>
               {paymentStateLabel(payment.state, st, payment.refundFailed).text}
             </Button>
@@ -564,7 +564,7 @@ function DetailActions({ r, role, full, deadlinePending, orderBlocked, onOpen, p
       );
     if (st === 'CLOSED' || st === 'PURCHASING')
       return (
-        <ActionBar note="마감 후에는 주문을 바꿀 수 없어요.">
+        <ActionBar note="마감 후에는 주문을 바꿀 수 없습니다.">
           <Button size="lg" block disabled>
             구매 결과를 기다리는 중
           </Button>
@@ -668,43 +668,40 @@ function RoleSections({ r, role, now, deadlinePending, orderBlocked, myOrder, ho
       <>
         {role === 'MEMBER' && Boolean(myOrder.error) && <MyOrderSection query={myOrder} />}
         {st !== 'OPEN' && (
-          <Callout tone="muted" icon="lock" title="주문을 더 받지 않는 모집이에요">
-            참여자에게만 공지와 구매 결과가 보여요.
-          </Callout>
+          <Callout tone="muted" icon="lock" title="주문을 더 받지 않는 모집입니다" />
         )}
-        <Section title="이렇게 진행돼요">
+        <Section title="이렇게 진행됩니다">
           <ol className={s.howto}>
             <li>
               <b>마감 전에 주문 담기</b>
-              <span>메뉴와 옵션을 고르고 수량을 정해요. 마감 전까지 수정하거나 철회할 수 있어요.</span>
+              <span>마감 전까지 수정·철회할 수 있습니다.</span>
             </li>
             <li>
               <b>담당자가 대신 구매</b>
-              <span>마감되면 담당자가 카페에서 모인 주문을 한 번에 사요.</span>
+              <span>마감되면 담당자가 카페에서 모인 주문을 한 번에 삽니다.</span>
             </li>
             {payment ? (
               <>
                 <li>
-                  <b>구매 시작 전에 테스트 결제</b>
-                  <span>서버가 계산한 주문 금액을 미리 결제해요. 결제하지 않으면 구매 대상에서 제외되고, 결제한 주문은 바꿀 수 없어요.</span>
+                  <b>구매 시작 전에 결제</b>
+                  <span>주문 금액을 미리 결제합니다. 결제하지 않으면 구매 대상에서 제외되고, 결제한 주문은 바꿀 수 없습니다.</span>
                 </li>
                 <li>
                   <b>결과 확인 후 픽업</b>
-                  <span>실제로 산 금액이 결제 금액보다 적으면 차액을 환불해요. 음료를 받으면 직접 수령을 확인해요.</span>
+                  <span>실제로 산 금액이 결제 금액보다 적으면 차액을 환불합니다. 음료를 받으면 직접 수령을 확인합니다.</span>
                 </li>
               </>
             ) : (
               <li>
                 <b>결과 확인 후 픽업</b>
-                <span>실제로 산 수량과 요청 금액을 확인하고 픽업 장소에서 받아요. 결제는 담당자와 직접 해요.</span>
+                <span>실제로 산 수량과 요청 금액을 확인하고 픽업 장소에서 받습니다. 결제는 담당자와 직접 합니다.</span>
               </li>
             )}
           </ol>
-          {payment && <TestPaymentBadge />}
         </Section>
         {role === 'GUEST' && st === 'OPEN' && (
-          <Callout tone="info" icon="user" title="로그인하면 바로 주문할 수 있어요" action={<Button size="sm" variant="secondary" to="/signup">처음이면 가입하기</Button>}>
-            이메일과 닉네임만 있으면 돼요.
+          <Callout tone="info" icon="user" title="로그인하면 바로 주문할 수 있습니다" action={<Button size="sm" variant="secondary" to="/signup">처음이면 가입하기</Button>}>
+            이메일과 닉네임만 있으면 됩니다.
           </Callout>
         )}
       </>
@@ -725,9 +722,7 @@ function RoleSections({ r, role, now, deadlinePending, orderBlocked, myOrder, ho
         {payment && <MyPickupSection r={r} payment={payment.mine} onStale={onStale} onReceived={onReceived} />}
         {payment && <ParticipantTradeReport r={r} payment={payment.mine} onStale={onStale} />}
         {(st === 'CLOSED' || st === 'PURCHASING') && (
-          <Callout tone="muted" icon="clock" title="구매 결과는 확정 후에 보여요">
-            담당자가 구매를 확정하면 실제로 산 수량, 사지 못한 이유, 요청 금액이 여기에 표시돼요.
-          </Callout>
+          <Callout tone="muted" icon="clock" title="구매 결과는 확정 후에 표시됩니다" />
         )}
       </>
     );
@@ -739,8 +734,8 @@ function RoleSections({ r, role, now, deadlinePending, orderBlocked, myOrder, ho
       {st === 'CANCELLED' && <CancelBlock r={r} now={now} />}
       {st === 'COMPLETED' && <CompletedBlock r={r} now={now} />}
       {st === 'PURCHASING' && (
-        <Callout tone="warn" icon="receipt" title="구매를 진행하고 있어요">
-          구매 관리에서 실제로 산 수량을 기록하고 참여자별 요청 금액을 입력하세요.
+        <Callout tone="warn" icon="receipt" title="구매를 진행하는 중">
+          구매 관리에서 실제 수량과 요청 금액을 입력하세요.
         </Callout>
       )}
       {isActive(st) && <NoticeEditor key={r.notice?.updatedAt ?? 'none'} r={r} now={now} onUpdated={onUpdated} onStale={onStale} />}
@@ -764,14 +759,14 @@ function RoleSections({ r, role, now, deadlinePending, orderBlocked, myOrder, ho
                 <Button variant="ghost" icon="edit" to={deadlinePending ? undefined : `/new?edit=${r.recruitmentId}`} disabled={deadlinePending}>
                   모집 정보 수정
                 </Button>
-                <p>다른 참여자가 있으면 픽업 장소는 바꿀 수 없고, 마감 시간은 늘리기만 할 수 있어요. 주문이 있으면 카페는 바꿀 수 없어요.</p>
+                <p>다른 참여자가 있으면 픽업 장소는 바꿀 수 없고, 마감 시간은 늘리기만 할 수 있습니다. 주문이 있으면 카페는 바꿀 수 없습니다.</p>
               </>
             )}
             <Button variant="ghost" icon="clock" disabled={deadlinePending} onClick={() => onOpen('return')}>
               예상 복귀 시각 변경
             </Button>
             <p>
-              지금은 {whenSeoul(r.expectedReturnAt, now)} 도착 예정이에요. 늦어지는 이유는 공지로 알려 주세요.
+              {whenSeoul(r.expectedReturnAt, now)} 도착 예정
             </p>
           </div>
         </Section>
@@ -793,12 +788,12 @@ function NoticeEditor({ r, now, onUpdated, onStale }: { r: RecruitmentDetail; no
   const save = async () => {
     if (inFlight.current) return;
     if (len === 0) return setError('공지 내용을 입력해 주세요');
-    if (len > NOTICE_MAX) return setError(`공지는 ${NOTICE_MAX}자까지 쓸 수 있어요`);
+    if (len > NOTICE_MAX) return setError(`공지는 ${NOTICE_MAX}자까지 쓸 수 있습니다`);
     inFlight.current = true;
     setSaving(true);
     setError(null);
     try {
-      onUpdated(await saveNotice(r.recruitmentId, draft), '공지를 저장했어요');
+      onUpdated(await saveNotice(r.recruitmentId, draft), '공지 저장 완료');
     } catch (err) {
       setError(errorMessage(err));
       if (shouldReload(err)) onStale();
@@ -812,7 +807,7 @@ function NoticeEditor({ r, now, onUpdated, onStale }: { r: RecruitmentDetail; no
     <Section id={NOTICE_EDITOR_ID} title="담당자 공지" tone="host" aside={r.notice ? <span className={s.stamp}>{whenSeoul(r.notice.updatedAt, now)} 수정</span> : undefined}>
       <div className={s.noticeEdit}>
         <Field
-          label="참여자에게 보이는 공지"
+          label="공지"
           multiline
           rows={3}
           value={draft}
@@ -820,9 +815,9 @@ function NoticeEditor({ r, now, onUpdated, onStale }: { r: RecruitmentDetail; no
             setDraft(e.target.value);
             setError(null);
           }}
-          placeholder="복귀 시간 변경이나 픽업 위치를 알려 주세요"
+          placeholder="예: 복귀가 10분 늦어집니다"
           error={error ?? undefined}
-          hint={`참여자만 볼 수 있어요. 한 번에 하나의 공지만 유지돼요. ${len}/${NOTICE_MAX}`}
+          hint={`${len}/${NOTICE_MAX}`}
         />
         <Button size="sm" variant="secondary" onClick={() => void save()} disabled={saving} aria-busy={saving}>
           {saving ? '저장하는 중…' : r.notice ? '공지 수정' : '공지 등록'}
@@ -845,14 +840,14 @@ function CancelBlock({ r, now }: { r: RecruitmentDetail; now: Date }) {
         <StatusChip status="CANCELLED" />
         {r.cancelledAt && <span className={s.stamp}>{whenSeoul(r.cancelledAt, now)}</span>}
       </div>
-      <h2>모집이 취소됐어요</h2>
+      <h2>모집이 취소됐습니다</h2>
       {r.cancelReason && (
         <blockquote className={s.quote}>
           <span>담당자가 남긴 취소 사유</span>
           {r.cancelReason}
         </blockquote>
       )}
-      <p className={s.muted}>요청 금액은 발생하지 않아요. 같은 카페 모집이 다시 올라오면 게시판에서 참여할 수 있어요.</p>
+      <p className={s.muted}>요청 금액은 발생하지 않습니다.</p>
     </div>
   );
 }
@@ -864,8 +859,8 @@ function CompletedBlock({ r, now }: { r: RecruitmentDetail; now: Date }) {
         <StatusChip status="COMPLETED" />
         {r.completedAt && <span className={s.stamp}>{whenSeoul(r.completedAt, now)}</span>}
       </div>
-      <h2>진행을 마쳤어요</h2>
-      <p>이 모집의 구매 결과와 요청 금액은 더 이상 바뀌지 않아요.</p>
+      <h2>진행을 마쳤습니다</h2>
+      <p>이 모집의 구매 결과와 요청 금액은 더 이상 바뀌지 않습니다.</p>
     </div>
   );
 }
@@ -954,7 +949,7 @@ function ActionSheets({
   const backErr = !backAt
     ? '시각을 입력해 주세요'
     : backAt.getTime() > returnLimit.getTime()
-      ? `${whenSeoul(returnLimit, now)}까지만 정할 수 있어요`
+      ? `${whenSeoul(returnLimit, now)}까지만 정할 수 있습니다`
       : undefined;
   // 늦어질 때 빠르게 고르는 값(Task 10-4): 지금 예정 시각(이미 지났으면 지금 또는 마감)에서 10·20·30분 뒤. 허용 범위 안의 값만 보인다.
   const quickBase = Math.max(Date.parse(r.expectedReturnAt), returnAfter.getTime());
@@ -965,26 +960,26 @@ function ActionSheets({
 
   const content: Record<Exclude<ManagementSheet, null>, { title: string; body: ReactNode; cta: ReactNode }> = {
     close: {
-      title: '지금 마감할까요?',
+      title: '지금 마감하시겠습니까?',
       body: (
         <p className={s.sheetText}>
-          마감하면 모든 참여자의 주문이 그대로 확정되고 다시 열 수 없어요. 현재 {r.orderedQuantity}잔이 모였어요.
+          마감하면 모든 참여자의 주문이 그대로 확정되고 다시 열 수 없습니다. 현재 {r.orderedQuantity}잔이 모였습니다.
         </p>
       ),
       cta: (
-        <Button block size="lg" disabled={busy} aria-busy={busy} onClick={() => void run(() => closeRecruitment(r.recruitmentId), '모집을 마감했어요')}>
+        <Button block size="lg" disabled={busy} aria-busy={busy} onClick={() => void run(() => closeRecruitment(r.recruitmentId), '모집 마감 완료')}>
           {busy ? '마감하는 중…' : '마감하기'}
         </Button>
       ),
     },
     cancel: {
-      title: '모집을 취소할까요?',
+      title: '모집을 취소하시겠습니까?',
       body: (
         <div className={s.sheetStack}>
-          <p className={s.sheetText}>취소한 모집은 다시 열 수 없어요. 참여자에게 취소 사유가 보여요.</p>
+          <p className={s.sheetText}>취소한 모집은 다시 열 수 없습니다. 참여자에게 취소 사유가 보입니다.</p>
           {payment && (
             <p className={s.sheetText}>
-              결제를 마친 참여자에게는 남은 결제 금액 전체를 테스트 환불해요. 결제 승인을 확인 중인 참여자가 있으면 지금은 취소할 수 없어요. <TestPaymentBadge />
+              결제를 마친 참여자에게는 남은 결제 금액 전체를 환불합니다. 결제 승인을 확인 중인 참여자가 있으면 지금은 취소할 수 없습니다. <TestPaymentBadge />
             </p>
           )}
           <Field
@@ -993,9 +988,9 @@ function ActionSheets({
             rows={3}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder="예: 카페가 임시 휴무예요"
-            hint={`필수 입력이에요. 참여자에게 그대로 보여요. ${reasonLen}/${REASON_MAX}`}
-            error={reasonLen > REASON_MAX ? `취소 사유는 ${REASON_MAX}자까지 쓸 수 있어요` : undefined}
+            placeholder="예: 카페가 임시 휴무입니다"
+            hint={`참여자에게 공개 · ${reasonLen}/${REASON_MAX}`}
+            error={reasonLen > REASON_MAX ? `취소 사유는 ${REASON_MAX}자까지 쓸 수 있습니다` : undefined}
           />
         </div>
       ),
@@ -1006,21 +1001,21 @@ function ActionSheets({
           variant="danger"
           disabled={reasonLen === 0 || reasonLen > REASON_MAX || busy}
           aria-busy={busy}
-          onClick={() => void run(() => cancelRecruitment(r.recruitmentId, reason), '모집을 취소했어요')}
+          onClick={() => void run(() => cancelRecruitment(r.recruitmentId, reason), '모집 취소 완료')}
         >
           {busy ? '취소하는 중…' : '모집 취소'}
         </Button>
       ),
     },
     return: {
-      title: '예상 복귀 시각을 바꿀까요?',
+      title: '예상 복귀 시각을 바꾸시겠습니까?',
       body: (
         <div className={s.sheetStack}>
           <p className={s.sheetText}>
             {open
-              ? '마감 시각 이후, 마감부터 24시간 안으로 정할 수 있어요.'
-              : '지금 이후, 마감부터 24시간 안으로 정할 수 있어요. 늦어지는 이유는 공지로 알려 주세요.'}
-            {' '}지금은 {whenSeoul(r.expectedReturnAt, now)} 도착 예정이에요.
+              ? '마감 시각 이후, 마감부터 24시간 안으로 정할 수 있습니다.'
+              : '지금 이후, 마감부터 24시간 안으로 정할 수 있습니다.'}
+            {' '}지금은 {whenSeoul(r.expectedReturnAt, now)} 도착 예정입니다.
           </p>
           {quickTimes.length > 0 && (
             <div className={s.quickTimes} role="group" aria-label="빠른 선택">
@@ -1047,44 +1042,44 @@ function ActionSheets({
           size="lg"
           disabled={Boolean(backErr) || busy}
           aria-busy={busy}
-          onClick={() => backAt && void run(() => changeExpectedReturn(r.recruitmentId, toSeoulIso(backAt)), '예상 복귀 시각을 바꿨어요')}
+          onClick={() => backAt && void run(() => changeExpectedReturn(r.recruitmentId, toSeoulIso(backAt)), '복귀 시각 변경 완료')}
         >
           {busy ? '저장하는 중…' : '복귀 시각 저장'}
         </Button>
       ),
     },
     start: {
-      title: '구매를 시작할까요?',
+      title: '구매를 시작하시겠습니까?',
       body: (
         <div className={s.sheetStack}>
           <p className={s.sheetText}>
-            카페에 도착했다면 구매를 시작하세요. 시작한 뒤에는 구매 관리에서 실제로 산 수량과 요청 금액을 기록해요.
+            시작 후 구매 관리에서 실제 수량과 요청 금액을 기록합니다.
           </p>
           {payment && (payment.status
             ? <StartGuide data={payment.status} compact />
-            : <p className={s.sheetText} role="status">{payment.loading ? '참여자 결제 현황을 확인하고 있어요.' : '참여자 결제 현황을 불러오지 못했어요. 구매를 시작하면 서버가 결제 상태를 다시 확인해요.'}</p>)}
+            : <p className={s.sheetText} role="status">{payment.loading ? '참여자 결제 현황을 확인하는 중' : '참여자 결제 현황을 불러오지 못했습니다. 구매를 시작할 때 결제 상태를 다시 확인합니다.'}</p>)}
         </div>
       ),
       cta: (
         <Button block size="lg" disabled={busy} aria-busy={busy}
-          onClick={() => void run(() => startPurchase(r.recruitmentId), '구매를 시작했어요', () => navigate(`/r/${r.recruitmentId}/purchase`))}>
+          onClick={() => void run(() => startPurchase(r.recruitmentId), '구매 시작', () => navigate(`/r/${r.recruitmentId}/purchase`))}>
           {busy ? '시작하는 중…' : '구매 시작'}
         </Button>
       ),
     },
     pickup: {
-      title: hostSheet?.nothingToDeliver ? '진행을 마칠까요?' : '픽업을 완료할까요?',
+      title: hostSheet?.nothingToDeliver ? '진행을 마치시겠습니까?' : '픽업을 완료하시겠습니까?',
       body: (
         <p className={s.sheetText}>
           {hostSheet?.nothingToDeliver
-            ? '다른 참여자에게 전달할 음료가 없어요. 진행을 마치면 모집이 완료돼요.'
-            : '모든 참여자에게 음료를 전달했다면 완료하세요. 완료한 뒤에는 되돌릴 수 없어요.'}
+            ? '다른 참여자에게 전달할 음료가 없습니다. 진행을 마치면 모집이 완료됩니다.'
+            : '모든 참여자에게 음료를 전달했다면 완료하세요. 완료한 뒤에는 되돌릴 수 없습니다.'}
         </p>
       ),
       cta: (
         <Button block size="lg" disabled={busy} aria-busy={busy}
           onClick={() => void run(async () => { await completePickup(r.recruitmentId); },
-            hostSheet?.nothingToDeliver ? '진행을 마쳤어요' : '픽업을 완료했어요')}>
+            hostSheet?.nothingToDeliver ? '진행 완료' : '픽업 완료')}>
           {busy ? '처리하는 중…' : hostSheet?.nothingToDeliver ? '진행 종료' : '픽업 완료'}
         </Button>
       ),

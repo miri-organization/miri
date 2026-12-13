@@ -62,11 +62,11 @@ export function tossConfig(): TossConfig {
 export function tossConfigMessage(reason: Extract<TossConfig, { ready: false }>['reason']): string {
   switch (reason) {
     case 'provider':
-      return '이 환경은 토스 테스트 결제창을 쓰도록 설정되지 않았어요(VITE_PAYMENT_PROVIDER). 관리자에게 문의해 주세요.';
+      return '결제를 사용할 수 없습니다. 관리자에게 문의해 주세요.';
     case 'missing-key':
-      return '결제창 설정(VITE_TOSS_CLIENT_KEY)이 없어 결제창을 열 수 없어요. 관리자에게 문의해 주세요.';
+      return '결제창 설정(VITE_TOSS_CLIENT_KEY)이 없어 결제창을 열 수 없습니다. 관리자에게 문의해 주세요.';
     case 'not-test-key':
-      return '테스트 클라이언트 키(test_ck_)만 사용할 수 있어요. 결제창 설정을 확인해 주세요.';
+      return '결제 설정을 확인할 수 없습니다. 관리자에게 문의해 주세요.';
   }
 }
 
@@ -84,7 +84,7 @@ export function loadTossSdk(): Promise<TossPaymentsFactory> {
     const fail = () => {
       window.clearTimeout(timer);
       script.remove();
-      reject(new TossWindowError('failed', 'SDK_LOAD_FAILED', '결제창을 불러오지 못했어요. 네트워크를 확인하고 다시 시도해 주세요.'));
+      reject(new TossWindowError('failed', 'SDK_LOAD_FAILED', '결제창을 불러오지 못했습니다. 네트워크를 확인하고 다시 시도해 주세요.'));
     };
     script.onload = () => {
       window.clearTimeout(timer);
@@ -122,10 +122,10 @@ const USER_CANCEL_CODES = new Set(['USER_CANCEL', 'PAY_PROCESS_CANCELED']);
 export function toWindowError(code: string | null | undefined, message: string | null | undefined): TossWindowError {
   const safeCode = (code ?? '').slice(0, 64) || 'UNKNOWN';
   if (USER_CANCEL_CODES.has(safeCode)) {
-    return new TossWindowError('cancel', safeCode, '결제창을 닫아 결제하지 않았어요. 준비되면 다시 결제해 주세요.');
+    return new TossWindowError('cancel', safeCode, '결제창을 닫아 결제하지 않았습니다. 준비되면 다시 결제해 주세요.');
   }
   const detail = (message ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
-  return new TossWindowError('failed', safeCode, detail ? `결제가 완료되지 않았어요. (${detail})` : '결제가 완료되지 않았어요. 다시 결제해 주세요.');
+  return new TossWindowError('failed', safeCode, detail ? `결제가 완료되지 않았습니다. (${detail})` : '결제가 완료되지 않았습니다. 다시 결제해 주세요.');
 }
 
 /** 결제 복귀 경로(설계서 10장). 토스가 successUrl에 paymentKey·orderId·amount를 붙인다 */

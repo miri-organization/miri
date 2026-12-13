@@ -35,7 +35,6 @@ import {
 import { fetchPaymentStatus } from '../api/payments';
 import { cancelRecruitment, fetchRecruitment, parseRecruitmentId } from '../api/recruitments';
 import { useHostPaymentSync } from '../payment/HostPayment';
-import { TestPaymentBadge } from '../payment/PaymentParts';
 import {
   ConfirmRefundPreview,
   ExcludedParticipantsSection,
@@ -236,7 +235,7 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
     });
     setPrefillNote(null);
     setPrefillDropped(true);
-    showToast('영수증 분석이 바뀌어 영수증으로 채운 저장 전 수량을 지웠어요');
+    showToast('영수증 분석이 바뀌어 영수증으로 채운 저장 전 수량을 지웠습니다');
   }, [prefillStale]);
 
   const saveItems = () => !prefillUnconfirmed && run('items', () => recordPurchaseItems(id, changedItems.map(({ item }) => {
@@ -247,7 +246,7 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
     setReasonDraft({});
     setPrefillNote(null);
     setPrefillDropped(false);
-    onSheet(next, '구매 수량을 저장했어요');
+    onSheet(next, '구매 수량 저장 완료');
   });
 
   /** 영수증 검토의 부족분 설명에서 쓰는 구매 수량 저장(같은 API). 저장한 품목의 입력 중인 값은 버린다 */
@@ -259,7 +258,7 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
       const omit = <V,>(draft: Record<number, V>) => Object.fromEntries(Object.entries(draft).filter(([k]) => !ids.has(Number(k)))) as Record<number, V>;
       setQtyDraft(omit);
       setReasonDraft(omit);
-      onSheet(next, '구매 수량을 저장했어요');
+      onSheet(next, '구매 수량 저장 완료');
     });
     return saved;
   };
@@ -286,8 +285,8 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
     setPrefillDropped(false);
     goto('sec-actual');
     const total = Object.keys(plan.quantities).length;
-    showToast(total === 0 ? '영수증으로 정할 수 있는 수량이 없어요. 직접 입력해 주세요'
-      : filled === 0 ? '저장된 수량이 이미 영수증과 같아요' : `영수증 기준으로 ${filled}개 품목을 채웠어요. 확인하고 저장해 주세요`);
+    showToast(total === 0 ? '영수증으로 정할 수 있는 수량이 없습니다. 직접 입력해 주세요'
+      : filled === 0 ? '저장된 수량이 이미 영수증과 같습니다' : `영수증 기준으로 ${filled}개 품목을 채웠습니다. 확인하고 저장해 주세요`);
   };
 
   const saveAmounts = (targets: PurchaseAmountInput[], message: string) =>
@@ -302,7 +301,7 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
 
   const applyAll = (overwrite: boolean) => run(overwrite ? 'overwrite' : 'apply', () => applyAllPurchased(id, overwrite), (next) => {
     setAsk(null);
-    onSheet(next, '주문대로 모두 반영했어요. 다르게 산 품목만 고쳐 주세요.');
+    onSheet(next, '주문대로 모두 반영했습니다. 다르게 산 품목만 고쳐 주세요.');
   }, (error) => {
     // 일부 구매·미구매 기록이 있으면 덮어쓸지 따로 확인한다(구매 정책 5장).
     if (error instanceof ApiError && error.code === 'PURCHASE_EXCEPTIONS_EXIST') {
@@ -318,8 +317,8 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
     setAsk(null);
     receipt.reloadAll();
     onSheet(next, usingAi
-      ? '영수증 분석 결과와 함께 구매를 확정했어요. 참여자에게 구매 결과와 요청 금액이 보여요.'
-      : '구매를 확정했어요. 참여자에게 구매 결과와 요청 금액이 보여요.');
+      ? '영수증 분석 결과와 함께 구매를 확정했습니다. 참여자에게 구매 결과와 요청 금액이 보입니다.'
+      : '구매를 확정했습니다. 참여자에게 구매 결과와 요청 금액이 보입니다.');
   }, (error) => {
     // 영수증이 바뀌었거나 분석 결과가 최신이 아니면 영수증 상태도 다시 읽는다(확정은 되지 않았다).
     // 담당자가 확인한 내용이 더 이상 최신이 아니므로 확인 체크를 풀고 최신 결과를 다시 확인하게 한다.
@@ -341,11 +340,11 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
 
   const complete = () => run('complete', () => completePickup(id), (next) => {
     setAsk(null);
-    onSheet(next, next.nothingToDeliver ? '진행을 마쳤어요' : '픽업을 완료했어요');
+    onSheet(next, next.nothingToDeliver ? '진행 완료' : '픽업 완료');
   });
 
   const cancel = () => run('cancel', () => cancelRecruitment(id, cancelReason, true), () => {
-    showToast('모집을 취소했어요');
+    showToast('모집 취소 완료');
     navigate(`/r/${id}`);
   });
 
@@ -362,12 +361,12 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
   const header = <MobileHeader back={`/r/${id}`} title="구매 관리" />;
   if (!r) {
     if (detail.error instanceof ApiError && detail.error.code === 'RECRUITMENT_NOT_FOUND') return <NotFoundPage />;
-    return <>{header}<Blocked icon={detail.error ? 'alert' : 'clock'} title={detail.error ? '모집을 불러오지 못했어요' : '모집을 불러오고 있어요'}
+    return <>{header}<Blocked icon={detail.error ? 'alert' : 'clock'} title={detail.error ? '모집을 불러오지 못했습니다' : '모집을 불러오는 중'}
       text={detail.error ? errorMessage(detail.error) : undefined}
       action={detail.error ? <Button variant="secondary" onClick={detail.reload}>다시 시도</Button> : undefined} /></>;
   }
   if (r.viewerRole !== 'HOST') {
-    return <>{header}<Blocked icon="lock" title="구매 담당자만 볼 수 있어요" text="구매 관리는 모집 담당자만 사용해요."
+    return <>{header}<Blocked icon="lock" title="구매 담당자만 볼 수 있습니다" text="구매 관리는 모집 담당자만 사용합니다."
       action={<Button to={`/r/${id}`} variant="secondary">모집 상세로</Button>} /></>;
   }
   if (r.status === 'CANCELLED') {
@@ -381,7 +380,7 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
                 <Link to={`/r/${id}`} className={s.backLink}>모집 상세 보기</Link>
               </div>
               <h1 className={s.title}>영수증 보기</h1>
-              <p className={s.sub}>취소된 모집이에요. 보관 기간 동안 등록한 영수증과 분석 결과를 볼 수만 있어요.</p>
+              <p className={s.sub}>취소된 모집입니다. 보관 기간 동안 등록한 영수증과 분석 결과를 볼 수만 있습니다.</p>
             </header>
           </div>
           <div className={L.splitBody}>
@@ -392,12 +391,12 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
     </>;
   }
   if (!SHEET_STATES.includes(r.status)) {
-    return <>{header}<Blocked icon="lock" title={`${STATUS_LABEL[r.status]} 상태에서는 구매 관리를 열 수 없어요`}
-      text={r.status === 'CLOSED' ? '모집 상세에서 구매를 시작하면 여기서 구매 결과를 기록할 수 있어요.' : '구매 관리는 구매를 시작한 뒤에 사용해요.'}
+    return <>{header}<Blocked icon="lock" title={`${STATUS_LABEL[r.status]} 상태에서는 구매 관리를 열 수 없습니다`}
+      text={r.status === 'CLOSED' ? '모집 상세에서 구매를 시작하면 여기서 구매 결과를 기록할 수 있습니다.' : '구매 관리는 구매를 시작한 뒤에 사용합니다.'}
       action={<Button to={`/r/${id}`} variant="secondary">모집 상세로</Button>} /></>;
   }
   if (!sheet) {
-    return <>{header}<Blocked icon={sheetQuery.error ? 'alert' : 'clock'} title={sheetQuery.error ? '구매 시트를 불러오지 못했어요' : '구매 시트를 불러오고 있어요'}
+    return <>{header}<Blocked icon={sheetQuery.error ? 'alert' : 'clock'} title={sheetQuery.error ? '구매 시트를 불러오지 못했습니다' : '구매 시트를 불러오는 중'}
       text={sheetQuery.error ? errorMessage(sheetQuery.error) : undefined}
       action={sheetQuery.error ? <Button variant="secondary" onClick={refresh}>다시 시도</Button> : undefined} /></>;
   }
@@ -410,7 +409,7 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
   const others = sheet.participants.filter((p) => !p.host);
   const totalAmount = others.reduce((sum, p) => sum + (p.requestedAmount ?? 0), 0);
   const blockers = editing ? sheet.blockers.map((b) => blockerText(b, sheet)) : [];
-  if (editing && dirty) blockers.unshift({ id: 'dirty', text: '저장하지 않은 변경이 있어요. 저장하거나 되돌려 주세요', target: changedItems.length ? 'sec-actual' : 'sec-amount' });
+  if (editing && dirty) blockers.unshift({ id: 'dirty', text: '저장하지 않은 변경이 있습니다. 저장하거나 되돌려 주세요', target: changedItems.length ? 'sec-actual' : 'sec-amount' });
   const canConfirm = editing && sheet.blockers.length === 0 && !dirty && !locked && receipt.busy === null;
   const purchased = sheet.totalActualQuantity > 0;
   const errorFor = (scope: Scope | Scope[]) => (failure && ([] as Scope[]).concat(scope).includes(failure.scope) ? failure.error : null);
@@ -432,10 +431,10 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
               <h1 className={s.title}>구매 관리</h1>
               <p className={s.sub}>
                 {editing
-                  ? `${r.cafe.name}에서 실제로 산 음료를 기록하고 참여자별 요청 금액을 정한 뒤 확정해요.`
+                  ? `${r.cafe.name}에서 실제로 산 음료를 기록하고 참여자별 요청 금액을 정한 뒤 확정합니다.`
                   : sheet.status === 'PURCHASE_CONFIRMED'
-                    ? '구매 결과가 확정됐어요. 음료를 전달한 뒤 픽업 완료를 눌러 주세요.'
-                    : '진행을 마친 모집이에요. 구매 결과와 요청 금액은 더 이상 바뀌지 않아요.'}
+                    ? '구매 결과가 확정됐습니다. 음료를 전달한 뒤 픽업 완료를 눌러 주세요.'
+                    : '진행을 마친 모집입니다. 구매 결과와 요청 금액은 더 이상 바뀌지 않습니다.'}
               </p>
             </header>
           </div>
@@ -490,13 +489,13 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
             <Section
               id="sec-actual"
               title={<StepTitle n={2}>실제로 산 수량</StepTitle>}
-              description={editing ? '요청한 메뉴와 옵션 그대로 산 잔 수만 적어요. 다른 메뉴로 바꿔 산 음료는 반영하지 않아요.' : undefined}
+              description={editing ? '요청한 메뉴와 옵션 그대로 산 잔 수만 적습니다. 다른 메뉴로 바꿔 산 음료는 반영하지 않습니다.' : undefined}
             >
               <div className={s.bulk}>
                 {editing && (
                   <Button block variant="ghost" icon="check" disabled={locked || changedItems.length > 0} aria-busy={busy === 'apply'}
                     onClick={() => void applyAll(false)}>
-                    주문대로 모두 샀어요
+                    주문대로 모두 샀습니다
                   </Button>
                 )}
                 <div className={s.legend} aria-label="구매 결과 범례">
@@ -507,10 +506,10 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
                   ))}
                 </div>
               </div>
-              {editing && changedItems.length > 0 && <p className={s.amountNote}>저장하지 않은 수량 변경이 있으면 일괄 반영을 할 수 없어요.</p>}
+              {editing && changedItems.length > 0 && <p className={s.amountNote}>저장하지 않은 수량 변경이 있으면 일괄 반영을 할 수 없습니다.</p>}
               {editing && prefillNote && changedItems.length > 0 && (
-                <Callout tone="info" icon="receipt" title="영수증 기준으로 채운 값이에요">
-                  {prefillUnconfirmed ? '영수증 분석이 그대로인지 확인하는 동안에는 저장할 수 없어요.' : '아직 저장하지 않았어요. 확인한 뒤 구매 수량을 저장해 주세요.'}
+                <Callout tone="info" icon="receipt" title="영수증 기준으로 채운 값입니다">
+                  {prefillUnconfirmed ? '영수증 분석이 그대로인지 확인하는 동안에는 저장할 수 없습니다.' : '아직 저장하지 않았습니다. 확인한 뒤 구매 수량을 저장해 주세요.'}
                   {prefillNote.skipped.length > 0 && (
                     <> 직접 정해야 하는 메뉴: {prefillNote.skipped.map(({ item, why }) =>
                       `${item.menuName}${optionLabel(item) ? ` (${optionLabel(item)})` : ''} — ${why === 'SPLIT' ? `${ITEM_CLASS_LABEL[classifyItem(item)]}분을 참여자별로 나눠 주세요` : '영수증 수량 확인 불가'}`).join(', ')}</>
@@ -518,8 +517,8 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
                 </Callout>
               )}
               {editing && prefillDropped && (
-                <Callout tone="warn" icon="receipt" title="영수증으로 채운 값을 지웠어요">
-                  영수증이 바뀌었거나 분석 결과가 달라져 이전 분석으로 채운 저장 전 수량을 지웠어요. 직접 고친 값은 남겨 뒀어요. 다시 채우거나 직접 입력해 주세요.
+                <Callout tone="warn" icon="receipt" title="영수증으로 채운 값을 지웠습니다">
+                  영수증이 바뀌었거나 분석 결과가 달라져 이전 분석으로 채운 저장 전 수량을 지웠습니다. 직접 고친 값은 남겨 뒀습니다. 다시 채우거나 직접 입력해 주세요.
                 </Callout>
               )}
               {errorFor('apply') != null && <Callout tone="danger" icon="alert">{errorMessage(errorFor('apply'))}</Callout>}
@@ -598,8 +597,8 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
               title={<StepTitle n={3}>참여자별 요청 금액</StepTitle>}
               description={editing
                 ? paymentRequired
-                  ? '실제로 산 수량 × 주문 가격으로 자동 계산해요. 할인이나 현장 가격이 다르면 직접 고칠 수 있어요.'
-                  : '실제로 산 수량 × 주문 가격으로 자동 계산해요. 할인이나 현장 가격이 다르면 직접 고칠 수 있어요. 송금은 밖에서 직접 주고받아요.'
+                  ? '실제로 산 수량 × 주문 가격으로 자동 계산합니다. 할인이나 현장 가격이 다르면 직접 고칠 수 있습니다.'
+                  : '실제로 산 수량 × 주문 가격으로 자동 계산합니다. 할인이나 현장 가격이 다르면 직접 고칠 수 있습니다. 송금은 밖에서 직접 주고받습니다.'
                 : undefined}
             >
               {paymentRequired && editing && <PaymentAmountGuide />}
@@ -610,7 +609,7 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
                       <li key={p.participationId} className={s.amountRow}>
                         <div className={s.amountWho}>
                           <b>{p.nickname}</b> <Badge tone="mine">나</Badge>
-                          <span>담당자 본인은 요청 금액이 없어요</span>
+                          <span>담당자 본인은 요청 금액이 없습니다</span>
                         </div>
                       </li>
                     );
@@ -657,32 +656,32 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
                       {editing && !p.autoZeroAmount && (
                         <p className={s.amountNote}>
                           {Number(text) > MAX_REQUESTED_AMOUNT
-                            ? `요청 금액은 ${won(MAX_REQUESTED_AMOUNT)}까지 입력할 수 있어요`
+                            ? `요청 금액은 ${won(MAX_REQUESTED_AMOUNT)}까지 입력할 수 있습니다`
                             : exceedsPaid(p, text)
-                              ? `결제 금액 ${won(p.paidAmount ?? 0)}을 넘을 수 없어요. 추가 결제는 없어요`
+                              ? `결제 금액 ${won(p.paidAmount ?? 0)}을 넘을 수 없습니다. 추가 결제는 없습니다`
                               : p.requestedAmount === null && amountDraft[p.participationId] === undefined
-                                ? `자동 계산 금액 ${won(p.referenceAmount)}이 상한을 넘어 직접 입력해야 해요`
+                                ? `자동 계산 금액 ${won(p.referenceAmount)}이 상한을 넘어 직접 입력해야 합니다`
                                 : p.amountManual || amountDraft[p.participationId] !== undefined
                                   ? `자동 계산 ${won(p.referenceAmount)} (실제로 산 수량 × 주문 가격)`
-                                  : '실제로 산 수량 × 주문 가격으로 계산했어요. 수량을 고치면 함께 바뀌어요'}
+                                  : '실제로 산 수량 × 주문 가격으로 계산했습니다. 수량을 고치면 함께 바뀝니다'}
                           {p.amountManual && amountDraft[p.participationId] === undefined && (
                             <button type="button" className={s.amountReset} disabled={locked}
-                              onClick={() => void saveAmounts([{ participationId: p.participationId, requestedAmount: null }], '자동 계산 금액으로 되돌렸어요')}>
+                              onClick={() => void saveAmounts([{ participationId: p.participationId, requestedAmount: null }], '자동 계산 금액으로 되돌렸습니다')}>
                               자동 계산으로 되돌리기
                             </button>
                           )}
                         </p>
                       )}
                       <PaidAmountNote p={p} text={text} editing={editing} />
-                      {p.autoZeroAmount && editing && <p className={s.amountNote}>모든 품목을 사지 못해 0원으로 정해졌어요. 수량을 고치면 자동으로 다시 계산돼요.</p>}
+                      {p.autoZeroAmount && editing && <p className={s.amountNote}>모든 품목을 사지 못해 0원으로 정해졌습니다. 수량을 고치면 자동으로 다시 계산됩니다.</p>}
                       {recheck && (
                         <div className={s.recheckRow}>
                           <Badge tone="recheck">재확인 필요</Badge>
-                          <span>직접 고친 금액이에요. 구매 수량이 바뀌었으니 금액을 확인해 주세요.</span>
+                          <span>직접 고친 금액입니다. 구매 수량이 바뀌었으니 금액을 확인해 주세요.</span>
                           {p.requestedAmount !== null && amountDraft[p.participationId] === undefined && (
                             <button type="button" disabled={locked}
-                              onClick={() => void saveAmounts([{ participationId: p.participationId, requestedAmount: p.requestedAmount as number }], '요청 금액을 다시 확인했어요')}>
-                              이 금액이 맞아요
+                              onClick={() => void saveAmounts([{ participationId: p.participationId, requestedAmount: p.requestedAmount as number }], '요청 금액을 다시 확인했습니다')}>
+                              이 금액이 맞습니다
                             </button>
                           )}
                         </div>
@@ -698,7 +697,7 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
                     되돌리기
                   </Button>
                   <Button disabled={locked || changedAmounts.length === 0 || amountInvalid} aria-busy={busy === 'amounts'}
-                    onClick={() => void saveAmounts(changedAmounts.map((p) => ({ participationId: p.participationId, requestedAmount: Number(amountText(p)) })), '요청 금액을 저장했어요')}>
+                    onClick={() => void saveAmounts(changedAmounts.map((p) => ({ participationId: p.participationId, requestedAmount: Number(amountText(p)) })), '요청 금액을 저장했습니다')}>
                     {busy === 'amounts' ? '저장하는 중…' : changedAmounts.length ? `요청 금액 저장 (${changedAmounts.length})` : '요청 금액 저장'}
                   </Button>
                 </div>
@@ -738,7 +737,7 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
                 <>
                   <div className={`${s.blockers} ${blockersOpen ? s.blockersOpen : ''}`}>
                     <button type="button" className={s.blockersToggle} onClick={() => setBlockersOpen((v) => !v)} aria-expanded={blockersOpen}>
-                      {blockers.length ? <><Icon name="alert" size={16} /> 확정 전에 남은 일 {blockers.length}가지</> : <><Icon name="check" size={16} /> 확정할 준비가 됐어요</>}
+                      {blockers.length ? <><Icon name="alert" size={16} /> 확정 전에 남은 일 {blockers.length}가지</> : <><Icon name="check" size={16} /> 확정할 준비가 됐습니다</>}
                       {blockers.length > 0 && <Icon name="down" size={16} className={s.chev} />}
                     </button>
                     {blockers.length > 0 && (
@@ -755,7 +754,7 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
                     )}
                   </div>
                   <ActionBar note={<button type="button" className={s.barNote} onClick={() => goto('sec-confirm')}>
-                    {blockers.length ? `확정 전에 남은 일 ${blockers.length}가지` : '확정할 준비가 됐어요'}
+                    {blockers.length ? `확정 전에 남은 일 ${blockers.length}가지` : '확정할 준비가 됐습니다'}
                     <span>합계 {won(totalAmount)}</span>
                   </button>}>
                     <Button size="lg" block disabled={!canConfirm} onClick={() => { setConfirmPath(aiPayload ? 'AI' : 'MANUAL'); openAsk('confirm'); }}>구매 확정</Button>
@@ -763,7 +762,7 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
                   <div className={s.cancelBox}>
                     <p>산 음료가 하나도 없나요?</p>
                     <Button size="sm" variant="quiet" disabled={locked || purchased} onClick={() => openAsk('cancel')}>모집 취소</Button>
-                    {purchased && <span>실제 구매가 기록되어 있어 취소할 수 없어요.</span>}
+                    {purchased && <span>실제 구매가 기록되어 있어 취소할 수 없습니다.</span>}
                   </div>
                 </>
               ) : sheet.status === 'PURCHASE_CONFIRMED' ? (
@@ -771,7 +770,7 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
                   {sheet.analysisUsage && <p className={s.usageNote}><Icon name="receipt" size={14} /> {USAGE_LABEL[sheet.analysisUsage]}</p>}
                   <Callout tone="info" icon={sheet.nothingToDeliver ? 'info' : 'pin'}>
                     {sheet.nothingToDeliver
-                      ? '다른 참여자에게 전달할 음료가 없어요. 확인했다면 진행을 마쳐 주세요.'
+                      ? '다른 참여자에게 전달할 음료가 없습니다. 확인했다면 진행을 마쳐 주세요.'
                       : `${r.pickupPlace}에서 참여자에게 음료를 전달한 뒤 픽업 완료를 눌러 주세요.`}
                   </Callout>
                   <ActionBar>
@@ -784,7 +783,7 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
                 <>
                   {sheet.analysisUsage && <p className={s.usageNote}><Icon name="receipt" size={14} /> {USAGE_LABEL[sheet.analysisUsage]}</p>}
                   <Callout tone="success" icon="check">
-                    {sheet.nothingToDeliver ? '전달할 음료 없이 진행을 마쳤어요.' : '픽업까지 모두 마쳤어요.'}
+                    {sheet.nothingToDeliver ? '전달할 음료 없이 진행을 마쳤습니다.' : '픽업까지 모두 마쳤습니다.'}
                   </Callout>
                 </>
               )}
@@ -794,7 +793,7 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
       </div>
 
       {/* 일괄 반영 덮어쓰기 확인 */}
-      <Sheet open={ask === 'overwrite' && editing} onClose={() => !locked && setAsk(null)} title="예외 결과를 덮어쓸까요?"
+      <Sheet open={ask === 'overwrite' && editing} onClose={() => !locked && setAsk(null)} title="예외 결과를 덮어쓰시겠습니까?"
         footer={<>
           {errorFor('overwrite') != null && <Callout tone="danger" icon="alert">{errorMessage(errorFor('overwrite'))}</Callout>}
           <div className={s.sheetBtns}>
@@ -803,13 +802,13 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
           </div>
         </>}>
         <p className={s.sheetText}>
-          적게 사거나 사지 못한 품목 {counts.PARTIAL + counts.NONE}개가 있어요. 모두 주문 수량대로 산 것으로 바꾸고, 금액을 입력한 참여자는 다시 확인해야 해요.
+          적게 사거나 사지 못한 품목 {counts.PARTIAL + counts.NONE}개가 있습니다. 모두 주문 수량대로 산 것으로 바꾸고, 금액을 입력한 참여자는 다시 확인해야 합니다.
         </p>
       </Sheet>
 
       {/* 구매 확정 */}
-      <Sheet open={ask === 'confirm' && editing} onClose={() => !locked && setAsk(null)} title="구매를 확정할까요?"
-        subtitle="확정 후에는 구매 결과와 요청 금액을 바꿀 수 없어요."
+      <Sheet open={ask === 'confirm' && editing} onClose={() => !locked && setAsk(null)} title="구매를 확정하시겠습니까?"
+        subtitle="확정 후에는 구매 결과와 요청 금액을 바꿀 수 없습니다."
         footer={<>
           {errorFor('confirm') != null && <Callout tone="danger" icon="alert">{confirmErrorText(errorFor('confirm'))}</Callout>}
           <Button block size="lg" disabled={!checked || !canConfirm || (usingAi && !aiPayload)} aria-busy={busy === 'confirm'} onClick={() => void confirm()}>
@@ -822,14 +821,14 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
               <input type="radio" name="confirm-path" checked={usingAi} disabled={!aiPayload} onChange={() => setConfirmPath('AI')} />
               <span>
                 <b>AI 분석 결과와 함께 확정</b>
-                <small>{aiPayload ? '검토를 마친 영수증 분석 결과를 확정 근거로 남겨요' : receipt.ai.reason}</small>
+                <small>{aiPayload ? '검토를 마친 영수증 분석 결과를 확정 근거로 남깁니다' : receipt.ai.reason}</small>
               </span>
             </label>
             <label className={`${s.path} ${!usingAi ? s.pathOn : ''}`}>
               <input type="radio" name="confirm-path" checked={!usingAi} onChange={() => setConfirmPath('MANUAL')} />
               <span>
                 <b>직접 확인해 확정</b>
-                <small>분석 결과 없이 기록한 수량과 금액으로 확정해요</small>
+                <small>분석 결과 없이 기록한 수량과 금액으로 확정합니다</small>
               </span>
             </label>
           </div>
@@ -841,15 +840,15 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
         {paymentRequired && <ConfirmRefundPreview sheet={sheet} />}
         <label className={s.check}>
           <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
-          <span>실제로 산 음료와 수량, 요청 금액을 직접 확인했어요.</span>
+          <span>실제로 산 음료와 수량, 요청 금액을 직접 확인했습니다.</span>
         </label>
         <Callout tone="muted" icon="info">
-          미리는 실제 구매나 송금을 검증하지 않아요. 참여자에게는 각자의 구매 결과와 요청 금액, 영수증 분석을 함께 확인했는지만 보여요.
+          미리는 실제 구매나 송금을 검증하지 않습니다. 참여자에게는 각자의 구매 결과와 요청 금액, 영수증 분석을 함께 확인했는지만 보입니다.
         </Callout>
       </Sheet>
 
       {/* 구매 진행 중 취소 */}
-      <Sheet open={ask === 'cancel' && editing} onClose={() => !locked && setAsk(null)} title="모집을 취소할까요?"
+      <Sheet open={ask === 'cancel' && editing} onClose={() => !locked && setAsk(null)} title="모집을 취소하시겠습니까?"
         footer={<>
           {errorFor('cancel') != null && <Callout tone="danger" icon="alert">{errorMessage(errorFor('cancel'))}</Callout>}
           <Button block size="lg" variant="danger" disabled={!checked || reasonLen === 0 || reasonLen > CANCEL_REASON_MAX || locked || purchased}
@@ -857,23 +856,23 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
             {busy === 'cancel' ? '취소하는 중…' : '모집 취소'}
           </Button>
         </>}>
-        <p className={s.sheetText}>취소한 모집은 다시 열 수 없어요. 참여자에게 취소 사유가 보이고 요청 금액은 발생하지 않아요.</p>
+        <p className={s.sheetText}>취소한 모집은 다시 열 수 없습니다. 참여자에게 취소 사유가 보이고 요청 금액은 발생하지 않습니다.</p>
         {paymentRequired && (
-          <p className={s.sheetText}>결제한 참여자에게는 남은 결제 금액 전체를 테스트 환불해요. <TestPaymentBadge /></p>
+          <p className={s.sheetText}>결제한 참여자에게는 남은 결제 금액 전체를 환불합니다.</p>
         )}
         <Field label="취소 사유" multiline rows={3} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)}
-          placeholder="예: 카페 휴무로 구매하지 못했어요"
-          hint={`필수 입력이에요. 참여자에게 그대로 보여요. ${reasonLen}/${CANCEL_REASON_MAX}`}
-          error={reasonLen > CANCEL_REASON_MAX ? `취소 사유는 ${CANCEL_REASON_MAX}자까지 쓸 수 있어요` : undefined} />
+          placeholder="예: 카페 휴무로 구매하지 못했습니다"
+          hint={`참여자에게 공개 · ${reasonLen}/${CANCEL_REASON_MAX}`}
+          error={reasonLen > CANCEL_REASON_MAX ? `취소 사유는 ${CANCEL_REASON_MAX}자까지 쓸 수 있습니다` : undefined} />
         <label className={s.check}>
           <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
-          <span>실제로 산 음료가 하나도 없어요.</span>
+          <span>실제로 산 음료가 하나도 없습니다.</span>
         </label>
       </Sheet>
 
       {/* 픽업 완료·진행 종료 */}
       <Sheet open={ask === 'complete' && sheet.status === 'PURCHASE_CONFIRMED'} onClose={() => !locked && setAsk(null)}
-        title={sheet.nothingToDeliver ? '진행을 마칠까요?' : '픽업을 완료할까요?'}
+        title={sheet.nothingToDeliver ? '진행을 마치시겠습니까?' : '픽업을 완료하시겠습니까?'}
         footer={<>
           {errorFor('complete') != null && <Callout tone="danger" icon="alert">{errorMessage(errorFor('complete'))}</Callout>}
           <Button block size="lg" disabled={locked} aria-busy={busy === 'complete'} onClick={() => void complete()}>
@@ -882,8 +881,8 @@ function PurchaseContent({ id, capture }: { id: number; capture: CaptureStore })
         </>}>
         <p className={s.sheetText}>
           {sheet.nothingToDeliver
-            ? '다른 참여자에게 전달할 음료가 없어요. 진행을 마치면 모집이 완료돼요.'
-            : '모든 참여자에게 음료를 전달했다면 완료하세요. 완료한 뒤에는 되돌릴 수 없어요.'}
+            ? '다른 참여자에게 전달할 음료가 없습니다. 진행을 마치면 모집이 완료됩니다.'
+            : '모든 참여자에게 음료를 전달했다면 완료하세요. 완료한 뒤에는 되돌릴 수 없습니다.'}
         </p>
       </Sheet>
     </>
@@ -943,7 +942,7 @@ function blockerText(blocker: ConfirmBlocker, sheet: PurchaseSheet): { id: strin
     case 'SHORTAGE_REASON_MISSING':
       return { id: blocker, text: `적게 산 이유가 비어 있는 품목 ${items.filter((i) => i.actualQuantity !== null && i.actualQuantity < i.quantity && !i.shortageReason).length}개`, target: 'sec-actual' };
     case 'NOTHING_PURCHASED':
-      return { id: blocker, text: '산 음료가 하나도 없어요. 확정 대신 모집을 취소해야 해요', target: 'sec-confirm' };
+      return { id: blocker, text: '산 음료가 하나도 없습니다. 확정 대신 모집을 취소해야 합니다', target: 'sec-confirm' };
     case 'REQUESTED_AMOUNT_MISSING':
       return { id: blocker, text: `자동 계산 금액이 ${won(MAX_REQUESTED_AMOUNT)}을 넘어 직접 입력해야 하는 참여자 ${others.filter((p) => !p.autoZeroAmount && p.requestedAmount === null).length}명`, target: 'sec-amount' };
     case 'AMOUNT_RECHECK_REQUIRED':
@@ -969,13 +968,13 @@ function confirmErrorText(error: unknown): string {
       case 'RECEIPT_EDIT_CONFLICT':
       case 'RECEIPT_REVISION_CONFLICT':
       case 'RECEIPT_ANALYSIS_NOT_EFFECTIVE':
-        return '영수증이나 분석 결과가 바뀌어 최신 결과를 다시 불러왔어요. 바뀐 내용을 확인하고 다시 체크해 주세요.';
+        return '영수증이나 분석 결과가 바뀌어 최신 결과를 다시 불러왔습니다. 바뀐 내용을 확인하고 다시 체크해 주세요.';
       case 'RECEIPT_REVIEW_REQUIRED':
-        return '검토하지 않은 분석 항목이 있어요. 분석 결과를 검토하거나 직접 확인해 확정해 주세요.';
+        return '검토하지 않은 분석 항목이 있습니다. 분석 결과를 검토하거나 직접 확인해 확정해 주세요.';
       case 'RECEIPT_ANALYSIS_IN_PROGRESS':
-        return '영수증을 다시 분석하는 중이에요. 끝난 뒤 확정하거나 직접 확인해 확정해 주세요.';
+        return '영수증을 다시 분석하는 중입니다. 끝난 뒤 확정하거나 직접 확인해 확정해 주세요.';
       case 'RECEIPT_ANALYSIS_EXPIRED':
-        return '분석 결과 보관 기간이 지났어요. 직접 확인해 확정해 주세요.';
+        return '분석 결과 보관 기간이 지났습니다. 직접 확인해 확정해 주세요.';
     }
   }
   return errorMessage(error);

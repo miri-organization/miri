@@ -183,7 +183,7 @@ export function optionLabel(item: Pick<ComparisonItem, 'optionLabels'>) {
 
 /** 영수증 줄의 표시 이름 */
 export function lineTitle(line: AnalysisLine): string {
-  if (line.source === 'SYSTEM') return '읽지 못한 부분이 있어요';
+  if (line.source === 'SYSTEM') return '읽지 못한 부분이 있습니다';
   if (line.kind === 'UNREADABLE_REGION') return '읽지 못한 영역';
   if (line.kind === 'UNASSIGNED_OPTION') return line.rawText ?? '품목을 알 수 없는 옵션';
   return line.normalizedMenuName ?? line.rawItemName ?? line.rawText ?? '이름을 읽지 못한 품목';
@@ -200,17 +200,17 @@ export const ISSUE_LABEL: Record<ExtractedIssue, string> = {
 };
 
 export const FAILURE_TEXT: Record<AnalysisFailureCode, string> = {
-  TIMEOUT: '분석이 제시간에 끝나지 않았어요.',
-  PROVIDER_UNAVAILABLE: '분석 서비스에 연결하지 못했어요.',
-  PROVIDER_REFUSED: '이 이미지는 분석하지 못했어요.',
-  INVALID_RESPONSE: '분석 결과를 확인하지 못했어요.',
-  IMAGE_UNREADABLE: '영수증 글자를 읽지 못했어요. 사진이 흐리거나 기울어졌을 수 있어요.',
-  IMAGE_UNAVAILABLE: '저장된 영수증 이미지를 열지 못했어요.',
-  WORKER_LOST: '분석이 제시간에 끝나지 않았어요.',
+  TIMEOUT: '분석이 제시간에 끝나지 않았습니다.',
+  PROVIDER_UNAVAILABLE: '분석 서비스에 연결하지 못했습니다.',
+  PROVIDER_REFUSED: '이 이미지는 분석하지 못했습니다.',
+  INVALID_RESPONSE: '분석 결과를 확인하지 못했습니다.',
+  IMAGE_UNREADABLE: '영수증 글자를 읽지 못했습니다. 사진이 흐리거나 기울어졌을 수 있습니다.',
+  IMAGE_UNAVAILABLE: '저장된 영수증 이미지를 열지 못했습니다.',
+  WORKER_LOST: '분석이 제시간에 끝나지 않았습니다.',
 };
 
 export const INVALIDATION_TEXT: Record<AnalysisInvalidationCode, string> = {
-  REPLACED: '영수증을 바꿔 이전 분석은 쓰지 않아요.',
-  PURCHASE_ENDED: '구매가 끝나 분석을 멈췄어요.',
-  IMAGE_EXPIRED: '이미지 보관 기간이 지나 분석을 멈췄어요.',
+  REPLACED: '영수증을 바꿔 이전 분석은 쓰지 않습니다.',
+  PURCHASE_ENDED: '구매가 끝나 분석을 멈췄습니다.',
+  IMAGE_EXPIRED: '이미지 보관 기간이 지나 분석을 멈췄습니다.',
 };

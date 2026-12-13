@@ -83,15 +83,15 @@ export function OrderSheet({
 
   return (
     <Sheet open={open} onClose={() => { if (!inFlight.current) onClose(); }} title={original ? '내 주문 수정' : '주문 담기'}
-      subtitle={`${cafe.name} 메뉴를 골라 주세요.`}
+      subtitle={cafe.name}
       footer={
         <div className={s.footer}>
           <CapacityMeter ordered={others} max={maxQuantity} adding={evaluation.quantity}
-            lead={<span className={left < 0 ? s.over : s.leftText}>{left < 0 ? `정원보다 ${-left}잔 많아요` : `담으면 ${left}잔 남아요`}</span>} />
+            lead={<span className={left < 0 ? s.over : s.leftText}>{left < 0 ? `정원보다 ${-left}잔 많습니다` : `담으면 ${left}잔 남습니다`}</span>} />
           <div className={s.footCap}><span>예상 금액</span><strong>{evaluation.valid ? won(evaluation.amount) : '—'}</strong></div>
-          {orderChanged && <Callout tone="warn" icon="alert">다른 곳에서 내 주문을 바꿨어요. 시트를 닫고 최신 주문을 다시 열어 주세요.</Callout>}
+          {orderChanged && <Callout tone="warn" icon="alert">다른 곳에서 내 주문을 바꿨습니다. 시트를 닫고 최신 주문을 다시 열어 주세요.</Callout>}
           {Boolean(error) && !(pointsShort && isInsufficientPoints(error)) && (
-            <Callout tone="danger" icon="alert" title="주문을 저장하지 못했어요">
+            <Callout tone="danger" icon="alert" title="주문을 저장하지 못했습니다">
               {isInsufficientPoints(error) ? INSUFFICIENT_POINTS_MESSAGE : errorMessage(error)}
             </Callout>
           )}
@@ -102,12 +102,12 @@ export function OrderSheet({
           </Button>
         </div>
       }>
-      <p className={s.capNote}><Icon name="info" size={16} /><span>전체 정원 {maxQuantity}잔 중 다른 참여자가 {others}잔을 담았어요. 내 주문은 최대 <b>{allowed}잔</b>까지 담을 수 있어요.</span></p>
+      <p className={s.capNote}><Icon name="info" size={16} /><span>전체 정원 {maxQuantity}잔 중 다른 참여자가 {others}잔을 담았습니다. 내 주문은 최대 <b>{allowed}잔</b>까지 담을 수 있습니다.</span></p>
       {points && <div className={s.pointNotice}><OrderPointNotice guide={points} /></div>}
-      {!cafe.active && <Callout tone="warn" title="카페의 판매가 중단됐어요">기존 조합의 수량을 유지하거나 줄일 수 있어요.</Callout>}
-      {catalog.loading && <p role="status">메뉴를 불러오고 있어요.</p>}
-      {Boolean(catalog.error) && <Callout tone="warn" title="메뉴 목록을 불러오지 못했어요" action={<Button size="sm" onClick={catalog.reload}>목록 다시 조회</Button>}>{errorMessage(catalog.error)}</Callout>}
-      {catalog.data && !catalog.error && menus.length === 0 && <p>판매 중인 메뉴가 없어요.</p>}
+      {!cafe.active && <Callout tone="warn" title="카페의 판매가 중단됐습니다">기존 조합의 수량을 유지하거나 줄일 수 있습니다.</Callout>}
+      {catalog.loading && <p role="status">메뉴를 불러오는 중</p>}
+      {Boolean(catalog.error) && <Callout tone="warn" title="메뉴 목록을 불러오지 못했습니다" action={<Button size="sm" onClick={catalog.reload}>목록 다시 조회</Button>}>{errorMessage(catalog.error)}</Callout>}
+      {catalog.data && !catalog.error && menus.length === 0 && <p>판매 중인 메뉴가 없습니다.</p>}
       <fieldset className={s.editor} disabled={busy || blocked || orderChanged} aria-label="주문 품목">
         <ol className={s.items}>
           {items.map((item, index) => {
@@ -137,8 +137,8 @@ export function OrderSheet({
             );
           })}
         </ol>
-        {evaluation.hasDuplicates && <p className={s.note}>같은 메뉴와 옵션 조합은 한 품목으로 합쳐 저장해요.</p>}
-        {withdrawing && <p className={s.note}>품목을 모두 지웠어요. 주문을 없애려면 철회해 주세요.</p>}
+        {evaluation.hasDuplicates && <p className={s.note}>같은 메뉴와 옵션 조합은 한 품목으로 합쳐 저장합니다.</p>}
+        {withdrawing && <p className={s.note}>품목을 모두 지웠습니다. 주문을 없애려면 철회해 주세요.</p>}
         <button type="button" className={s.add} onClick={() => {
           const line = newLine(nextKey.current++);
           setItems((list) => [...list, line]);
@@ -213,7 +213,7 @@ function MenuCombobox({ item, menus, disabled, onType, onChoose }: {
         {/* 스크롤바·여백을 누를 때 포커스가 시트(tabIndex=-1)로 옮겨 가 목록이 닫히지 않게 입력 칸에 포커스를 유지한다. */}
         {open && <ul ref={listRef} id={`${id}-list`} className={s.menuDropdown} role="listbox" aria-label="카페 메뉴 목록"
           onMouseDown={(e) => e.preventDefault()}>
-          {filtered.length === 0 && <li className={s.note} role="presentation">검색 결과가 없어요.</li>}
+          {filtered.length === 0 && <li className={s.note} role="presentation">검색 결과가 없습니다.</li>}
           {filtered.map((menu, index) => (
             <li key={menu.menuId} role="presentation">
               <button id={`${id}-${index}`} type="button" role="option" tabIndex={-1} data-menu-id={menu.menuId}
@@ -262,10 +262,10 @@ function LineOptions({ item, menuId, cafeId, cafeActive, saved, original, catalo
 
   if (!item.menu) {
     if (!cafeActive || error instanceof ApiError && error.code === 'MENU_NOT_FOUND') {
-      return <p className={s.note}>판매 중단된 메뉴예요.{saved && ` 기존 옵션 ${saved.options.map((o) => o.optionName).join(', ') || '없음'} · 유지 또는 수량 감소 가능`}</p>;
+      return <p className={s.note}>판매 중단된 메뉴입니다.{saved && ` 기존 옵션 ${saved.options.map((o) => o.optionName).join(', ') || '없음'} · 유지 또는 수량 감소 가능`}</p>;
     }
-    if (error) return <p className={s.note}>옵션을 확인하지 못했어요. <Button size="sm" variant="secondary" onClick={() => setVersion((v) => v + 1)}>옵션 다시 조회</Button></p>;
-    return <p className={s.note} role="status">옵션을 불러오고 있어요.</p>;
+    if (error) return <p className={s.note}>옵션을 확인하지 못했습니다. <Button size="sm" variant="secondary" onClick={() => setVersion((v) => v + 1)}>옵션 다시 조회</Button></p>;
+    return <p className={s.note} role="status">옵션을 불러오는 중</p>;
   }
 
   const liveOptions = new Set(item.menu.optionGroups.flatMap((g) => g.options.map((o) => o.optionId)));
@@ -279,7 +279,7 @@ function LineOptions({ item, menuId, cafeId, cafeActive, saved, original, catalo
 
   return (
     <div className={s.options}>
-      {item.menu.optionGroups.length === 0 && retired.length === 0 && <p className={s.note}>옵션이 없는 메뉴예요.</p>}
+      {item.menu.optionGroups.length === 0 && retired.length === 0 && <p className={s.note}>옵션이 없는 메뉴입니다.</p>}
       {item.menu.optionGroups.map((group) => {
         const selected = group.options.filter((option) => item.optionIds.includes(option.optionId)).length;
         return <fieldset className={s.optionGroup} key={group.groupId}>
@@ -302,7 +302,7 @@ function LineOptions({ item, menuId, cafeId, cafeActive, saved, original, catalo
           <Button size="sm" variant="ghost" onClick={() => update((line) => ({ ...line, optionIds: line.optionIds.filter((option) => option !== id) }))}>옵션 제거</Button>
         </div>
       ))}
-      {saved && <p className={s.note}>기존 주문의 한 잔 가격 {won(saved.unitPrice)}이 유지돼요.</p>}
+      {saved && <p className={s.note}>기존 주문의 한 잔 가격 {won(saved.unitPrice)}이 유지됩니다.</p>}
     </div>
   );
 }

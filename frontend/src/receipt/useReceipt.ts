@@ -374,13 +374,13 @@ export function useReceipt({ id, enabled, onStale, onConflict }: {
 
   /** AI 활용 확정에 보낼 값과, 지금 고를 수 없으면 그 이유 */
   const ai = useMemo((): { payload: AiAssistedConfirm | null; reason: string | null; remaining: number } => {
-    if (!receipt?.image) return { payload: null, reason: '등록한 영수증이 없어요', remaining: 0 };
-    if (active) return { payload: null, reason: '영수증 분석이 진행 중이에요', remaining: 0 };
-    if (!receipt.effectiveAnalysisId) return { payload: null, reason: '사용할 수 있는 분석 결과가 없어요', remaining: 0 };
-    if (!analysis?.result || !analysis.effective) return { payload: null, reason: '분석 결과를 불러오고 있어요', remaining: 0 };
-    if (!receipt.analysisEditable) return { payload: null, reason: '지금은 분석 결과를 쓸 수 없어요', remaining: 0 };
+    if (!receipt?.image) return { payload: null, reason: '등록한 영수증이 없습니다', remaining: 0 };
+    if (active) return { payload: null, reason: '영수증 분석이 진행 중입니다', remaining: 0 };
+    if (!receipt.effectiveAnalysisId) return { payload: null, reason: '사용할 수 있는 분석 결과가 없습니다', remaining: 0 };
+    if (!analysis?.result || !analysis.effective) return { payload: null, reason: '분석 결과를 불러오는 중', remaining: 0 };
+    if (!receipt.analysisEditable) return { payload: null, reason: '지금은 분석 결과를 쓸 수 없습니다', remaining: 0 };
     const { remaining } = reviewTally(analysis.result.current);
-    if (remaining > 0) return { payload: null, reason: `검토할 항목 ${remaining}개가 남았어요`, remaining };
+    if (remaining > 0) return { payload: null, reason: `검토할 항목 ${remaining}개가 남았습니다`, remaining };
     return {
       payload: {
         receiptRevision: analysis.receiptRevision,

@@ -28,15 +28,14 @@ export function MyContributionPoints({ query }: { query: QueryState<Contribution
           </dl>
         ) : error ? (
           <div className={f.inlineAction}>
-            <span>기여 포인트를 불러오지 못했어요. {errorMessage(error)}</span>
+            <span>기여 포인트를 불러오지 못했습니다. {errorMessage(error)}</span>
             <Button size="sm" variant="secondary" onClick={reload} disabled={loading}>다시 시도</Button>
           </div>
         ) : (
-          <p className={f.pending} role="status">기여 포인트를 불러오고 있어요.</p>
+          <p className={f.pending} role="status">기여 포인트를 불러오는 중</p>
         )}
         <p className={f.help}>
-          사전 결제 모집에 처음 주문하면 {POINTS_PER_ORDER}P가 예약되고, 음료를 받았다고 확인하면 담당자에게 {POINTS_PER_ORDER}P가 적립돼요.
-          주문을 철회하거나 구매되지 않으면, 또는 예약 {RESERVATION_DAYS}일 뒤에는 돌아와요. 현금·상품으로 바꾸거나 다른 사람에게 줄 수 없어요.
+          주문 시 {POINTS_PER_ORDER}P 예약, 수령 확인 시 담당자에게 적립. 현금·상품으로 바꿀 수 없습니다.
         </p>
       </div>
     </section>
@@ -61,18 +60,18 @@ export function orderPointGuide(enabled: boolean, query: QueryState<Contribution
 
 /** 주문 시트(새 주문)의 1P 예약 안내 */
 export function OrderPointNotice({ guide }: { guide: OrderPointGuide }) {
-  if (guide.kind === 'loading') return <p className={f.pending} role="status">기여 포인트를 확인하고 있어요.</p>;
+  if (guide.kind === 'loading') return <p className={f.pending} role="status">기여 포인트를 확인하는 중</p>;
   if (guide.kind === 'error') {
     return (
-      <Callout tone="warn" icon="alert" title="기여 포인트를 확인하지 못했어요"
+      <Callout tone="warn" icon="alert" title="기여 포인트를 확인하지 못했습니다"
         action={<Button size="sm" variant="secondary" onClick={guide.reload}>포인트 다시 확인</Button>}>
-        주문을 저장하면 서버가 포인트를 다시 확인해요. {errorMessage(guide.error)}
+        주문을 저장할 때 포인트를 다시 확인합니다. {errorMessage(guide.error)}
       </Callout>
     );
   }
   if (guide.short) {
     return (
-      <Callout tone="warn" icon="lock" title={`사용 가능한 기여 포인트가 ${guide.points.availablePoints}P예요`}>
+      <Callout tone="warn" icon="lock" title={`사용 가능한 기여 포인트가 ${guide.points.availablePoints}P입니다`}>
         {INSUFFICIENT_POINTS_MESSAGE}
       </Callout>
     );
@@ -81,8 +80,8 @@ export function OrderPointNotice({ guide }: { guide: OrderPointGuide }) {
     <p className={f.pointLine}>
       <Icon name="sparkle" size={16} />
       <span>
-        이 주문을 저장하면 기여 포인트 <b>{POINTS_PER_ORDER}P</b>가 예약돼요(사용 가능 {guide.points.availablePoints}P).
-        음료를 받았다고 확인하면 담당자에게 적립되고, 철회·미구매·{RESERVATION_DAYS}일 경과 때는 돌아와요.
+        주문 시 기여 포인트 <b>{POINTS_PER_ORDER}P</b> 예약(사용 가능 {guide.points.availablePoints}P).
+        철회·미구매·{RESERVATION_DAYS}일 경과 시 돌아옵니다.
       </span>
     </p>
   );

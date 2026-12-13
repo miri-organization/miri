@@ -102,7 +102,7 @@ export function useMyPaymentActions({ id, r, payment, order, initialNotice, onSt
     setNotice(null);
     const config = tossConfig();
     if (!config.ready) {
-      setNotice({ tone: 'danger', title: '결제창을 열 수 없어요', text: tossConfigMessage(config.reason) });
+      setNotice({ tone: 'danger', title: '결제창을 열 수 없습니다', text: tossConfigMessage(config.reason) });
       return;
     }
     try {
@@ -110,7 +110,7 @@ export function useMyPaymentActions({ id, r, payment, order, initialNotice, onSt
       if (!current()) return;
       if (prepared.provider !== 'TOSS' || !prepared.testMode) {
         // 서버가 Fake 공급자로 설정돼 있으면 토스 결제창으로 승인할 수 없다. 가짜 성공을 만들지 않는다.
-        setNotice({ tone: 'danger', title: '결제창을 열 수 없어요', text: '서버의 결제 공급자가 토스 테스트 결제로 설정되지 않았어요. 관리자에게 문의해 주세요.' });
+        setNotice({ tone: 'danger', title: '결제창을 열 수 없습니다', text: '결제를 사용할 수 없습니다. 관리자에게 문의해 주세요.' });
         payment.reload();
         return;
       }
@@ -121,12 +121,12 @@ export function useMyPaymentActions({ id, r, payment, order, initialNotice, onSt
       if (!current()) return;
       if (error instanceof TossWindowError) {
         setNotice(error.kind === 'cancel'
-          ? { tone: 'info', title: '결제하지 않았어요', text: error.message }
-          : { tone: 'warn', title: '결제가 완료되지 않았어요', text: error.message });
+          ? { tone: 'info', title: '결제하지 않았습니다', text: error.message }
+          : { tone: 'warn', title: '결제가 완료되지 않았습니다', text: error.message });
         payment.reload();
         return;
       }
-      setNotice({ tone: 'danger', title: '결제를 시작하지 못했어요', text: paymentErrorMessage(error) });
+      setNotice({ tone: 'danger', title: '결제를 시작하지 못했습니다', text: paymentErrorMessage(error) });
       refreshAfterError(error);
     }
   });
@@ -140,13 +140,13 @@ export function useMyPaymentActions({ id, r, payment, order, initialNotice, onSt
         if (!current()) return;
         payment.setData(next);
         done = true;
-        if (next.state === 'REFUNDED') showToast('결제를 취소했어요. 테스트 환불이 완료됐어요.');
-        else if (next.state === 'REFUND_PENDING') showToast('결제 취소를 요청했어요. 환불을 확인하고 있어요.');
+        if (next.state === 'REFUNDED') showToast('결제 취소 완료');
+        else if (next.state === 'REFUND_PENDING') showToast('결제 취소 요청 완료 · 환불 확인 중');
         else if (!next.refundFailed) payment.reload();
         // 처리 중·취소 실패는 내 결제의 상태 안내가 서버 상태로 설명한다.
       } catch (error) {
         if (!current()) return;
-        setNotice({ tone: 'danger', title: '결제를 취소하지 못했어요', text: paymentErrorMessage(error) });
+        setNotice({ tone: 'danger', title: '결제를 취소하지 못했습니다', text: paymentErrorMessage(error) });
         refreshAfterError(error);
       }
     });
@@ -159,11 +159,11 @@ export function useMyPaymentActions({ id, r, payment, order, initialNotice, onSt
       if (!current()) return;
       payment.reload();
       onStale();
-      if (!quiet) showToast('결제 상태를 다시 확인했어요');
+      if (!quiet) showToast('결제 상태 확인 완료');
     } catch (error) {
       if (!current()) return;
       if (!quiet || !(error instanceof ApiError && error.isNetworkError)) {
-        setNotice({ tone: 'warn', title: '결제 상태를 확인하지 못했어요', text: paymentErrorMessage(error) });
+        setNotice({ tone: 'warn', title: '결제 상태를 확인하지 못했습니다', text: paymentErrorMessage(error) });
       }
       refreshAfterError(error);
     }
@@ -209,7 +209,7 @@ export function MyPaymentSection({ r, payment, order, actions }: {
   if (payment.error && !data) {
     return (
       <Section title="내 결제" tone="private">
-        <Callout tone="warn" icon="alert" title="결제 상태를 불러오지 못했어요"
+        <Callout tone="warn" icon="alert" title="결제 상태를 불러오지 못했습니다"
           action={<Button size="sm" variant="secondary" onClick={payment.reload}>결제 상태 다시 조회</Button>}>
           {paymentErrorMessage(payment.error)}
         </Callout>
@@ -219,7 +219,7 @@ export function MyPaymentSection({ r, payment, order, actions }: {
   if (!data) {
     return (
       <Section title="내 결제" tone="private">
-        <p className={s.note} role="status">결제 상태를 확인하고 있어요.</p>
+        <p className={s.note} role="status">결제 상태를 확인하는 중</p>
       </Section>
     );
   }
@@ -269,7 +269,7 @@ export function MyPaymentSection({ r, payment, order, actions }: {
         <PaymentGuide data={data} status={status} refundDue={refundDue} outOfRange={outOfRange} />
 
         {payment.error != null && (
-          <Callout tone="warn" icon="alert" title="최신 결제 상태를 확인하지 못했어요">{paymentErrorMessage(payment.error)}</Callout>
+          <Callout tone="warn" icon="alert" title="최신 결제 상태를 확인하지 못했습니다">{paymentErrorMessage(payment.error)}</Callout>
         )}
 
         <div className={s.actions}>
@@ -291,20 +291,19 @@ export function MyPaymentSection({ r, payment, order, actions }: {
         </div>
       </div>
 
-      <Sheet open={asking && before && data.state === 'PAID'} onClose={() => { if (!locked) setAsking(false); }} title="결제를 취소할까요?"
+      <Sheet open={asking && before && data.state === 'PAID'} onClose={() => { if (!locked) setAsking(false); }} title="결제를 취소하시겠습니까?"
         footer={<Button block size="lg" variant="danger" disabled={locked} aria-busy={busy === 'cancel'}
           onClick={() => void actions.cancel().then((ok) => { if (ok) setAsking(false); })}>
           {busy === 'cancel' ? '취소하는 중…' : `${won((data.amount ?? 0) - data.refundedAmount)} 결제 취소`}
         </Button>}>
         <div className={s.stack}>
-          <TestPaymentBadge />
           <p className={s.note}>
-            남은 결제 금액 전체를 테스트 환불해요. 일부만 취소할 수는 없어요. 환불이 확인돼야 주문 잠금이 풀려요.
+            남은 결제 금액 전체를 환불합니다. 일부만 취소할 수는 없습니다. 환불이 확인돼야 주문 잠금이 풀립니다.
           </p>
           <p className={s.note}>
             {status === 'OPEN'
-              ? '취소가 끝나면 마감 전까지 주문을 바꾸거나 철회할 수 있어요. 다시 결제하지 않으면 구매 대상에서 제외돼요.'
-              : '마감 후라 취소해도 주문은 바꿀 수 없고, 다시 결제하지 않으면 구매 대상에서 제외돼요.'}
+              ? '취소가 끝나면 마감 전까지 주문을 바꾸거나 철회할 수 있습니다. 다시 결제하지 않으면 구매 대상에서 제외됩니다.'
+              : '마감 후라 취소해도 주문은 바꿀 수 없고, 다시 결제하지 않으면 구매 대상에서 제외됩니다.'}
           </p>
           {notice?.tone === 'danger' && <Callout tone="danger" icon="alert" title={notice.title}>{notice.text}</Callout>}
         </div>
@@ -321,60 +320,60 @@ function PaymentGuide({ data, status, refundDue, outOfRange }: { data: MyPayment
       if (before) {
         return (
           <Callout tone="warn" icon="clock" title="구매 시작 전까지 결제해 주세요">
-            결제하지 않으면 담당자가 구매를 시작할 때 구매 대상에서 제외돼요. 마감돼도 자동으로 결제되지 않아요.
+            결제하지 않으면 담당자가 구매를 시작할 때 구매 대상에서 제외됩니다. 마감돼도 자동으로 결제되지 않습니다.
             {status === 'OPEN' && ' 결제한 뒤에는 주문을 바꿀 수 없으니 주문을 확인하고 결제해 주세요.'}
-            {outOfRange && ` 테스트 결제는 ${won(MIN_PAYMENT_AMOUNT)}~${won(MAX_PAYMENT_AMOUNT)}만 할 수 있어요.`}
+            {outOfRange && ` 결제는 ${won(MIN_PAYMENT_AMOUNT)}~${won(MAX_PAYMENT_AMOUNT)}만 할 수 있습니다.`}
           </Callout>
         );
       }
-      if (status === 'CANCELLED') return <Callout tone="muted" icon="info">결제하지 않은 모집이라 환불할 금액이 없어요.</Callout>;
-      return <Callout tone="muted" icon="lock" title="결제 미완료로 구매에서 제외됐어요">주문 이력은 남지만 구매하지 않았어요. 요청 금액은 없어요.</Callout>;
+      if (status === 'CANCELLED') return <Callout tone="muted" icon="info">결제하지 않은 모집이라 환불할 금액이 없습니다.</Callout>;
+      return <Callout tone="muted" icon="lock" title="결제 미완료로 구매에서 제외됐습니다">주문 이력은 남지만 구매하지 않았습니다. 요청 금액은 없습니다.</Callout>;
     case 'CONFIRMING':
       return (
-        <Callout tone="info" icon="clock" title="결제 승인을 확인하고 있어요">
-          결과가 확인될 때까지 주문을 바꿀 수 없어요. 결제창을 다시 열지 말고 잠시 후 상태를 다시 확인해 주세요.
+        <Callout tone="info" icon="clock" title="결제 승인을 확인하는 중">
+          결과가 확인될 때까지 주문을 바꿀 수 없습니다. 결제창을 다시 열지 말고 잠시 후 상태를 다시 확인해 주세요.
         </Callout>
       );
     case 'PAID':
       if (data.refundFailed) {
         return before
-          ? <Callout tone="danger" icon="alert" title="결제 취소가 실패했어요">결제는 그대로 유지되고 구매 대상에 포함돼요. 다시 취소를 요청할 수 있어요.</Callout>
-          : <Callout tone="danger" icon="alert" title="환불에 실패했어요">환불 처리를 확인하지 못했어요. 담당자에게 알려 주세요.</Callout>;
+          ? <Callout tone="danger" icon="alert" title="결제 취소가 실패했습니다">결제는 그대로 유지되고 구매 대상에 포함됩니다. 다시 취소를 요청할 수 있습니다.</Callout>
+          : <Callout tone="danger" icon="alert" title="환불에 실패했습니다">환불 처리를 확인하지 못했습니다. 담당자에게 알려 주세요.</Callout>;
       }
       if (before) {
         return (
-          <Callout tone="muted" icon="lock" title="결제한 주문은 바꿀 수 없어요">
-            수정하거나 철회하려면 구매 시작 전에 결제를 취소해 주세요. 구매가 시작되면 결제를 취소할 수 없어요.
+          <Callout tone="muted" icon="lock" title="결제한 주문은 바꿀 수 없습니다">
+            수정하거나 철회하려면 구매 시작 전에 결제를 취소해 주세요. 구매가 시작되면 결제를 취소할 수 없습니다.
           </Callout>
         );
       }
-      if (status === 'PURCHASING') return <Callout tone="info" icon="receipt">담당자가 구매하고 있어요. 실제 구매 금액이 결제 금액보다 적으면 확정할 때 차액을 환불해요.</Callout>;
+      if (status === 'PURCHASING') return <Callout tone="info" icon="receipt">담당자가 구매 중입니다. 실제 구매 금액이 결제 금액보다 적으면 확정할 때 차액을 환불합니다.</Callout>;
       return null;
     case 'REFUND_PENDING':
       return before ? (
-        <Callout tone="info" icon="clock" title="결제 취소를 처리하고 있어요">
-          환불이 확인될 때까지 주문 잠금이 유지돼요. 잠시 후 상태를 다시 확인해 주세요.
+        <Callout tone="info" icon="clock" title="결제 취소를 처리하는 중">
+          환불이 확인될 때까지 주문 잠금이 유지됩니다. 잠시 후 상태를 다시 확인해 주세요.
         </Callout>
       ) : (
-        <Callout tone="info" icon="clock" title="환불을 처리하고 있어요">
-          {status === 'CANCELLED' ? '모집이 취소돼 결제 금액을 환불하고 있어요.' : '구매 확정 금액과의 차액을 환불하고 있어요.'} 잠시 후 상태를 다시 확인해 주세요.
+        <Callout tone="info" icon="clock" title="환불을 처리하는 중">
+          {status === 'CANCELLED' ? '모집이 취소돼 결제 금액을 환불하는 중' : '구매 확정 금액과의 차액을 환불하는 중'} 잠시 후 상태를 다시 확인해 주세요.
         </Callout>
       );
     case 'PARTIALLY_REFUNDED':
-      if (data.refundFailed) return <Callout tone="danger" icon="alert" title="환불 일부가 실패했어요">환불 처리를 확인하지 못했어요. 담당자에게 알려 주세요.</Callout>;
-      return <Callout tone="success" icon="check" title="차액 환불이 완료됐어요">결제 금액에서 실제 구매 금액을 뺀 차액을 테스트 환불했어요.</Callout>;
+      if (data.refundFailed) return <Callout tone="danger" icon="alert" title="환불 일부가 실패했습니다">환불 처리를 확인하지 못했습니다. 담당자에게 알려 주세요.</Callout>;
+      return <Callout tone="success" icon="check" title="차액 환불이 완료됐습니다">결제 금액에서 실제 구매 금액을 뺀 차액을 환불했습니다.</Callout>;
     case 'REFUNDED':
       if (before) {
         return (
-          <Callout tone="muted" icon="check" title="결제를 취소했어요">
-            테스트 환불이 완료됐어요. {status === 'OPEN' ? '마감 전까지 주문을 바꾸거나 다시 결제할 수 있어요.' : '구매 시작 전까지 다시 결제할 수 있고, 다시 결제하지 않으면 구매 대상에서 제외돼요.'}
-            {outOfRange && ` 테스트 결제는 ${won(MIN_PAYMENT_AMOUNT)}~${won(MAX_PAYMENT_AMOUNT)}만 할 수 있어요.`}
+          <Callout tone="muted" icon="check" title="결제를 취소했습니다">
+            환불이 완료됐습니다. {status === 'OPEN' ? '마감 전까지 주문을 바꾸거나 다시 결제할 수 있습니다.' : '구매 시작 전까지 다시 결제할 수 있고, 다시 결제하지 않으면 구매 대상에서 제외됩니다.'}
+            {outOfRange && ` 결제는 ${won(MIN_PAYMENT_AMOUNT)}~${won(MAX_PAYMENT_AMOUNT)}만 할 수 있습니다.`}
           </Callout>
         );
       }
       return (
-        <Callout tone="success" icon="check" title="환불이 완료됐어요">
-          {status === 'CANCELLED' ? '모집이 취소돼 결제 금액 전체를 테스트 환불했어요.' : refundDue !== null && refundDue === data.amount ? '구매한 음료가 없어 결제 금액 전체를 테스트 환불했어요.' : '결제 금액을 테스트 환불했어요.'}
+        <Callout tone="success" icon="check" title="환불이 완료됐습니다">
+          {status === 'CANCELLED' ? '모집이 취소돼 결제 금액 전체를 환불했습니다.' : refundDue !== null && refundDue === data.amount ? '구매한 음료가 없어 결제 금액 전체를 환불했습니다.' : '결제 금액을 환불했습니다.'}
         </Callout>
       );
     default:

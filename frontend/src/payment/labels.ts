@@ -6,8 +6,8 @@
 import type { PaymentState, SettlementHoldReason, SettlementStatus } from '../api/payments';
 import type { RecruitmentStatus } from '../domain/types';
 
-export const TEST_PAYMENT_LABEL = '테스트 결제 · 실제 돈이 나가지 않아요';
-export const MOCK_SETTLEMENT_LABEL = '모의 정산 · 실제 지급 없음';
+export const TEST_PAYMENT_LABEL = '테스트 모드';
+export const MOCK_SETTLEMENT_LABEL = '모의 정산';
 
 /** 구매 시작 전(결제·결제 취소가 가능한 단계) */
 export const beforePurchase = (status: RecruitmentStatus) => status === 'OPEN' || status === 'CLOSED';

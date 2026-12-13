@@ -129,7 +129,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const prevId = memberIdOf(prev);
       const nextId = me ? me.memberId : null;
       if (prevId !== undefined && prevId !== nextId) {
-        showToast(nextId === null ? '로그인이 만료됐어요. 다시 로그인해 주세요.' : '로그인한 계정이 바뀌어 화면을 새로 고쳤어요.');
+        showToast(nextId === null ? '로그인이 만료됐습니다. 다시 로그인해 주세요.' : '로그인한 계정이 바뀌어 화면을 새로 고쳤습니다.');
       }
       if (me === null) {
         if (prev.status !== 'guest') apply({ status: 'guest' });
@@ -192,7 +192,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw new ApiError(
           0,
           'ACCOUNT_CHANGED',
-          me ? '로그인한 계정과 현재 세션의 계정이 달라요. 로그인 상태를 확인해 주세요.' : '로그인 상태를 확인하지 못했어요. 다시 로그인해 주세요.',
+          me ? '로그인한 계정과 현재 세션의 계정이 다릅니다. 로그인 상태를 확인해 주세요.' : '로그인 상태를 확인하지 못했습니다. 다시 로그인해 주세요.',
         );
       }
       lastChecked.current = Date.now();
@@ -218,7 +218,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         (error.code === 'UNAUTHENTICATED' || (isAccountChanged(error) && memberIdOf(stateRef.current) === null));
       if (!ended) {
         if (isAccountChanged(error) && memberIdOf(stateRef.current) !== expected) {
-          throw new ApiError(0, 'ACCOUNT_CHANGED', '다른 계정으로 로그인되어 있어 로그아웃하지 않았어요. 화면을 새로 고쳤어요.', null, error);
+          throw new ApiError(0, 'ACCOUNT_CHANGED', '다른 계정으로 로그인되어 있어 로그아웃하지 않았습니다. 화면을 새로 고쳤습니다.', null, error);
         }
         throw error;
       }

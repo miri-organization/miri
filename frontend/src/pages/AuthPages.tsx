@@ -29,20 +29,20 @@ function loginErrorView(error: unknown): { title: string; body: string } {
   if (error instanceof ApiError) {
     switch (error.code) {
       case 'LOGIN_FAILED':
-        return { title: '이메일 또는 비밀번호를 확인해 주세요', body: '입력한 정보와 일치하는 계정이 없어요.' };
+        return { title: '이메일 또는 비밀번호를 확인해 주세요', body: '입력한 정보와 일치하는 계정이 없습니다.' };
       case 'TOO_MANY_LOGIN_ATTEMPTS':
         return {
-          title: '로그인 시도가 너무 많아요',
+          title: '로그인 시도가 너무 많습니다',
           body:
             error.retryAfterSeconds !== null
               ? `${formatWait(error.retryAfterSeconds)} 뒤에 다시 시도해 주세요.`
               : '잠시 후 다시 시도해 주세요.',
         };
       case 'NETWORK_ERROR':
-        return { title: '서버에 연결하지 못했어요', body: '네트워크 상태를 확인하고 다시 시도해 주세요.' };
+        return { title: '서버에 연결하지 못했습니다', body: '네트워크 상태를 확인하고 다시 시도해 주세요.' };
     }
   }
-  return { title: '로그인하지 못했어요', body: errorMessage(error) };
+  return { title: '로그인하지 못했습니다', body: errorMessage(error) };
 }
 
 export function LoginPage() {
@@ -66,7 +66,7 @@ export function LoginPage() {
     setError(null);
     try {
       await login(email, password);
-      showToast('로그인했어요');
+      showToast('로그인 완료');
       // 화면 이동은 GuestOnly가 맡는다(?next= 또는 게시판).
     } catch (err) {
       setError(loginErrorView(err));
@@ -84,12 +84,11 @@ export function LoginPage() {
           <div className={s.brandRow}>
             <Brand />
           </div>
-          <h1 className={s.title}>다시 오셨네요</h1>
-          <p className={s.lead}>이메일로 로그인하고 공동 주문에 참여하세요.</p>
+          <h1 className={s.title}>로그인</h1>
 
           <form className={s.form} onSubmit={submit} noValidate>
             {signedUpEmail && !error && (
-              <Callout tone="success" icon="check" title="가입이 완료됐어요">
+              <Callout tone="success" icon="check" title="가입이 완료됐습니다">
                 가입한 이메일과 비밀번호로 로그인해 주세요.
               </Callout>
             )}
@@ -204,7 +203,7 @@ export function SignupPage() {
         setErrors({ [field]: errorMessage(err) });
       } else if (err instanceof ApiError && err.code === 'ACCESS_DENIED') {
         // 다른 탭에서 이미 로그인한 경우. 상태를 다시 확인하면 GuestOnly가 화면을 옮긴다.
-        setFormError('이미 로그인되어 있어 가입할 수 없어요.');
+        setFormError('이미 로그인되어 있어 가입할 수 없습니다.');
         retry();
       } else {
         setFormError(errorMessage(err));
@@ -224,11 +223,11 @@ export function SignupPage() {
             <Brand />
           </div>
           <h1 className={s.title}>미리 시작하기</h1>
-          <p className={s.lead}>닉네임은 모집글과 픽업 장소에서 서로를 알아보는 이름이에요. 이메일은 다른 사람에게 보이지 않아요.</p>
+          <p className={s.lead}>닉네임은 다른 사용자에게 보이고, 이메일은 공개되지 않습니다.</p>
 
           <form className={s.form} onSubmit={submit} noValidate>
             {formError && (
-              <Callout tone="danger" icon="alert" title="가입하지 못했어요">
+              <Callout tone="danger" icon="alert" title="가입하지 못했습니다">
                 {formError}
               </Callout>
             )}
@@ -241,7 +240,6 @@ export function SignupPage() {
               onChange={(e) => edit('email', setEmail)(e.target.value)}
               placeholder="name@example.com"
               error={errors.email}
-              hint="로그인할 때 사용해요"
             />
             <Field
               label="닉네임"

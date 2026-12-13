@@ -63,8 +63,8 @@ export const COMPARISON_LABEL: Record<ComparisonResult, string> = {
 };
 
 export const USAGE_LABEL: Record<AnalysisUsage, string> = {
-  USED: '영수증 분석 결과를 함께 확인해 구매 결과를 정했어요.',
-  NO_RECEIPT: '영수증 없이 담당자가 직접 확인했어요.',
-  FAILED: '영수증 분석에 실패해 담당자가 직접 확인했어요.',
-  NOT_USED: '분석 결과를 쓰지 않고 담당자가 직접 확인했어요.',
+  USED: '영수증 분석 결과를 함께 확인해 구매 결과를 정했습니다.',
+  NO_RECEIPT: '영수증 없이 담당자가 직접 확인했습니다.',
+  FAILED: '영수증 분석에 실패해 담당자가 직접 확인했습니다.',
+  NOT_USED: '분석 결과를 쓰지 않고 담당자가 직접 확인했습니다.',
 };

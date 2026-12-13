@@ -62,7 +62,7 @@ function MeView() {
     setLoggingOut(true);
     try {
       await logout();
-      showToast('로그아웃했어요');
+      showToast('로그아웃 완료');
       navigate('/');
     } catch (err) {
       // 실패를 로그아웃 성공처럼 표시하지 않는다.
@@ -93,7 +93,7 @@ function MeView() {
       const updated = await changeNickname(next);
       setSaved({ memberId: updated.memberId, from: member.nickname, to: updated.nickname });
       setEditing(false);
-      showToast('닉네임을 바꿨어요');
+      showToast('닉네임 변경 완료');
       void revalidate();
     } catch (err) {
       // 규칙 위반·중복은 입력 칸에, 그 밖의 실패(네트워크, 계정 변경)는 입력을 유지한 채 알린다.
@@ -154,7 +154,7 @@ function MeView() {
             </div>
           </form>
         )}
-        <p className={s.note}>닉네임은 모집글과 픽업 장소에서 다른 사람에게 보여요. 이메일은 나만 볼 수 있어요.</p>
+        <p className={s.note}>닉네임은 모집글과 픽업 장소에서 다른 사람에게 보입니다. 이메일은 나만 볼 수 있습니다.</p>
 
         <button type="button" className={s.row} onClick={() => navigate('/me/activity')}>
           <Icon name="activity" />

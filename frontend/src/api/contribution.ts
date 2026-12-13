@@ -39,7 +39,7 @@ export async function fetchContributionPoints(signal?: AbortSignal): Promise<Con
 
 /** 주문 저장이 포인트 부족으로 거절됐을 때의 문구 */
 export const INSUFFICIENT_POINTS_MESSAGE =
-  `기여 포인트가 부족해 이 모집에 새로 참여할 수 없어요. 예약된 포인트는 주문을 철회하거나 구매되지 않으면, 또는 예약 ${RESERVATION_DAYS}일 뒤에 돌아와요.`;
+  `기여 포인트가 부족해 이 모집에 새로 참여할 수 없습니다. 예약된 포인트는 주문을 철회하거나 구매되지 않으면, 또는 예약 ${RESERVATION_DAYS}일 뒤에 돌아옵니다.`;
 
 export function isInsufficientPoints(error: unknown): boolean {
   return error instanceof ApiError && error.code === INSUFFICIENT_POINTS;
@@ -50,5 +50,5 @@ export function isCount(value: unknown): value is number {
 }
 
 export function malformed() {
-  return new ApiError(200, 'UNEXPECTED_RESPONSE', '서버 응답을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.');
+  return new ApiError(200, 'UNEXPECTED_RESPONSE', '서버 응답을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.');
 }
