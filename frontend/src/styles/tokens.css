@@ -26,8 +26,11 @@
   --palette-coffee-700: #634330;
 
   --palette-ink-900: #30251f;
-  --palette-ink-700: #5f534a;
-  --palette-ink-500: #7a6e65;
+  /* 보조 텍스트 가독성 개선(최종 UI): 흰 바탕 기준 대비 7.4→8.8, 4.95→6.7 */
+  --palette-ink-700: #54483f;
+  --palette-ink-500: #665a51;
+  /* 비활성 요소 전용. 설명 텍스트(ink-500)보다 연하게 두어 구분한다 */
+  --palette-ink-300: #a39890;
 
   --palette-green-50: #e5f0e9;
   --palette-green-500: #548267;
@@ -68,6 +71,7 @@
   --text-primary: var(--palette-ink-900);
   --text-secondary: var(--palette-ink-700);
   --text-tertiary: var(--palette-ink-500);
+  --text-disabled: var(--palette-ink-300);
   --text-inverse: var(--palette-white);
   --text-brand: var(--palette-coffee-600);
 

@@ -87,7 +87,7 @@
   color: var(--text-primary);
 }
 .add:disabled {
-  color: var(--text-tertiary);
+  color: var(--text-disabled);
   font-weight: var(--fw-medium);
   font-size: var(--fs-15);
 }
