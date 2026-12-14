@@ -26,7 +26,7 @@
 5. 분석기 빈 없음 → `RECEIPT_ANALYSIS_BUSY`(503)
 6. 외부 분석기이고 모집의 과금 대상 외부 시도 수가 `max-external-attempts` 이상 → `RECEIPT_ANALYSIS_LIMIT_REACHED`(429)
 7. 대기 기한 안의 서비스 전체 `PENDING`이 `max-pending` 이상 → `RECEIPT_ANALYSIS_BUSY`(503)
-8. `PENDING` 저장. 분석기 종류(`EXTERNAL`/`FAKE`), 스키마 버전, 현재 `prompt-version`·`matcher-version`을 기록한다.
+8. `PENDING` 저장. 분석기 종류(`EXTERNAL`/`FAKE`), 스키마 버전, [지점별로 고정한 지시문 키](receipt-analysis-anthropic.md)와 매칭 버전을 기록한다.
 
 본문은 전용 엄격 JSON 읽기(`StrictJson`)로 읽는다. 키 중복, 알 수 없는 필드, 빠진 필드, 문자열·실수 변환, 뒤따르는 토큰을 모두 400 `INVALID_INPUT`으로 거절한다. 전역 Jackson 설정은 바꾸지 않는다.
 
@@ -67,7 +67,7 @@
 | `lease` | 60s | 실행 기한 |
 | `pending-timeout` | 5m | 대기 기한 |
 | `max-pending` | 50 | 서비스 전체 대기량 상한 |
-| `prompt-version` / `matcher-version` | receipt-v1 / matcher-v1 | 시도에 기록하고 선점 때 비교 |
+| `prompt-version` / `matcher-version` | receipt-v4 / matcher-v1 | v4는 접수 시 카페 규칙까지 고정하고 선점 시 해당 버전의 허용 키인지 확인한다. v1은 버전명 그대로 비교한다. |
 
 ## 6. 설계와 다른 점·결정 사항
 
