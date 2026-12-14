@@ -138,6 +138,37 @@ class AnthropicReceiptImageAnalyzerTests {
 		}
 	}
 
+	@ParameterizedTest
+	@CsvSource({"메가MGC커피 가천대역점, mega-mgc.md", "빽다방 성남가천대역점, paik-dabang.md",
+			"스타벅스 가천대학교점, starbucks.md", "미지원 가천대점, ''"})
+	void sendsOnlyCommonAndThePinnedCafeRules(String cafe, String file) throws IOException {
+		String directory = "receipt/analysis/prompts/receipt-v4/";
+		String expected = new ClassPathResource(directory + "common.md").getContentAsString(StandardCharsets.UTF_8).strip();
+		if (!file.isEmpty()) {
+			expected += "\n\n" + new ClassPathResource(directory + file).getContentAsString(StandardCharsets.UTF_8).strip();
+		}
+		try (var profiled = AnthropicReceiptImageAnalyzer.create(
+				settings(Duration.ofSeconds(5), API_KEY, MODEL, Effort.LOW), worker("receipt-v4"))) {
+			AnalysisOutcome outcome = profiled.analyze(input(ReceiptPrompts.forCafe("receipt-v4", cafe)));
+			assertThat(outcome).isInstanceOf(Success.class);
+			assertThat(ReceiptExtractionValidator.validate(((Success) outcome).jsonUtf8())).isInstanceOf(Valid.class);
+		}
+		assertThat(requests).hasSize(1);
+		Recorded request = requests.getFirst();
+		assertThat(request.path()).isEqualTo("/v1/messages");
+		assertThat(request.method()).isEqualTo("POST");
+		assertThat(request.body()).doesNotContain(cafe);
+		JsonNode body = MAPPER.readTree(request.body());
+		assertThat(body.get("system").stringValue()).isEqualTo(expected);
+		assertThat(body.at("/messages/0/content/0/source/data").stringValue())
+			.isEqualTo(Base64.getEncoder().encodeToString(IMAGE));
+		assertThat(body.at("/output_config/format/type").stringValue()).isEqualTo("json_schema");
+		try (InputStream schema = new ClassPathResource(AnthropicReceiptImageAnalyzer.OUTPUT_SCHEMA_RESOURCE)
+				.getInputStream()) {
+			assertThat(body.at("/output_config/format/schema")).isEqualTo(MAPPER.readTree(schema));
+		}
+	}
+
 	@Test
 	void omitsEffortWhenNotConfigured() {
 		try (AnthropicReceiptImageAnalyzer noEffort = AnthropicReceiptImageAnalyzer.create(
@@ -308,7 +339,7 @@ class AnthropicReceiptImageAnalyzerTests {
 
 	@Test
 	void unknownPromptVersionIsNotSent() {
-		for (String version : new String[] {"receipt-v9", "../secret", "Receipt-V1"}) {
+		for (String version : new String[] {"receipt-v9", "../secret", "Receipt-V1", "receipt-v4-mega"}) {
 			assertThat(analyzer.analyze(input(version))).as(version)
 				.isEqualTo(new Failure(AnalysisFailureCode.PROVIDER_UNAVAILABLE, DeliveryEvidence.NOT_SENT));
 		}
