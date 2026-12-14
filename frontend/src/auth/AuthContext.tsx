@@ -7,6 +7,11 @@
  * - 로그아웃: 로그아웃을 시작한 회원의 세션일 때만 보낸다(공통 API 계층이 토큰 소유자로 확인). 204 후 회원과 토큰을 비운다.
  * - 회원이 바뀔 때마다 인증 세대(generation)를 올린다. 이전 세대에서 시작한 요청의 응답(401, 세션 확인)은
  *   현재 상태를 바꾸지 않는다. 탭으로 돌아오면 세션을 다시 확인해 만료·계정 전환을 반영한다.
+ * - 탭 복귀 확인은 두 가지다.
+ *   - 문서가 숨었다가 다시 보일 때(visibilitychange): 숨는 순간부터 확인이 끝날 때까지 회원 화면을 가린다.
+ *   - 문서가 계속 보이는 채로 창 focus만 돌아올 때: 화면은 그동안에도 보였으므로 가리지 않고 뒤에서 확인한다
+ *     (quiet). 확인이 끝날 때까지 변경 요청과 회원별 조회는 공통 API 계층·useApiQuery가 기다리게 하고,
+ *     계정이 바뀌었으면 인증 세대를 올려 이전 계정 화면을 버린다.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { fetchMe, login as apiLogin, logout as apiLogout, type Member } from '../api/auth';
@@ -51,6 +56,11 @@ interface AuthContextValue {
   /** 마지막 세션 확인이 `maxAgeMs`보다 오래됐는지 */
   isStale: (maxAgeMs: number) => boolean;
   /**
+   * 화면을 가리지 않는 세션 확인(창 focus 복귀)이 진행 중이면 그 확인이 끝날 때 풀리는 Promise, 아니면 null.
+   * 회원별 조회는 이 확인이 끝난 뒤 현재 세션인지 다시 보고 보낸다.
+   */
+  quietCheck: () => Promise<void> | null;
+  /**
    * 화면을 마운트하는 데 쓰는 세션. 확인 중에는 같은 인증 세대의 마지막 세션을 유지한다.
    * 표시 제한은 accountContentHidden으로 처리하고 조회·변경 요청에는 session을 쓴다.
    */
@@ -78,6 +88,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   /** 세션 확인 순번. 마지막에 시작한 확인만 반영한다. */
   const seq = useRef(0);
   const activeCheck = useRef<{ controller: AbortController; foreground: boolean } | null>(null);
+  /** 화면을 가리지 않는 확인(quiet)의 완료. 끝나거나 다른 확인으로 중단되면 null로 돌아간다. */
+  const quietPending = useRef<Promise<void> | null>(null);
   const lastChecked = useRef(0);
   // 객체를 교체해 같은 회원으로 확인된 뒤에도 재확인 전에 시작한 조회를 구별한다.
   // hold: 확인 중에도 화면 상태와 스크롤을 유지할지 여부
@@ -144,7 +156,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   /** 세션을 확인한다. 회원이 바뀌었으면 true(실패·중단·지난 응답은 false) */
   const check = useCallback(
-    async (mode: 'initial' | 'background' | 'foreground', hold = false): Promise<boolean> => {
+    async (mode: 'initial' | 'background' | 'foreground' | 'quiet', hold = false): Promise<boolean> => {
       if (mode === 'background' && verificationRef.current.pending) return false;
       const id = begin();
       const controller = new AbortController();
@@ -162,7 +174,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return generation.current !== gen;
       } catch (error) {
         if (isAbortError(error) || !current()) return false;
-        // 회원 정보가 있는 화면은 확인에 실패하면 복구 안내로 전환한다.
+        // 회원 정보가 있는 화면은 확인에 실패하면 복구 안내로 전환한다(quiet도 foreground와 같다).
         if (mode !== 'background' || stateRef.current.status === 'authenticated') apply({ status: 'error' });
         return false;
       } finally {
@@ -254,6 +266,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if ((status === 'guest' || status === 'authenticated') && !activeCheck.current?.foreground) void check('foreground', hold);
   }, [check]);
 
+  /**
+   * 문서가 계속 보이던 창에 focus만 돌아왔을 때의 확인. 화면(회원 정보·시트·스크롤)을 그대로 두고 세션만 다시 읽는다.
+   * - 같은 회원이면 상태·세션 객체를 바꾸지 않는다(조회 결과와 열린 시트 유지).
+   * - 회원이 바뀌었거나 만료됐으면 apply가 인증 세대를 올려 이전 계정 화면을 버린다(foreground 확인과 같은 결과).
+   * - 진행 중인 다른 확인이 있거나, 숨김 이후 아직 가린 상태(pending)면 기존 확인 경로를 따른다.
+   */
+  const quietVerify = useCallback(() => {
+    const status = stateRef.current.status;
+    if (status !== 'guest' && status !== 'authenticated') return;
+    if (verificationRef.current.pending) {
+      verifySession(true);
+      return;
+    }
+    if (activeCheck.current) return;
+    const done = check('quiet').then(() => undefined, () => undefined);
+    // check가 시작한 확인만 기다리게 한다(다른 확인이 시작돼 중단되면 바로 풀린다).
+    const pending = done.finally(() => {
+      if (quietPending.current === pending) quietPending.current = null;
+    });
+    quietPending.current = pending;
+  }, [check, verifySession]);
+
+  const quietCheck = useCallback(() => quietPending.current, []);
+
   const isStale = useCallback((maxAgeMs: number) => Date.now() - lastChecked.current > maxAgeMs, []);
 
   // 공통 API 계층에 현재 로그인 상태와 세션 확인 결과를 연결한다.
@@ -284,6 +320,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       revalidate: () => {
         void revalidate();
       },
+      quietCheck: () => quietPending.current,
     });
     return () => setAuthHooks(null);
   }, [apply, applyServerMember, begin, check, confirmedActor, revalidate]);
@@ -304,17 +341,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setSessionPending(true, true);
       }
     };
+    // 다른 브라우저 창에서 돌아왔지만 문서는 계속 보였던 경우(나란히 두거나 일부만 겹친 창).
+    // 창이 완전히 가려지거나 최소화되면 브라우저가 문서를 hidden으로 바꾸므로 onVisibility 경로를 탄다.
+    // 그동안 화면이 보였으므로 가리지 않고 확인한다. 숨김을 거친 복귀는 onVisibility가 이미 가려 두었다.
     const onFocus = (event: FocusEvent) => {
-      if (event.target === window && event.isTrusted && document.visibilityState === 'visible') verifySession(true);
+      if (event.target === window && event.isTrusted && document.visibilityState === 'visible') quietVerify();
     };
     document.addEventListener('visibilitychange', onVisibility);
-    // 다른 브라우저 창에서 돌아온 경우에도 화면의 focus 재조회보다 먼저 세션을 확인한다.
+    // 화면의 focus 재조회(useOnVisible)보다 먼저 확인을 시작한다(capture: 같은 대상에서 먼저 호출된다).
     window.addEventListener('focus', onFocus, true);
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('focus', onFocus, true);
     };
-  }, [begin, setSessionPending, verifySession]);
+  }, [begin, quietVerify, setSessionPending, verifySession]);
 
   const memberId = memberIdOf(state);
   const authGeneration = generation.current;
@@ -341,11 +381,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       revalidate,
       verifySession: () => verifySession(false),
       isStale,
+      quietCheck,
       holdingDisplay,
       accountContentHidden,
       displaySession,
     }),
-    [state, authGeneration, session, login, logout, retry, markUnverified, revalidate, verifySession, isStale, holdingDisplay, accountContentHidden, displaySession],
+    [state, authGeneration, session, login, logout, retry, markUnverified, revalidate, verifySession, isStale, quietCheck, holdingDisplay, accountContentHidden, displaySession],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

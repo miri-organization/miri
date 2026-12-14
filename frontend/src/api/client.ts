@@ -119,6 +119,11 @@ export interface AuthHooks {
   onSessionObserved(member: Member | null, generation: number): void;
   /** 세션을 다시 확인한다(같은 회원 재시도에도 토큰이 거부됐을 때) */
   revalidate(): void;
+  /**
+   * 화면을 가리지 않는 세션 확인(창 focus 복귀)이 진행 중이면 끝날 때 풀리는 Promise.
+   * 변경 요청은 이 확인이 끝난 뒤 시작할 때의 회원·인증 세대가 그대로인지 보고 보낸다.
+   */
+  quietCheck(): Promise<void> | null;
 }
 
 let authHooks: AuthHooks | null = null;
@@ -258,6 +263,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   const bound = captureBoundRequest(method, path);
   const premise = bound?.actor ?? snapshot();
   try {
+    if (method !== 'GET' && !options.anyAccount) await afterQuietCheck(premise, bound, options.signal);
     const result = method === 'GET' ? await send<T>(path, options, {}, bound)
       : await sendMutation<T>(path, options, premise, bound);
     if (bound) requireCurrentActor(bound, options.signal);
@@ -318,6 +324,20 @@ async function tokenFor(premise: AuthSnapshot, options: RequestOptions, rejected
   // 이 탭에서 로그인·로그아웃했거나 다른 계정이 확인돼 인증 세대가 바뀌었으면 시작할 때의 전제가 무효다.
   if (snapshot().generation !== premise.generation) throw accountChanged(rejected);
   return token;
+}
+
+/**
+ * 창 focus 복귀 확인 중에 시작한 변경 요청은 확인이 끝날 때까지 보내지 않는다(인증 확인 중 변경 차단).
+ * 전제(요청을 시작한 회원·인증 세대)는 기다리기 전에 잡아 두므로, 그사이 계정이 바뀌었으면 새 계정으로 보내지 않는다.
+ * 계정 바인딩 요청은 확인이 다른 확인(탭 숨김 등)으로 넘어갔으면 그 확인 중이므로 보내지 않는다.
+ */
+async function afterQuietCheck(premise: AuthSnapshot, bound: BoundRequest | undefined, signal?: AbortSignal) {
+  const pending = authHooks?.quietCheck() ?? null;
+  if (!pending) return;
+  await pending;
+  signal?.throwIfAborted();
+  if (snapshot().generation !== premise.generation) throw accountChanged();
+  if (bound && !bound.actor.isCurrent()) throw unverifiedActor();
 }
 
 function requireCurrentActor(bound: BoundRequest, signal?: AbortSignal) {
