@@ -25,7 +25,7 @@ public enum ReceiptLayout {
 
 	// NFKC가 호환 자모 ㄴ을 ᄂ으로 바꾼다. 옵션 표지는 줄 시작에서만 인정한다.
 	private static final Pattern PREFIX = Pattern.compile("^\\h*(?:[ᄂ└↳]\\h*[▶▷►]?|[▶▷►])\\h*");
-	private static final Pattern COUNT = Pattern.compile("(?:수량\\h*[:=]?\\h*)?[1-9][0-9]{0,2}(?:개|잔)?");
+	private static final Pattern COUNT = Pattern.compile("(?:수량\\h*[:=]?\\h*)?([1-9][0-9]{0,2})(?:개|잔)?");
 	private static final Pattern MODE = Pattern.compile("^\\h*\\[(?:포장|매장)\\]");
 	private static final String TEMPERATURE = "\\(\\h*(?:ice|iced|hot)\\h*\\)";
 	private static final Pattern PAIK_ITEM = Pattern.compile("아메리카노\\h*\\(\\h*ice\\h*\\)\\h+[1-9][0-9]{0,2}");
@@ -40,13 +40,14 @@ public enum ReceiptLayout {
 	}
 
 	/** 비교용 표현만 바꾼다. 원문과 모델 옵션은 ExtractedLineV1에 남는다. */
-	record Item(String text, String quantityText, @Nullable List<String> options, boolean paikKiosk) {
+	record Item(String text, String quantityText, @Nullable List<String> options, boolean paikKiosk,
+			List<Integer> optionCounts) {
 	}
 
 	@Nullable Item read(String source, String name, @Nullable Temperature temperature, @Nullable List<String> reported,
 			CandidateIndex index) {
 		if (this == LEGACY) {
-			return new Item(source, source, reported, false);
+			return new Item(source, source, reported, false, List.of());
 		}
 		String[] rows = source.split("\\R");
 		if (rows.length == 0) {
@@ -64,6 +65,7 @@ public enum ReceiptLayout {
 			.map(option -> PREFIX.matcher(ReceiptText.normalized(option)).replaceFirst("").strip()).toList());
 		List<String> item = new ArrayList<>();
 		List<String> additions = new ArrayList<>();
+		List<Integer> optionCounts = new ArrayList<>();
 		boolean defaultPrint = false;
 		for (int i = 0; i < rows.length; i++) {
 			String row = rows[i].strip();
@@ -107,9 +109,12 @@ public enum ReceiptLayout {
 				item.add(row);
 				continue;
 			}
-			if (additions.contains(option) || (!tail.isEmpty() && !COUNT.matcher(tail).matches())) {
+			// 독립 옵션 줄의 수량은 음료 수량에 합치지 않고, 같은 조합이 모든 잔에 적용되는지 대조한다.
+			var count = COUNT.matcher(tail);
+			if (!count.matches()) {
 				return null;
 			}
+			optionCounts.add(Integer.parseInt(count.group(1)));
 			additions.add(option);
 		}
 		String quantityText = String.join("\n", item);
@@ -117,7 +122,7 @@ public enum ReceiptLayout {
 		boolean kiosk = this == PAIK && defaultPrint && PAIK_ITEM.matcher(quantityText).matches()
 				&& options.size() == additions.size()
 				&& options.stream().map(ReceiptText::comparable).toList().equals(additions);
-		return new Item(text, quantityText, options, kiosk);
+		return new Item(text, quantityText, options, kiosk, List.copyOf(optionCounts));
 	}
 
 	private boolean isDefaultPrint(String body, @Nullable Temperature temperature, List<String> options, CandidateIndex index) {

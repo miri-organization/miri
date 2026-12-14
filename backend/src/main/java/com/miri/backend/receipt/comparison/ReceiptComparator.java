@@ -281,6 +281,10 @@ public final class ReceiptComparator {
 			return unresolved(lineNo, line, index.orderedOf(menuIds));
 		}
 		List<String> options = item.options();
+		// +옵션 연속 표기와 별도 옵션 줄이 모두 모인 비교용 원문에서 출현 위치를 센다.
+		if (layout != ReceiptLayout.LEGACY && repeatedOption(otherText, printedOptions, options)) {
+			return unresolved(lineNo, line, index.orderedOf(menuIds));
+		}
 		// 원문에 인쇄된 옵션을 모델이 빠뜨렸으면 모델의 옵션 보고로 후보를 좁히지 않는다(배제도 확정도 하지 않는다).
 		boolean optionsConfirmed = options != null && index.hasOptionEvidence(menuIds, otherText, options)
 				&& reportsEvery(options, printedOptions);
@@ -309,7 +313,13 @@ public final class ReceiptComparator {
 			if (index.covered(only, tokens) && (index.isOrdered(only) || index.sellable(only))) {
 				List<Token> verified = new ArrayList<>(evidence);
 				verified.addAll(tokens);
-				return LineMatch.matched(lineNo, line, only, confirmedQuantity(line, item.quantityText(), name, verified));
+				boolean checkOptionCounts = layout != ReceiptLayout.LEGACY && !printedOptions.isEmpty();
+				Integer quantity = confirmedQuantity(line, item.quantityText(), name, verified, checkOptionCounts);
+				// 옵션은 한 잔마다 동일하게 적용된다. 같은 주문이 여러 줄에 나뉠 수 있어 줄별로 검증한 뒤 합산한다.
+				if (checkOptionCounts && (quantity == null || item.optionCounts().stream().anyMatch(count -> !count.equals(quantity)))) {
+					return unresolved(lineNo, line, index.orderedOf(menuIds));
+				}
+				return LineMatch.matched(lineNo, line, only, quantity);
 			}
 		}
 		Set<OrderCombination> candidates = new LinkedHashSet<>(universe.combinations());
@@ -326,6 +336,20 @@ public final class ReceiptComparator {
 		String raw = ReceiptText.comparable(literal);
 		String name = ReceiptText.comparable(proposed);
 		return raw.length() > name.length() && raw.contains(name);
+	}
+
+	private static boolean repeatedOption(String text, List<Token> printed, List<String> reported) {
+		if (reported != null && reported.stream().map(ReceiptText::comparable).distinct().count() != reported.size()) {
+			return true;
+		}
+		List<String> names = values(printed);
+		for (String name : names) {
+			List<String> longer = names.stream().filter(other -> other.length() > name.length() && other.contains(name)).toList();
+			if (ReceiptText.occurrences(text, name, longer) > 1) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** 원문에 독립적으로 인쇄된 카페 옵션을 모델이 모두 보고했다. */
@@ -362,7 +386,8 @@ public final class ReceiptComparator {
 	 * 메뉴명과 확인된 변형·옵션 표기만 걷어 내고 판독하며, 모델이 보고한 표기로 원문을 지우지 않는다. 메뉴명이 여러 번
 	 * 인쇄된 줄은 이 단계에 오기 전에 후보로 남는다.
 	 */
-	private static Integer confirmedQuantity(ExtractedLineV1 line, String text, String menuName, List<Token> verified) {
+	private static Integer confirmedQuantity(ExtractedLineV1 line, String text, String menuName, List<Token> verified,
+			boolean checkOptionCounts) {
 		Integer quantity = line.usableQuantity();
 		if (quantity == null) {
 			return null;
@@ -370,7 +395,7 @@ public final class ReceiptComparator {
 		List<String> excluded = new ArrayList<>();
 		excluded.add(menuName);
 		excluded.addAll(values(verified));
-		return ReceiptText.containsQuantity(text, quantity, excluded) ? quantity : null;
+		return ReceiptText.containsQuantity(text, quantity, excluded, checkOptionCounts) ? quantity : null;
 	}
 
 	private static List<ComparisonItem> compareItems(List<LineMatch> matches, CandidateIndex index) {

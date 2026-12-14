@@ -90,7 +90,7 @@ class ReceiptLayoutTests {
 	@Test
 	void serviceModeAndOptionPrefixesNeverCreateAnItemCount() {
 		for (int quantity : List.of(1, 2)) {
-			var row = item("[포장](ICE) 아메리카노\n수량: " + quantity + "\nㄴ▶ 샷 추가 수량: 1",
+			var row = item("[포장](ICE) 아메리카노\n수량: " + quantity + "\nㄴ▶ 샷 추가 수량: " + quantity,
 					NAME, "ICE", null, List.of("ㄴ▶샷 추가"), quantity);
 			row.put("rawItemName", "[포장](ICE) 아메리카노");
 			var input = input(menu(TEMP, SHOTS), order(quantity, ICE, SHOT));
@@ -165,6 +165,84 @@ class ReceiptLayoutTests {
 	}
 
 	@Test
+	void separatePaidItemsAreValidatedBeforeAggregation() {
+		var row = item("아메리카노(ICE) 1\nㄴ샷 추가 1\n└시럽 추가 1", NAME, "ICE", null, List.of("샷 추가", "시럽 추가"), 1);
+		var orders = input(COFFEE, order(2, ICE, SHOT, SYRUP));
+		var two = compare(complete(row, row), orders, PAIK);
+		assertThat(two.items().getFirst().receiptQuantity()).isEqualTo(2L);
+		assertThat(two.items().getFirst().result()).isEqualTo(MATCH);
+
+		var conflict = item("아메리카노(ICE) 1\nㄴ샷 추가 1\n└시럽 추가 2", NAME, "ICE", null, List.of("샷 추가", "시럽 추가"), 1);
+		var mixed = compare(complete(row, conflict), orders, PAIK);
+		assertThat(mixed.items().getFirst().knownQuantity()).isEqualTo(1L);
+		assertThat(mixed.items().getFirst().result()).isEqualTo(UNKNOWN);
+	}
+
+	@Test
+	void ambiguousModelOptionsAreNotDeduplicated() {
+		assertReviewRequired("아메리카노(ICE) 1\nㄴ샷 추가 1\nㄴ시럽 추가 1",
+				List.of("샷 추가", "샷추가", "시럽 추가"), 1, order(1, ICE, SHOT, SYRUP));
+	}
+
+	@Test
+	void conflictingPaidOptionCount() {
+		String raw = R15 + "\nㄴ에스프레소 1샷 추가 2";
+		assertReviewRequired(raw, List.of("각얼음", "에스프레소 1샷 추가"), 1, order(1, ICE, SHOT));
+	}
+
+	@Test
+	void contradictoryCountsSeparateOption() {
+		String raw = "아메리카노(ICE) 1\nㄴ샷 추가 수량: 2\nㄴ시럽 추가 1";
+		assertReviewRequired(raw, List.of("샷 추가", "시럽 추가"), 1, order(1, ICE, SHOT, SYRUP));
+	}
+
+	@Test
+	void duplicatePaidOptionAcrossLineStyles() {
+		String raw = "아메리카노(ICE) 1\n+샷 추가\nㄴ샷 추가 1\nㄴ시럽 추가 1";
+		assertReviewRequired(raw, List.of("샷 추가", "시럽 추가"), 1, order(1, ICE, SHOT, SYRUP));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"아메리카노(ICE) 1 +샷 추가\n└샷추가 1\nㄴ시럽 추가 1",
+			"아메리카노(ICE) +샷 추가 +시럽 추가 +샷추가 1잔",
+			"아메리카노(ICE) 1\n+샷 추가\nㄴ에스프레소 1샷 추가 1\nㄴ시럽 추가 1"})
+	void repeatedOptionNamesRequireReviewEvenWhenTheModelReportsOnlyOne(String raw) {
+		assertReviewRequired(raw, List.of("샷 추가", "시럽 추가"), 1, order(1, ICE, SHOT, SYRUP));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"아메리카노(ICE) 1잔 +샷 추가 2 +시럽 추가 1", "아메리카노(ICE) 2 +샷 추가 1개 +시럽 추가"})
+	void inlineOptionCountCannotOverrideOrHideAnItemCount(String raw) {
+		assertReviewRequired(raw, List.of("샷 추가", "시럽 추가"), 1, order(1, ICE, SHOT, SYRUP));
+	}
+
+	@Test
+	void incompleteOptionCoverageCannotBeAppliedToEveryDrink() {
+		assertReviewRequired("아메리카노(ICE) 2\nㄴ샷 추가 1개\n└시럽 추가 2", List.of("샷 추가", "시럽 추가"),
+				2, order(2, ICE, SHOT, SYRUP));
+		assertReviewRequired("아메리카노(ICE) 2\nㄴ샷 추가 1\n└시럽 추가 1", List.of("샷 추가", "시럽 추가"),
+				2, order(2, ICE, SHOT, SYRUP));
+		assertReviewRequired("아메리카노(ICE) 2\nㄴ샷 추가\n└시럽 추가 2", List.of("샷 추가", "시럽 추가"),
+				2, order(2, ICE, SHOT, SYRUP));
+	}
+
+	private static void assertReviewRequired(String raw, List<String> options, int count, OrderedItem order) {
+		var valid = complete(item(raw, NAME, "ICE", null, options, count));
+		var input = withLayout(input(COFFEE, order), PAIK);
+		var result = ReceiptComparator.compare(valid, input);
+		var line = valid.extraction().lines().getFirst();
+		var edit = new LineEdit(1, line.kind(), Source.MODEL, line, count, new LineEdit.Decision.Auto());
+		assertThat(ReceiptComparator.recompare(result.coverage(), List.of(edit), input)).isEqualTo(result);
+		assertThat(result.lines().getFirst().extracted()).isEqualTo(line);
+		assertThat(result.items()).singleElement().satisfies(compared -> {
+			assertThat(compared.result()).isEqualTo(UNKNOWN);
+			assertThat(compared.knownQuantity()).isZero();
+			assertThat(compared.receiptQuantity()).isNull();
+		});
+		assertThat(result.lines().getFirst().matchStatus()).isEqualTo(AnalysisLineResult.MatchStatus.UNRESOLVED);
+	}
+
+	@Test
 	void r10PrintedShotIsNotAFreeDefault() {
 		var raw = R15 + "\nㄴ에스프레소 1샷 추가 1";
 		var row = item(raw, NAME, "ICE", null, List.of("각얼음", "에스프레소 1샷 추가"), 1);
@@ -178,7 +256,7 @@ class ReceiptLayoutTests {
 	@ParameterizedTest
 	@ValueSource(ints = {1, 2})
 	void onlyItemCountIsUsedWithSeparateOptionCounts(int count) {
-		String raw = "아메리카노(ICED) " + count + "\nㄴ샷 추가 1\n└시럽 추가 1";
+		String raw = "아메리카노(ICED) " + count + "\nㄴ샷 추가 " + count + "\n└시럽 추가 " + count;
 		var row = item(raw, NAME, "ICE", null, List.of("샷 추가", "시럽 추가"), count);
 		row.put("rawItemName", "아메리카노(ICED)");
 		var result = compare(complete(row), input(COFFEE, order(count, ICE, SHOT, SYRUP)), PAIK);

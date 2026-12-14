@@ -260,11 +260,16 @@ final class ReceiptText {
 	 * 수량인지 여러 품목의 수량인지 알 수 없으므로 확정하지 않는다. 합산하지도 않는다.
 	 */
 	static boolean containsQuantity(String text, int quantity, List<String> excluded) {
+		return containsQuantity(text, quantity, excluded, false);
+	}
+
+	static boolean containsQuantity(String text, int quantity, List<String> excluded, boolean checkOptionCounts) {
 		String rest = evidence(text).replaceAll("(?<![\\p{L}\\p{N}])x(?=[0-9])", "×");
 		for (String part : longestFirst(excluded)) {
 			rest = Pattern.compile("\\+?" + token(part).pattern()).matcher(rest).replaceAll(GAP);
 		}
 		List<Integer> tagged = new ArrayList<>();
+		int possibleCounts = 0;
 		Matcher numbers = NUMBER.matcher(rest);
 		while (numbers.find()) {
 			String before = rest.substring(0, numbers.start());
@@ -278,10 +283,14 @@ final class ReceiptText {
 			boolean marked = QUANTITY_UNIT.matcher(after).find() || QUANTITY_PREFIX.matcher(before).find();
 			boolean multiplied = symbols.indexOf('×') >= 0 || symbols.indexOf('x') >= 0;
 			boolean labeled = head.endsWith("수량");
-			if (NON_QUANTITY_SUFFIX.matcher(after).find() || !(marked || multiplied || labeled)) {
+			if (NON_QUANTITY_SUFFIX.matcher(after).find() || NON_QUANTITY_WORD.matcher(head).find()) {
 				continue;
 			}
-			if (NON_QUANTITY_WORD.matcher(head).find()) {
+			// 옵션과 품목이 한 줄에 있으면 '1잔 +샷 추가 2'에서 단위 없는 2도 수량 후보로 남긴다.
+			if (checkOptionCounts && ++possibleCounts > 1) {
+				return false;
+			}
+			if (!(marked || multiplied || labeled)) {
 				continue;
 			}
 			if (!PLAIN_CONTEXT.matcher(symbols).matches()) {
