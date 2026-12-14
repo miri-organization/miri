@@ -313,10 +313,11 @@ public final class ReceiptComparator {
 			if (index.covered(only, tokens) && (index.isOrdered(only) || index.sellable(only))) {
 				List<Token> verified = new ArrayList<>(evidence);
 				verified.addAll(tokens);
-				boolean checkOptionCounts = layout != ReceiptLayout.LEGACY && !printedOptions.isEmpty();
-				Integer quantity = confirmedQuantity(line, item.quantityText(), name, verified, checkOptionCounts);
+				List<String> checkedOptions = layout == ReceiptLayout.LEGACY ? List.of() : values(printedOptions);
+				Integer quantity = confirmedQuantity(line, item.quantityText(), name, verified, checkedOptions);
 				// 옵션은 한 잔마다 동일하게 적용된다. 같은 주문이 여러 줄에 나뉠 수 있어 줄별로 검증한 뒤 합산한다.
-				if (checkOptionCounts && (quantity == null || item.optionCounts().stream().anyMatch(count -> !count.equals(quantity)))) {
+				if (!checkedOptions.isEmpty()
+						&& (quantity == null || item.optionCounts().stream().anyMatch(count -> !count.equals(quantity)))) {
 					return unresolved(lineNo, line, index.orderedOf(menuIds));
 				}
 				return LineMatch.matched(lineNo, line, only, quantity);
@@ -387,7 +388,7 @@ public final class ReceiptComparator {
 	 * 인쇄된 줄은 이 단계에 오기 전에 후보로 남는다.
 	 */
 	private static Integer confirmedQuantity(ExtractedLineV1 line, String text, String menuName, List<Token> verified,
-			boolean checkOptionCounts) {
+			List<String> checkedOptions) {
 		Integer quantity = line.usableQuantity();
 		if (quantity == null) {
 			return null;
@@ -395,7 +396,7 @@ public final class ReceiptComparator {
 		List<String> excluded = new ArrayList<>();
 		excluded.add(menuName);
 		excluded.addAll(values(verified));
-		return ReceiptText.containsQuantity(text, quantity, excluded, checkOptionCounts) ? quantity : null;
+		return ReceiptText.containsQuantity(text, quantity, excluded, checkedOptions) ? quantity : null;
 	}
 
 	private static List<ComparisonItem> compareItems(List<LineMatch> matches, CandidateIndex index) {

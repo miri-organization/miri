@@ -216,6 +216,41 @@ class ReceiptLayoutTests {
 		assertReviewRequired(raw, List.of("샷 추가", "시럽 추가"), 1, order(1, ICE, SHOT, SYRUP));
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = {"수량1개", "수량:1개", "수량 = 1 개", "수량\t01개", "수량: 01개", "수량：００１개",
+			"수량 0개", "수량=00", "수량:-1개", "수량− 01", "수량 +1", "×0", "x01", "0", "01", "2",
+			"수량: 1000개", "수량: 1.5개", "수량: 1,5개", "수량: ٢개", "수량: ?개", "수량:", "×?"})
+	void inlineQuantityEvidenceCannotDisappear(String count) {
+		assertReviewRequired("아메리카노(ICE) 2잔 +샷 추가 " + count + "\nㄴ시럽 추가 2",
+				List.of("샷 추가", "시럽 추가"), 2, order(2, ICE, SHOT, SYRUP));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"아메리카노(ICE) +샷 추가 수량: 2개", "아메리카노(ICE) +샷 추가 2개",
+			"아메리카노(ICE) 0잔 +샷 추가 2개", "아메리카노(ICE) 02잔 +샷 추가 2개",
+			"아메리카노(ICE) 수량2잔 +샷 추가 수량: 2개"})
+	void optionQuantityCannotStandInForAnUnconfirmedDrinkCount(String raw) {
+		assertReviewRequired(raw + "\nㄴ시럽 추가 2", List.of("샷 추가", "시럽 추가"), 2, order(2, ICE, SHOT, SYRUP));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"아메리카노(ICE) 2잔 +샷 추가 500원", "아메리카노(ICE) 2잔 +샷 추가 단가 1,000원",
+			"아메리카노(ICE) +샷 추가 2잔 품목코드 X-01", "아메리카노(ICE) 수량: 2 +샷 추가"})
+	void confirmedDrinkCountAndNonQuantityNumbersStaySeparate(String raw) {
+		var row = item(raw + "\nㄴ시럽 추가 2", NAME, "ICE", null, List.of("샷 추가", "시럽 추가"), 2);
+		var input = input(COFFEE, order(2, ICE, SHOT, SYRUP));
+		assertThat(compare(complete(row), input, PAIK).items().getFirst().result()).isEqualTo(MATCH);
+	}
+
+	@Test
+	void inlineCountValidationUsesTheRecordedMatcherVersion() {
+		var row = item("아메리카노(ICE) 2잔 +샷 추가 수량1개", NAME, "ICE", null, List.of("샷 추가"), 2);
+		var input = input(menu(TEMP, SHOTS), order(2, ICE, SHOT));
+		var legacy = ReceiptLayout.forAnalysis("matcher-v1", "receipt-v4-paik");
+		assertThat(compare(complete(row), input, legacy).items().getFirst().result()).isEqualTo(MATCH);
+		assertThat(compare(complete(row), input, PAIK).items().getFirst().result()).isEqualTo(UNKNOWN);
+	}
+
 	@Test
 	void incompleteOptionCoverageCannotBeAppliedToEveryDrink() {
 		assertReviewRequired("아메리카노(ICE) 2\nㄴ샷 추가 1개\n└시럽 추가 2", List.of("샷 추가", "시럽 추가"),

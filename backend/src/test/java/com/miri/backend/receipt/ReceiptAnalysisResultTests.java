@@ -52,6 +52,7 @@ import com.miri.backend.receipt.analysis.AnalysisOutcome;
 import com.miri.backend.receipt.analysis.DeliveryEvidence;
 import com.miri.backend.receipt.analysis.ExtractionValidationResult;
 import com.miri.backend.receipt.analysis.ReceiptExtractionValidator;
+import com.miri.backend.receipt.comparison.AnalysisLineResult;
 import com.miri.backend.receipt.comparison.ComparisonInput;
 import com.miri.backend.receipt.comparison.ComparisonItem;
 import com.miri.backend.receipt.comparison.OptionLabel;
@@ -197,6 +198,31 @@ class ReceiptAnalysisResultTests {
 		for (var json : List.of(extraction("COMPLETE", missing), extraction("COMPLETE", unknown), extraction("PARTIAL", shot))) {
 			assertThat(ReceiptComparator.compare(valid(json), input).items().getFirst().result())
 				.isEqualTo(ComparisonItem.Result.UNKNOWN);
+		}
+	}
+
+	@Test
+	void actualCatalogCountBoundary() {
+		loadRealCatalog();
+		long buyer = fixture.member("options@example.com", "optionbuyer");
+		long recruitment = data.purchasingRecruitment(buyer);
+		data.orderItem(data.participation(recruitment, buyer), 1102, "아메리카노", 2,
+				new Object[] {110003L, "온도", "ICE"}, new Object[] {110235L, "샷 추가", "샷 추가"},
+				new Object[] {110237L, "시럽 추가", "시럽 추가"});
+		var original = assemble(new Scenario(recruitment, data.receipt(recruitment)));
+		var input = new ComparisonInput(original.cafeId(), original.orderedItems(), original.catalog(), ReceiptLayout.PAIK);
+		var options = List.of("샷 추가", "시럽 추가");
+		var correct = line("아메리카노(ICE) 2\nㄴ샷 추가 2\nㄴ시럽 추가 2", "아메리카노", "ICE", options, 2);
+		var match = ReceiptComparator.compare(valid(extraction("COMPLETE", correct)), input).items().getFirst();
+		assertThat(match.result()).isEqualTo(ComparisonItem.Result.MATCH);
+		assertThat(match.knownQuantity()).isEqualTo(2L);
+
+		for (String count : List.of("수량: 1개", "수량1개", "수량: 01개", "수량: 0개")) {
+			var row = line("아메리카노(ICE) 2잔 +샷 추가 " + count + "\nㄴ시럽 추가 2", "아메리카노", "ICE", options, 2);
+			var result = ReceiptComparator.compare(valid(extraction("COMPLETE", row)), input);
+			assertThat(result.items().getFirst().result()).as(count).isEqualTo(ComparisonItem.Result.UNKNOWN);
+			assertThat(result.items().getFirst().knownQuantity()).isZero();
+			assertThat(result.lines().getFirst().matchStatus()).isEqualTo(AnalysisLineResult.MatchStatus.UNRESOLVED);
 		}
 	}
 

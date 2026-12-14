@@ -37,6 +37,13 @@ final class ReceiptText {
 	private static final Pattern NUMBER = Pattern.compile(
 			"(?<![\\p{L}\\p{N}.,])[1-9][0-9]{0,2}(?![\\p{N}]|[.,][0-9])");
 
+	// 검증 단계에서 버릴 숫자도 먼저 한 덩어리로 찾는다. 단가 1,000원 등의 문맥은 그 뒤에 판별한다.
+	private static final Pattern NUMERIC_RUN = Pattern.compile("\\p{N}+(?:[.,]\\p{N}+)*+");
+
+	private static final Pattern DRINK_UNIT = Pattern.compile("(?U)^\\s*(?:잔|컵)(?![\\p{L}\\p{N}])");
+
+	private static final Pattern QUANTITY_MARK = Pattern.compile("수량|×|x|개|잔|컵|pcs?");
+
 	private static final Pattern QUANTITY_UNIT = Pattern.compile("(?U)^\\s*(?:개|잔|컵|pcs?)(?![\\p{L}\\p{N}])");
 
 	private static final Pattern QUANTITY_PREFIX = Pattern.compile("(?U)(?:수량\\s*[:=]?|×)\\s*$");
@@ -260,17 +267,24 @@ final class ReceiptText {
 	 * 수량인지 여러 품목의 수량인지 알 수 없으므로 확정하지 않는다. 합산하지도 않는다.
 	 */
 	static boolean containsQuantity(String text, int quantity, List<String> excluded) {
-		return containsQuantity(text, quantity, excluded, false);
+		return containsQuantity(text, quantity, excluded, List.of());
 	}
 
-	static boolean containsQuantity(String text, int quantity, List<String> excluded, boolean checkOptionCounts) {
+	static boolean containsQuantity(String text, int quantity, List<String> excluded, List<String> checkedOptions) {
 		String rest = evidence(text).replaceAll("(?<![\\p{L}\\p{N}])x(?=[0-9])", "×");
+		boolean checkOptions = !checkedOptions.isEmpty();
+		int firstOption = rest.length();
 		for (String part : longestFirst(excluded)) {
-			rest = Pattern.compile("\\+?" + token(part).pattern()).matcher(rest).replaceAll(GAP);
+			Matcher label = Pattern.compile("\\+?" + token(part).pattern()).matcher(rest);
+			if (checkOptions && checkedOptions.contains(part) && label.find()) {
+				firstOption = Math.min(firstOption, label.start());
+			}
+			// 옵션보다 앞인지 뒤인지 판별할 수 있도록 비교용 문자열의 위치를 유지한다.
+			rest = checkOptions ? label.replaceAll(m -> "|".repeat(m.end() - m.start())) : label.replaceAll(GAP);
 		}
 		List<Integer> tagged = new ArrayList<>();
 		int possibleCounts = 0;
-		Matcher numbers = NUMBER.matcher(rest);
+		Matcher numbers = (checkOptions ? NUMERIC_RUN : NUMBER).matcher(rest);
 		while (numbers.find()) {
 			String before = rest.substring(0, numbers.start());
 			String after = rest.substring(numbers.end());
@@ -286,9 +300,21 @@ final class ReceiptText {
 			if (NON_QUANTITY_SUFFIX.matcher(after).find() || NON_QUANTITY_WORD.matcher(head).find()) {
 				continue;
 			}
-			// 옵션과 품목이 한 줄에 있으면 '1잔 +샷 추가 2'에서 단위 없는 2도 수량 후보로 남긴다.
-			if (checkOptionCounts && ++possibleCounts > 1) {
-				return false;
+			if (checkOptions) {
+				// 수량 후보가 하나이고 그 전체가 기존 양수 문법에 맞아야 한다. 숫자 일부만 채택하지 않는다.
+				if (++possibleCounts > 1 || !NUMBER.matcher(rest).useTransparentBounds(true)
+						.region(numbers.start(), numbers.end()).matches()) {
+					return false;
+				}
+				// 옵션 뒤 '수량: 2개'는 음료 수량이 아니다. 단위 없는 단일 정수는 기존 BARE_QUANTITY로만 검증한다.
+				if (marked && numbers.start() > firstOption && !DRINK_UNIT.matcher(after).find()) {
+					return false;
+				}
+				// 하나의 수량에 속하지 않은 '수량: ?', '×' 같은 미완성 표기도 무시하지 않는다.
+				if (QUANTITY_MARK.matcher(QUANTITY_PREFIX.matcher(before).replaceFirst("")).find()
+						|| QUANTITY_MARK.matcher(QUANTITY_UNIT.matcher(after).replaceFirst("")).find()) {
+					return false;
+				}
 			}
 			if (!(marked || multiplied || labeled)) {
 				continue;

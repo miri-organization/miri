@@ -520,7 +520,10 @@ class ReceiptAnalysisReviewTests {
 	// 구매 확정
 
 	@ParameterizedTest
-	@ValueSource(strings = {"아메리카노(ICE) 2\nㄴ1샷 1", "아메리카노(ICE) 2\n+1샷\nㄴ1샷 2"})
+	@ValueSource(strings = {"아메리카노(ICE) 2\nㄴ1샷 1", "아메리카노(ICE) 2\n+1샷\nㄴ1샷 2",
+			"아메리카노(ICE) 2잔 +1샷 수량: 1개", "아메리카노(ICE) 2잔 +1샷 수량1개",
+			"아메리카노(ICE) 2잔 +1샷 수량: 01개", "아메리카노(ICE) 2잔 +1샷 수량: 0개",
+			"아메리카노(ICE) 2잔 +1샷 수량=-1개"})
 	void paidOptionConflictBlocksConfirmationUntilReviewed(String raw) throws Exception {
 		var scenario = scenario();
 		// 단일 선택 그룹으로 만들어 옵션 불일치 외에는 주문 조합이 하나로 확정되게 한다.
