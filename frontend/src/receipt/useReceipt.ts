@@ -88,7 +88,7 @@ export function useReceipt({ id, enabled, onStale, onConflict }: {
   /** 분석 결과 충돌(구매 시트만 다시 읽는다. 부족분 설명 입력이 최신 실제 수량을 기준으로 하게) */
   onConflict?: () => void;
 }) {
-  const { session } = useAuth();
+  const { session, quietCheck } = useAuth();
   const info = useApiQuery((signal) => fetchReceipt(id, signal), [id], { session, enabled, refetchOnVisible: true });
   /**
    * 교체에 성공한 리비전. 영수증 정보가 이 리비전 이상을 보여 줄 때까지(후속 조회가 실패하거나 늦어도) 이전 리비전의
@@ -157,6 +157,9 @@ export function useReceipt({ id, enabled, onStale, onConflict }: {
       schedule();
     };
     const tick = async () => {
+      // useApiQuery를 거치지 않는 폴링도 마지막 focus 확인 뒤에만 원래 세션으로 보낸다.
+      await quietCheck();
+      if (controller.signal.aborted || !session.isCurrent()) return;
       if (document.visibilityState !== 'visible') return schedule();
       if (settling > 0) return settle();
       try {
@@ -178,7 +181,7 @@ export function useReceipt({ id, enabled, onStale, onConflict }: {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [id, activeId, session]);
+  }, [id, activeId, session, quietCheck]);
 
   const resyncSeq = resync?.seq ?? null;
   const resyncFailed = resync !== null && resync.error !== null;
@@ -188,9 +191,16 @@ export function useReceipt({ id, enabled, onStale, onConflict }: {
     const alive = () => !controller.signal.aborted && session.isCurrent();
     (async () => {
       try {
+        await quietCheck();
+        if (!alive()) return;
         const nextInfo = await fetchReceipt(id, controller.signal);
-        const nextDetail = nextInfo.effectiveAnalysisId === null ? null
-          : await fetchAnalysis(id, nextInfo.effectiveAnalysisId, controller.signal);
+        // 영수증 정보를 읽는 사이에도 focus 확인이 시작될 수 있다.
+        let nextDetail: AnalysisDetail | null = null;
+        if (nextInfo.effectiveAnalysisId !== null) {
+          await quietCheck();
+          if (!alive()) return;
+          nextDetail = await fetchAnalysis(id, nextInfo.effectiveAnalysisId, controller.signal);
+        }
         if (!alive()) return;
         setInfo.current(nextInfo);
         if (nextDetail) setDetail.current(nextDetail);
@@ -201,7 +211,7 @@ export function useReceipt({ id, enabled, onStale, onConflict }: {
       }
     })();
     return () => controller.abort();
-  }, [id, session, resyncSeq, resyncFailed]);
+  }, [id, session, quietCheck, resyncSeq, resyncFailed]);
 
   // 현재 이미지(보관 중일 때만). 조회 결과와 오류 모두 리비전에 묶어 교체 뒤에는 이전 응답을 버린다.
   // 보관 기한(`expiresAt`)이 지나거나 이미지 조회가 만료(410)로 거절되면 그 리비전은 만료로 보고 이미지와 확대 보기를 지운 뒤

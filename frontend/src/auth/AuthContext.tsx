@@ -87,7 +87,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const generation = useRef(0);
   /** 세션 확인 순번. 마지막에 시작한 확인만 반영한다. */
   const seq = useRef(0);
-  const activeCheck = useRef<{ controller: AbortController; foreground: boolean } | null>(null);
+  const activeCheck = useRef<{ controller: AbortController; foreground: boolean; repeat: boolean } | null>(null);
   /** 화면을 가리지 않는 확인(quiet)의 완료. 끝나거나 다른 확인으로 중단되면 null로 돌아간다. */
   const quietPending = useRef<Promise<void> | null>(null);
   const lastChecked = useRef(0);
@@ -160,7 +160,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (mode === 'background' && verificationRef.current.pending) return false;
       const id = begin();
       const controller = new AbortController();
-      activeCheck.current = { controller, foreground: mode === 'foreground' };
+      const active = { controller, foreground: mode === 'foreground', repeat: false };
+      activeCheck.current = active;
       if (mode === 'initial') apply({ status: 'restoring' });
       if (mode === 'foreground') setSessionPending(true, hold);
       if (mode === 'background' && stateRef.current.status === 'authenticated') setSessionPending(true, true);
@@ -168,17 +169,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // 확인 중에 다른 확인이 시작됐거나 회원이 바뀌었으면 이 응답은 이미 지난 정보다.
       const current = () => id === seq.current && gen === generation.current;
       try {
-        const me = await fetchMe(controller.signal);
-        if (!current()) return false;
-        applyServerMember(me);
-        return generation.current !== gen;
-      } catch (error) {
-        if (isAbortError(error) || !current()) return false;
-        // 회원 정보가 있는 화면은 확인에 실패하면 복구 안내로 전환한다(quiet도 foreground와 같다).
-        if (mode !== 'background' || stateRef.current.status === 'authenticated') apply({ status: 'error' });
-        return false;
+        // 한 요청 중의 여러 focus는 후속 확인 한 번으로 묶는다. 마지막 응답까지 같은 Promise와 가림 상태를 유지한다.
+        for (;;) {
+          active.repeat = false;
+          let me: Member | null;
+          try {
+            me = await fetchMe(controller.signal);
+          } catch (error) {
+            if (isAbortError(error) || !current()) return false;
+            if (active.repeat) continue;
+            if (mode !== 'background' || stateRef.current.status === 'authenticated') apply({ status: 'error' });
+            return false;
+          }
+          if (!current()) return false;
+          if (active.repeat) continue;
+          applyServerMember(me);
+          return generation.current !== gen;
+        }
       } finally {
-        if (activeCheck.current?.controller === controller) activeCheck.current = null;
+        if (activeCheck.current === active) activeCheck.current = null;
         if (id === seq.current) setSessionPending(false);
       }
     },
@@ -270,18 +279,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    * 문서가 계속 보이던 창에 focus만 돌아왔을 때의 확인. 화면(회원 정보·시트·스크롤)을 그대로 두고 세션만 다시 읽는다.
    * - 같은 회원이면 상태·세션 객체를 바꾸지 않는다(조회 결과와 열린 시트 유지).
    * - 회원이 바뀌었거나 만료됐으면 apply가 인증 세대를 올려 이전 계정 화면을 버린다(foreground 확인과 같은 결과).
-   * - 진행 중인 다른 확인이 있거나, 숨김 이후 아직 가린 상태(pending)면 기존 확인 경로를 따른다.
+   * - 이미 요청을 보낸 뒤 돌아왔다면 그 응답은 최신 상태를 보장하지 못한다. 같은 확인 안에서 다시 읽는다.
    */
   const quietVerify = useCallback(() => {
+    if (activeCheck.current) {
+      activeCheck.current.repeat = true;
+      return;
+    }
     const status = stateRef.current.status;
     if (status !== 'guest' && status !== 'authenticated') return;
     if (verificationRef.current.pending) {
       verifySession(true);
       return;
     }
-    if (activeCheck.current) return;
     const done = check('quiet').then(() => undefined, () => undefined);
-    // check가 시작한 확인만 기다리게 한다(다른 확인이 시작돼 중단되면 바로 풀린다).
+    // 후속 확인이 끝나거나 숨김 등으로 중단될 때까지 조회와 변경 요청이 함께 기다린다.
     const pending = done.finally(() => {
       if (quietPending.current === pending) quietPending.current = null;
     });
@@ -333,9 +345,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // 다른 탭에서 로그아웃·계정 전환했거나 세션이 만료됐는지 탭 복귀 때 확인한다.
   useEffect(() => {
+    let visibleTimer: number | undefined;
     const onVisibility = () => {
+      window.clearTimeout(visibleTimer);
       if (document.visibilityState === 'visible') {
-        verifySession(true);
+        // 이미 가린 탭은 복귀 직후의 focus에서 바로 확인한다. focus 없이 보이기만 해도 확인을 시작한다.
+        // 요청을 보내기 전에만 두 이벤트를 묶어, 전송 뒤의 focus는 놓치지 않는다.
+        if (verificationRef.current.pending) visibleTimer = window.setTimeout(() => verifySession(true), 50);
+        else verifySession(true);
       } else if (memberIdOf(stateRef.current) !== undefined) {
         begin();
         setSessionPending(true, true);
@@ -345,12 +362,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // 창이 완전히 가려지거나 최소화되면 브라우저가 문서를 hidden으로 바꾸므로 onVisibility 경로를 탄다.
     // 그동안 화면이 보였으므로 가리지 않고 확인한다. 숨김을 거친 복귀는 onVisibility가 이미 가려 두었다.
     const onFocus = (event: FocusEvent) => {
-      if (event.target === window && event.isTrusted && document.visibilityState === 'visible') quietVerify();
+      if (event.target !== window || !event.isTrusted || document.visibilityState !== 'visible') return;
+      window.clearTimeout(visibleTimer);
+      quietVerify();
     };
     document.addEventListener('visibilitychange', onVisibility);
     // 화면의 focus 재조회(useOnVisible)보다 먼저 확인을 시작한다(capture: 같은 대상에서 먼저 호출된다).
     window.addEventListener('focus', onFocus, true);
     return () => {
+      window.clearTimeout(visibleTimer);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('focus', onFocus, true);
     };
