@@ -13,10 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
@@ -81,12 +78,7 @@ public final class AnthropicReceiptImageAnalyzer implements ReceiptImageAnalyzer
 
 	static final String OUTPUT_SCHEMA_RESOURCE = "receipt/analysis/anthropic/receipt-extraction-v1.output-schema.json";
 
-	static final String PROMPT_RESOURCE_PATTERN = "receipt/analysis/prompts/%s.txt";
-
 	static final String USER_INSTRUCTION = "첨부한 영수증 이미지의 주문 품목 줄을 지시에 따라 추출하라.";
-
-	/** 리소스 경로에 넣어도 안전한 지시문 버전. */
-	private static final Pattern PROMPT_VERSION = Pattern.compile("[a-z0-9][a-z0-9.-]{0,31}");
 
 	private final AnthropicClient client;
 
@@ -98,9 +90,11 @@ public final class AnthropicReceiptImageAnalyzer implements ReceiptImageAnalyzer
 
 	private final JsonOutputFormat outputFormat;
 
-	private final Map<String, Optional<String>> prompts = new ConcurrentHashMap<>();
+	private final Map<String, String> prompts;
 
-	AnthropicReceiptImageAnalyzer(AnthropicClient client, String model, long maxTokens, @Nullable Effort effort) {
+	private AnthropicReceiptImageAnalyzer(AnthropicClient client, String model, long maxTokens, @Nullable Effort effort,
+			Map<String, String> prompts) {
+		this.prompts = prompts;
 		this.client = client;
 		this.model = model;
 		this.maxTokens = maxTokens;
@@ -130,22 +124,18 @@ public final class AnthropicReceiptImageAnalyzer implements ReceiptImageAnalyzer
 		if (settings.baseUrl() != null) {
 			builder.baseUrl(settings.baseUrl().toString());
 		}
-		AnthropicReceiptImageAnalyzer analyzer = new AnthropicReceiptImageAnalyzer(builder.build(),
-				settings.model().strip(), settings.maxTokens(), settings.effort());
-		if (analyzer.prompt(worker.promptVersion()).isEmpty()) {
-			analyzer.close();
-			throw new IllegalStateException("No receipt analysis prompt for the configured prompt version");
-		}
-		return analyzer;
+		Map<String, String> prompts = ReceiptPrompts.load(worker.promptVersion(), ReceiptPrompts.class.getClassLoader());
+		return new AnthropicReceiptImageAnalyzer(builder.build(), settings.model().strip(), settings.maxTokens(),
+				settings.effort(), prompts);
 	}
 
 	@Override
 	public AnalysisOutcome analyze(ReceiptImageInput input) {
-		Optional<String> prompt = prompt(input.promptVersion());
-		if (prompt.isEmpty()) {
+		String prompt = prompts.get(input.promptVersion());
+		if (prompt == null) {
 			return failure(AnalysisFailureCode.PROVIDER_UNAVAILABLE, DeliveryEvidence.NOT_SENT, null, "MissingPrompt");
 		}
-		MessageCreateParams params = request(input, prompt.get());
+		MessageCreateParams params = request(input, prompt);
 		Message message;
 		try {
 			message = client.messages().create(params);
@@ -242,27 +232,6 @@ public final class AnthropicReceiptImageAnalyzer implements ReceiptImageAnalyzer
 			return failure(AnalysisFailureCode.INVALID_RESPONSE, DeliveryEvidence.SENT, null, "ResponseSize");
 		}
 		return new Success(json, DeliveryEvidence.SENT);
-	}
-
-	Optional<String> prompt(String version) {
-		return prompts.computeIfAbsent(version, AnthropicReceiptImageAnalyzer::loadPrompt);
-	}
-
-	private static Optional<String> loadPrompt(String version) {
-		if (!PROMPT_VERSION.matcher(version).matches()) {
-			return Optional.empty();
-		}
-		ClassPathResource resource = new ClassPathResource(PROMPT_RESOURCE_PATTERN.formatted(version));
-		if (!resource.exists()) {
-			return Optional.empty();
-		}
-		try (InputStream in = resource.getInputStream()) {
-			String text = new String(in.readAllBytes(), StandardCharsets.UTF_8).strip();
-			return text.isEmpty() ? Optional.empty() : Optional.of(text);
-		}
-		catch (IOException ex) {
-			return Optional.empty();
-		}
 	}
 
 	private static JsonOutputFormat.Schema loadOutputSchema() {

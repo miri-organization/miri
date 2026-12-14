@@ -20,6 +20,8 @@ import com.miri.backend.receipt.comparison.CatalogMenu;
 import com.miri.backend.receipt.comparison.ComparisonInput;
 import com.miri.backend.receipt.comparison.OptionLabel;
 import com.miri.backend.receipt.comparison.OrderedItem;
+import com.miri.backend.receipt.comparison.ReceiptLayout;
+import com.miri.backend.receipt.domain.ReceiptAnalysis;
 import com.miri.backend.recruitment.domain.Recruitment;
 
 import jakarta.persistence.EntityManager;
@@ -49,8 +51,16 @@ public class ComparisonInputAssembler {
 	private final EntityManager entityManager;
 
 	public ComparisonInput assemble(Recruitment recruitment) {
+		return assemble(recruitment, ReceiptLayout.COMMON);
+	}
+
+	ComparisonInput assemble(Recruitment recruitment, ReceiptAnalysis analysis) {
+		return assemble(recruitment, ReceiptLayout.forAnalysis(analysis.getMatcherVersion(), analysis.getPromptVersion()));
+	}
+
+	private ComparisonInput assemble(Recruitment recruitment, ReceiptLayout layout) {
 		long cafeId = recruitment.getCafe().getId();
-		return new ComparisonInput(cafeId, orderedItems(recruitment), catalog(cafeId));
+		return new ComparisonInput(cafeId, orderedItems(recruitment), catalog(cafeId), layout);
 	}
 
 	private List<OrderedItem> orderedItems(Recruitment recruitment) {

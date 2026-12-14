@@ -35,6 +35,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -263,8 +265,8 @@ class ReceiptAnalysisWorkerTests {
 		assertThat(analyses.count()).isOne();
 		ReceiptAnalysis pending = analysis(id);
 		assertThat(pending.getAnalyzerMode()).isEqualTo(ReceiptAnalysis.AnalyzerMode.FAKE);
-		assertThat(pending.getPromptVersion()).isEqualTo("receipt-v1");
-		assertThat(pending.getMatcherVersion()).isEqualTo("matcher-v1");
+		assertThat(pending.getPromptVersion()).isEqualTo("receipt-v4-common");
+		assertThat(pending.getMatcherVersion()).isEqualTo("matcher-v3");
 
 		worker.process(scenario.recruitmentId(), id);
 
@@ -272,7 +274,7 @@ class ReceiptAnalysisWorkerTests {
 		assertThat(ANALYZER.calls).hasValue(1);
 		assertThat(ANALYZER.lastInput.imageBytes()).isEqualTo(IMAGE);
 		assertThat(ANALYZER.lastInput.mediaType()).isEqualTo("image/png");
-		assertThat(ANALYZER.lastInput.promptVersion()).isEqualTo("receipt-v1");
+		assertThat(ANALYZER.lastInput.promptVersion()).isEqualTo("receipt-v4-common");
 		// 파일 읽기와 분석기 호출 중에는 트랜잭션이 없다.
 		assertThat(ANALYZER.transactionActive).isFalse();
 		request(scenario, key, body).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SUCCEEDED"));
@@ -280,6 +282,24 @@ class ReceiptAnalysisWorkerTests {
 				.andExpect(jsonPath("$.effectiveAnalysisId").value(id))
 				.andExpect(jsonPath("$.analysisEditable").value(true))
 				.andExpect(jsonPath("$.remainingCalls").value(2));
+	}
+
+	@ParameterizedTest
+	@CsvSource({"메가MGC커피 가천대역점, receipt-v4-mega", "빽다방 성남가천대역점, receipt-v4-paik",
+			"스타벅스 가천대학교점, receipt-v4-starbucks", "가천커피, receipt-v4-common"})
+	void pinsRecruitmentCafeRulesUntilDispatch(String cafe, String expected) throws Exception {
+		ANALYZER.external = true;
+		ANALYZER.next = new AnalysisOutcome.Success(croffle(), DeliveryEvidence.SENT);
+		Scenario scenario = scenario();
+		jdbc.update("UPDATE cafe SET name = ? WHERE id = ?", cafe, OrderTestData.CAFE);
+		long id = accept(scenario);
+		assertThat(analysis(id).getPromptVersion()).isEqualTo(expected);
+
+		// 접수 뒤 표시명이 바뀌어도 선점 시점에 규칙을 다시 선택하지 않는다.
+		jdbc.update("UPDATE cafe SET name = '변경된 지점' WHERE id = ?", OrderTestData.CAFE);
+		worker.process(scenario.recruitmentId(), id);
+		assertThat(analysis(id).getStatus()).isEqualTo(Status.SUCCEEDED);
+		assertThat(ANALYZER.lastInput.promptVersion()).isEqualTo(expected);
 	}
 
 	@Test

@@ -75,7 +75,8 @@ public final class ReceiptComparator {
 		CandidateIndex index = new CandidateIndex(input);
 		List<LineMatch> matches = new ArrayList<>();
 		for (int i = 0; i < extraction.lines().size(); i++) {
-			matches.add(match(i + 1, extraction.lines().get(i), index));
+			matches.add(match(i + 1, extraction.lines().get(i), index, input.layout(),
+					extraction.coverage() == ReceiptExtractionV1.Coverage.COMPLETE));
 		}
 		if (extraction.coverage() == ReceiptExtractionV1.Coverage.PARTIAL) {
 			matches.add(LineMatch.system());
@@ -100,7 +101,8 @@ public final class ReceiptComparator {
 		CandidateIndex index = new CandidateIndex(input);
 		List<LineMatch> matches = new ArrayList<>();
 		lines.stream().sorted(Comparator.comparingInt(LineEdit::lineNo))
-			.forEach(line -> matches.add(rematch(line, index)));
+			.forEach(line -> matches.add(rematch(line, index, input.layout(),
+					coverage == ReceiptExtractionV1.Coverage.COMPLETE)));
 		List<ComparisonItem> items = compareItems(matches, index);
 		Map<OrderCombination, TargetKey> keys = new LinkedHashMap<>();
 		items.forEach(item -> keys.put(item.combination(), item.targetKey()));
@@ -108,7 +110,7 @@ public final class ReceiptComparator {
 		return new ReceiptComparison(coverage, results, items);
 	}
 
-	private static LineMatch rematch(LineEdit edit, CandidateIndex index) {
+	private static LineMatch rematch(LineEdit edit, CandidateIndex index, ReceiptLayout layout, boolean complete) {
 		int lineNo = edit.lineNo();
 		if (edit.source() == Source.SYSTEM) {
 			if (lineNo != AnalysisLineResult.SYSTEM_LINE_NO) {
@@ -118,7 +120,7 @@ public final class ReceiptComparator {
 		}
 		ExtractedLineV1 values = edit.values();
 		if (edit.source() == Source.MODEL) {
-			return match(lineNo, values, index);
+			return match(lineNo, values, index, layout, complete);
 		}
 		Integer quantity = edit.quantity();
 		return switch (edit.decision()) {
@@ -220,7 +222,8 @@ public final class ReceiptComparator {
 		};
 	}
 
-	private static LineMatch match(int lineNo, ExtractedLineV1 line, CandidateIndex index) {
+	private static LineMatch match(int lineNo, ExtractedLineV1 line, CandidateIndex index,
+			ReceiptLayout layout, boolean complete) {
 		if (line.kind() != ExtractedLineV1.Kind.ITEM) {
 			return LineMatch.unresolved(lineNo, line, CandidateScope.ALL, Set.of());
 		}
@@ -230,19 +233,24 @@ public final class ReceiptComparator {
 		}
 		Set<Long> menuIds = index.menusNamed(ReceiptText.comparable(name));
 		// 원문은 보존하고, 모든 판정은 표시된 품목코드를 걷어 낸 같은 근거 표현으로 한다.
-		String text = ReceiptText.evidence(line.rawText());
+		String source = ReceiptText.evidence(line.rawText());
 		String rawName = line.rawItemName();
 		// 원문 품목명이 더 긴 실제 메뉴명이라면 그 내부의 짧은 모델 제안보다 강한 근거다.
-		if (rawName != null && longerName(rawName, name) && ReceiptText.contains(text, rawName)) {
+		if (rawName != null && longerName(rawName, name) && ReceiptText.contains(source, rawName)) {
 			Set<Long> rawMenuIds = index.menusNamed(ReceiptText.comparable(rawName));
-			if (rawMenuIds.isEmpty()) {
+			if (rawMenuIds.isEmpty() && !layout.explains(rawName, name)) {
 				return LineMatch.unresolved(lineNo, line, CandidateScope.ALL, Set.of());
 			}
-			if (Collections.disjoint(rawMenuIds, menuIds)) {
+			if (!rawMenuIds.isEmpty() && Collections.disjoint(rawMenuIds, menuIds)) {
 				name = rawName;
 				menuIds = rawMenuIds;
 			}
 		}
+		ReceiptLayout.Item item = layout.read(source, name, line.usableTemperature(), line.usableOptions(), index);
+		if (item == null || index.hasLongerMenuName(source, name, menuIds)) {
+			return LineMatch.unresolved(lineNo, line, CandidateScope.ALL, Set.of());
+		}
+		String text = item.text();
 		// 메뉴명을 품은 옵션명(유자차 시럽) 안의 메뉴명은 품목 출현이 아니다. 세지도, 걷어 내지도 않는다.
 		List<String> enclosingOptions = index.optionNamesContaining(name);
 		int occurrences = ReceiptText.occurrences(text, name, enclosingOptions);
@@ -272,16 +280,24 @@ public final class ReceiptComparator {
 				|| line.hasIssue(Issue.SIZE_UNCLEAR)) {
 			return unresolved(lineNo, line, index.orderedOf(menuIds));
 		}
-		List<String> options = line.usableOptions();
+		List<String> options = item.options();
+		// +옵션 연속 표기와 별도 옵션 줄이 모두 모인 비교용 원문에서 출현 위치를 센다.
+		if (layout != ReceiptLayout.LEGACY && repeatedOption(otherText, printedOptions, options)) {
+			return unresolved(lineNo, line, index.orderedOf(menuIds));
+		}
 		// 원문에 인쇄된 옵션을 모델이 빠뜨렸으면 모델의 옵션 보고로 후보를 좁히지 않는다(배제도 확정도 하지 않는다).
 		boolean optionsConfirmed = options != null && index.hasOptionEvidence(menuIds, otherText, options)
 				&& reportsEvery(options, printedOptions);
-		List<Token> tokens = tokens(line, optionsConfirmed);
+		List<Token> tokens = tokens(line, optionsConfirmed ? options : null);
 		if (tokens.stream().anyMatch(token -> token.type() != Token.Type.OPTION && !observed.contains(token))
 				|| hasConflictingVariants(observed)) {
 			return unresolved(lineNo, line, index.orderedOf(menuIds));
 		}
 		Universe universe = index.universe(menuIds, tokens);
+		if (complete && item.paikKiosk() && optionsConfirmed && line.issues().isEmpty() && !unknownAddOn
+				&& line.usableQuantity() != null && !ReceiptText.hasNegation(source)) {
+			universe = index.printedSelection(menuIds, tokens, universe);
+		}
 		if (universe.combinations().isEmpty()) {
 			return unresolved(lineNo, line, index.orderedOf(menuIds));
 		}
@@ -297,7 +313,14 @@ public final class ReceiptComparator {
 			if (index.covered(only, tokens) && (index.isOrdered(only) || index.sellable(only))) {
 				List<Token> verified = new ArrayList<>(evidence);
 				verified.addAll(tokens);
-				return LineMatch.matched(lineNo, line, only, confirmedQuantity(line, text, name, verified));
+				List<String> checkedOptions = layout == ReceiptLayout.LEGACY ? List.of() : values(printedOptions);
+				Integer quantity = confirmedQuantity(line, item.quantityText(), name, verified, checkedOptions);
+				// 옵션은 한 잔마다 동일하게 적용된다. 같은 주문이 여러 줄에 나뉠 수 있어 줄별로 검증한 뒤 합산한다.
+				if (!checkedOptions.isEmpty()
+						&& (quantity == null || item.optionCounts().stream().anyMatch(count -> !count.equals(quantity)))) {
+					return unresolved(lineNo, line, index.orderedOf(menuIds));
+				}
+				return LineMatch.matched(lineNo, line, only, quantity);
 			}
 		}
 		Set<OrderCombination> candidates = new LinkedHashSet<>(universe.combinations());
@@ -316,6 +339,20 @@ public final class ReceiptComparator {
 		return raw.length() > name.length() && raw.contains(name);
 	}
 
+	private static boolean repeatedOption(String text, List<Token> printed, List<String> reported) {
+		if (reported != null && reported.stream().map(ReceiptText::comparable).distinct().count() != reported.size()) {
+			return true;
+		}
+		List<String> names = values(printed);
+		for (String name : names) {
+			List<String> longer = names.stream().filter(other -> other.length() > name.length() && other.contains(name)).toList();
+			if (ReceiptText.occurrences(text, name, longer) > 1) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/** 원문에 독립적으로 인쇄된 카페 옵션을 모델이 모두 보고했다. */
 	private static boolean reportsEvery(List<String> reported, List<Token> printedOptions) {
 		Set<String> names = new HashSet<>();
@@ -331,7 +368,7 @@ public final class ReceiptComparator {
 		return observed.stream().map(Token::type).distinct().count() != observed.size();
 	}
 
-	private static List<Token> tokens(ExtractedLineV1 line, boolean optionsConfirmed) {
+	private static List<Token> tokens(ExtractedLineV1 line, List<String> options) {
 		List<Token> tokens = new ArrayList<>();
 		if (line.usableTemperature() != null) {
 			tokens.add(Token.of(Token.Type.TEMPERATURE, line.usableTemperature().name()));
@@ -339,8 +376,8 @@ public final class ReceiptComparator {
 		if (line.usableSize() != null) {
 			tokens.add(Token.of(Token.Type.SIZE, line.usableSize()));
 		}
-		if (optionsConfirmed) {
-			line.usableOptions().forEach(option -> tokens.add(Token.of(Token.Type.OPTION, option)));
+		if (options != null) {
+			options.forEach(option -> tokens.add(Token.of(Token.Type.OPTION, option)));
 		}
 		return tokens;
 	}
@@ -350,7 +387,8 @@ public final class ReceiptComparator {
 	 * 메뉴명과 확인된 변형·옵션 표기만 걷어 내고 판독하며, 모델이 보고한 표기로 원문을 지우지 않는다. 메뉴명이 여러 번
 	 * 인쇄된 줄은 이 단계에 오기 전에 후보로 남는다.
 	 */
-	private static Integer confirmedQuantity(ExtractedLineV1 line, String text, String menuName, List<Token> verified) {
+	private static Integer confirmedQuantity(ExtractedLineV1 line, String text, String menuName, List<Token> verified,
+			List<String> checkedOptions) {
 		Integer quantity = line.usableQuantity();
 		if (quantity == null) {
 			return null;
@@ -358,7 +396,7 @@ public final class ReceiptComparator {
 		List<String> excluded = new ArrayList<>();
 		excluded.add(menuName);
 		excluded.addAll(values(verified));
-		return ReceiptText.containsQuantity(text, quantity, excluded) ? quantity : null;
+		return ReceiptText.containsQuantity(text, quantity, excluded, checkedOptions) ? quantity : null;
 	}
 
 	private static List<ComparisonItem> compareItems(List<LineMatch> matches, CandidateIndex index) {

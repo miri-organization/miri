@@ -34,6 +34,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -169,9 +171,13 @@ class ReceiptAnalysisReviewTests {
 
 	/** 실행 중 시도를 만들고 고정 추출 결과로 성공시킨다. */
 	private long succeed(Scenario scenario, byte[] json) {
+		return succeed(scenario, json, "receipt-v1", "matcher-v1");
+	}
+
+	private long succeed(Scenario scenario, byte[] json, String prompt, String matcher) {
 		UUID token = UUID.randomUUID();
 		ReceiptAnalysis analysis = ReceiptAnalysis.pending(scenario.receiptId(), 1, UUID.randomUUID(),
-				ReceiptAnalysis.AnalyzerMode.FAKE, 1, "receipt-v1", "matcher-v1", CLOCK.instant());
+				ReceiptAnalysis.AnalyzerMode.FAKE, 1, prompt, matcher, CLOCK.instant());
 		analysis.claim(token, CLOCK.instant(), CLOCK.instant().plusSeconds(60));
 		long id = analyses.save(analysis).getId();
 		recorder.complete(id, token, new AnalysisOutcome.Success(json, DeliveryEvidence.NOT_SENT));
@@ -512,6 +518,30 @@ class ReceiptAnalysisReviewTests {
 	}
 
 	// 구매 확정
+
+	@ParameterizedTest
+	@ValueSource(strings = {"아메리카노(ICE) 2\nㄴ1샷 1", "아메리카노(ICE) 2\n+1샷\nㄴ1샷 2",
+			"아메리카노(ICE) 2잔 +1샷 수량: 1개", "아메리카노(ICE) 2잔 +1샷 수량1개",
+			"아메리카노(ICE) 2잔 +1샷 수량: 01개", "아메리카노(ICE) 2잔 +1샷 수량: 0개",
+			"아메리카노(ICE) 2잔 +1샷 수량=-1개"})
+	void paidOptionConflictBlocksConfirmationUntilReviewed(String raw) throws Exception {
+		var scenario = scenario();
+		// 단일 선택 그룹으로 만들어 옵션 불일치 외에는 주문 조합이 하나로 확정되게 한다.
+		jdbc.update("UPDATE menu_option_group SET max_select = 1 WHERE id = 1001");
+		jdbc.update("INSERT INTO order_item_option (order_item_id, menu_option_id, group_name, option_name, extra_price)"
+				+ " VALUES (?, 5010, '샷 추가', '1샷', 500)", scenario.americano());
+		var json = extraction("COMPLETE", line("크로플 2", "크로플", null, List.of(), 2),
+				line(raw, "아메리카노", "ICE", List.of("1샷"), 2));
+		long id = succeed(scenario, json, "receipt-v4-paik", "matcher-v3");
+		purchasedAsOrdered(scenario);
+
+		assertThat(storedLine(id, 2).matchStatus()).isEqualTo(MatchStatus.UNRESOLVED);
+		assertThat(item(id, "아메리카노").result()).isEqualTo(Result.UNKNOWN);
+		assertThat(item(id, "크로플").result()).isEqualTo(Result.MATCH);
+		confirm(scenario, aiMode(id, 0, 0)).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("RECEIPT_REVIEW_REQUIRED"));
+		assertThat(summary(scenario)).isEqualTo(new Summary("PURCHASING", null, null));
+	}
 
 	@Test
 	void aiAssistedConfirmRequiresReviewsAndRecordsUsage() throws Exception {

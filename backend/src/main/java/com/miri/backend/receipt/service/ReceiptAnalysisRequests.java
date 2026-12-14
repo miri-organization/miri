@@ -16,6 +16,7 @@ import com.miri.backend.receipt.ReceiptAnalysisProperties;
 import com.miri.backend.receipt.ReceiptImageProperties;
 import com.miri.backend.receipt.analysis.ReceiptExtractionV1;
 import com.miri.backend.receipt.analysis.ReceiptImageAnalyzer;
+import com.miri.backend.receipt.analysis.ReceiptPrompts;
 import com.miri.backend.receipt.domain.Receipt;
 import com.miri.backend.receipt.domain.ReceiptAnalysis;
 import com.miri.backend.receipt.domain.ReceiptImage;
@@ -102,7 +103,9 @@ public class ReceiptAnalysisRequests {
 		ReceiptAnalysis.AnalyzerMode mode = analyzer.external() ? ReceiptAnalysis.AnalyzerMode.EXTERNAL
 				: ReceiptAnalysis.AnalyzerMode.FAKE;
 		ReceiptAnalysis analysis = analyses.save(ReceiptAnalysis.pending(receiptId, revision, requestKey, mode,
-				ReceiptExtractionV1.SCHEMA_VERSION, properties.promptVersion(), properties.matcherVersion(), now));
+				ReceiptExtractionV1.SCHEMA_VERSION,
+				ReceiptPrompts.forCafe(properties.promptVersion(), recruitment.getCafe().getName()),
+				properties.matcherVersion(), now));
 		return ReceiptAnalysisAccepted.of(analysis);
 	}
 

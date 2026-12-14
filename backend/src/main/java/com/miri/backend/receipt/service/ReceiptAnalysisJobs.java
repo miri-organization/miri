@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.miri.backend.receipt.ReceiptAnalysisProperties;
+import com.miri.backend.receipt.analysis.ReceiptPrompts;
 import com.miri.backend.receipt.domain.Receipt;
 import com.miri.backend.receipt.domain.ReceiptAnalysis;
 import com.miri.backend.receipt.domain.ReceiptAnalysis.InvalidationCode;
@@ -106,7 +107,7 @@ public class ReceiptAnalysisJobs {
 			return Optional.empty();
 		}
 		boolean sameSettings = (analysis.getAnalyzerMode() == ReceiptAnalysis.AnalyzerMode.EXTERNAL) == external
-				&& analysis.getPromptVersion().equals(properties.promptVersion())
+				&& ReceiptPrompts.accepts(properties.promptVersion(), analysis.getPromptVersion())
 				&& analysis.getMatcherVersion().equals(properties.matcherVersion());
 		if (!sameSettings) {
 			// 접수와 실행 사이에 배포 설정이 바뀌었다. 다른 지시문·매칭 규칙·공급자로 실행하지 않고 다시 요청하게 한다.
