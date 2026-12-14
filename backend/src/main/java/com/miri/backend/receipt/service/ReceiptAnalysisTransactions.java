@@ -105,7 +105,7 @@ public class ReceiptAnalysisTransactions {
 		if (!isApplicable(recruitment, analysis, now)) {
 			return Recording.STALE;
 		}
-		ReceiptComparison comparison = ReceiptComparator.compare(valid, assembler.assemble(recruitment));
+		ReceiptComparison comparison = ReceiptComparator.compare(valid, assembler.assemble(recruitment, analysis));
 		details.insert(analysisId, SnapshotSlot.INITIAL, comparison);
 		details.insert(analysisId, SnapshotSlot.CURRENT, comparison);
 		analysis.succeed(comparison.coverage(), now);

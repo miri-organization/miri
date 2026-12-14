@@ -10,6 +10,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
+
+import org.jspecify.annotations.Nullable;
 
 import com.miri.backend.participation.domain.OrderCombination;
 import com.miri.backend.receipt.comparison.CatalogMenu.CatalogGroup;
@@ -40,6 +43,8 @@ final class CandidateIndex {
 	private final Map<Long, OptionPlace> optionPlaces = new HashMap<>();
 
 	private final Map<OrderCombination, OrderedCombination> ordered;
+
+	private final Map<String, Pattern> optionPrefixes = new LinkedHashMap<>();
 
 	private final Map<Long, Set<String>> menuNames = new HashMap<>();
 
@@ -75,9 +80,67 @@ final class CandidateIndex {
 			});
 			aggregated.merge(item.combination(), OrderedCombination.first(item), OrderedCombination::add);
 		});
+		optionNames.values().stream().flatMap(Set::stream)
+			.filter(name -> !name.group().equals(TEMPERATURE_GROUP) && !name.group().equals(SIZE_GROUP))
+			.map(OptionName::name).distinct().sorted(Comparator.comparingInt(String::length).reversed())
+			.forEach(value -> optionPrefixes.put(value, ReceiptText.token(value)));
 		ordered = new LinkedHashMap<>();
 		aggregated.values().stream().sorted(Comparator.comparing(OrderedCombination::key))
 			.forEach(combination -> ordered.put(combination.combination(), combination));
+	}
+
+	/** 기본 인쇄 표기가 실제 선택지나 메뉴(주문 당시 명칭 포함)이면 무시할 수 없다. */
+	boolean hasLabel(String label) {
+		String value = ReceiptText.comparable(label);
+		return !menusNamed(value).isEmpty() || optionNames.values().stream().flatMap(Set::stream)
+			.anyMatch(option -> option.name().equals(value));
+	}
+
+	@Nullable String optionAtStart(String body) {
+		return optionPrefixes.entrySet().stream().filter(e -> e.getValue().matcher(body).lookingAt())
+			.map(Map.Entry::getKey).findFirst().orElse(null);
+	}
+
+	/**
+	 * R10·R15 양식에서만 미인쇄된 샷/시럽 선택지를 제외한다. 카탈로그에 새로운 그룹이 생기거나,
+	 * 같은 온도 주문 중 옵션을 더 주문한 조합이 있으면 기존 후보를 유지한다.
+	 */
+	Universe printedSelection(Set<Long> menuIds, List<Token> tokens, Universe universe) {
+		if (menuIds.size() != 1 || universe.overflow()) {
+			return universe;
+		}
+		CatalogMenu menu = menus.get(menuIds.iterator().next());
+		if (menu == null || !menu.name().equals("아메리카노") || menu.groups().stream()
+			.anyMatch(group -> !knownPaikGroup(group))) {
+			return universe;
+		}
+		Set<OrderCombination> candidates = new LinkedHashSet<>(universe.combinations());
+		candidates.retainAll(orderedOf(menuIds));
+		if (candidates.size() != 1) {
+			return universe;
+		}
+		// 필수 선택지는 원래의 근거 검사를 통과해야 한다. 주문 자체로 옵션을 추측하지 않는다.
+		Set<OrderCombination> evidenced = new LinkedHashSet<>();
+		for (OrderCombination combination : universe.combinations()) {
+			if (covered(combination, tokens) && sellable(combination)) {
+				evidenced.add(combination);
+			}
+		}
+		return evidenced.equals(candidates) ? new Universe(evidenced, false) : universe;
+	}
+
+	private static boolean knownPaikGroup(CatalogGroup group) {
+		if (group.maxSelect() != 1) {
+			return false;
+		}
+		return switch (group.name()) {
+			case "온도" -> group.minSelect() == 1;
+			case "샷 추가" -> group.minSelect() == 0 && group.options().stream()
+				.allMatch(option -> Set.of("샷 추가", "2샷 추가").contains(option.name()));
+			case "시럽 추가" -> group.minSelect() == 0 && group.options().stream()
+				.allMatch(option -> option.name().equals("시럽 추가"));
+			default -> false;
+		};
 	}
 
 	/** 연결 키 오름차순의 주문 조합. */
@@ -143,9 +206,7 @@ final class CandidateIndex {
 	 * 옵션과 다른 메뉴에 소속된 옵션도 찾는다. 조합과의 모순 확인에만 쓰고 조합 후보를 넓히는 데 쓰지 않는다.
 	 */
 	List<Token> printedOptions(String raw) {
-		List<String> names = optionNames.values().stream().flatMap(Set::stream)
-			.filter(name -> !name.group().equals(TEMPERATURE_GROUP) && !name.group().equals(SIZE_GROUP))
-			.map(OptionName::name).distinct().toList();
+		Set<String> names = optionPrefixes.keySet();
 		List<Token> printed = new ArrayList<>();
 		for (String name : names) {
 			List<String> overlapping = names.stream()

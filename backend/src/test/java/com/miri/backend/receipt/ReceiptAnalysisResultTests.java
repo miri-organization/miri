@@ -33,7 +33,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.convention.TestBean;
@@ -56,6 +58,7 @@ import com.miri.backend.receipt.comparison.OptionLabel;
 import com.miri.backend.receipt.comparison.OrderedItem;
 import com.miri.backend.receipt.comparison.ReceiptComparator;
 import com.miri.backend.receipt.comparison.ReceiptComparison;
+import com.miri.backend.receipt.comparison.ReceiptLayout;
 import com.miri.backend.receipt.domain.ReceiptAnalysis;
 import com.miri.backend.receipt.domain.SnapshotSlot;
 import com.miri.backend.receipt.dto.ReceiptAnalysisResponse;
@@ -163,6 +166,65 @@ class ReceiptAnalysisResultTests {
 	@AfterAll
 	static void removeStorageDirectory() throws IOException {
 		Files.deleteIfExists(STORAGE);
+	}
+
+	private void loadRealCatalog() {
+		fixture.deleteAll();
+		for (String file : List.of("0001-initial-load.sql", "0002-custom-options.sql")) {
+			var sql = new FileSystemResource(Path.of("sql/cafe-menu-data/changes", file));
+			new ResourceDatabasePopulator(false, false, "UTF-8", sql)
+				.execute(jdbc.getDataSource());
+		}
+	}
+
+	/** R10 정답표에서 재구성한 유료 샷 주문. R15와 같은 메뉴지만 각얼음만으로는 일치할 수 없다. */
+	@Test
+	void r10NeedsShotEvidenceOnRealCatalog() {
+		loadRealCatalog();
+		long buyer = fixture.member("r10@example.com", "shotbuyer");
+		long recruitment = data.purchasingRecruitment(buyer);
+		data.orderItem(data.participation(recruitment, buyer), 1102, "아메리카노", 1,
+				new Object[] {110003L, "온도", "ICE"}, new Object[] {110235L, "샷 추가", "샷 추가"});
+		var original = assemble(new Scenario(recruitment, data.receipt(recruitment)));
+		var input = new ComparisonInput(original.cafeId(), original.orderedItems(), original.catalog(), ReceiptLayout.PAIK);
+		String base = "아메리카노(ICED) 1\nㄴ각얼음 1";
+		var shot = line(base + "\nㄴ에스프레소 1샷 추가 1", "아메리카노", "ICE", List.of("각얼음", "에스프레소 1샷 추가"), 1);
+		var missing = line(base, "아메리카노", "ICE", List.of("각얼음"), 1);
+		var unknown = line(base + "\nㄴ유료변경 1", "아메리카노", "ICE", List.of("각얼음", "유료변경"), 1);
+		var match = ReceiptComparator.compare(valid(extraction("COMPLETE", shot)), input).items().getFirst();
+		assertThat(match.result()).isEqualTo(ComparisonItem.Result.MATCH);
+		assertThat(match.receiptQuantity()).isEqualTo(1L);
+		for (var json : List.of(extraction("COMPLETE", missing), extraction("COMPLETE", unknown), extraction("PARTIAL", shot))) {
+			assertThat(ReceiptComparator.compare(valid(json), input).items().getFirst().result())
+				.isEqualTo(ComparisonItem.Result.UNKNOWN);
+		}
+	}
+
+	/** 실측 R15. 사진과 API 키 없이 동일한 V1 판독값을 실데이터에 대조한다. */
+	@Test
+	void r15MatchesOnRealCatalogAndPreservesInitialEvidence() {
+		loadRealCatalog();
+		long buyer = fixture.member("r15@example.com", "receiptbuyer");
+		long recruitment = data.purchasingRecruitment(buyer);
+		data.orderItem(data.participation(recruitment, buyer), 1102, "아메리카노", 1,
+				new Object[] {110003L, "온도", "ICE"});
+		long receipt = data.receipt(recruitment);
+		UUID token = UUID.randomUUID();
+		var analysis = ReceiptAnalysis.pending(receipt, 1, UUID.randomUUID(), ReceiptAnalysis.AnalyzerMode.FAKE,
+				1, "receipt-v4-paik", "matcher-v3", NOW);
+		analysis.claim(token, NOW, NOW.plusSeconds(60));
+		long id = analyses.save(analysis).getId();
+		String raw = "아메리카노(ICED) 1\nㄴ각얼음 1";
+		byte[] r15 = extraction("COMPLETE", line(raw, "아메리카노", "ICE", List.of("각얼음"), 1));
+		assertThat(recorder.complete(id, token, success(r15))).isEqualTo(Recording.SUCCEEDED);
+		assertThat(jdbc.queryForList("SELECT raw_text FROM analysis_line WHERE analysis_id = ?", String.class, id))
+			.containsExactly(raw, raw);
+		assertThat(jdbc.queryForList("SELECT JSON_UNQUOTE(JSON_EXTRACT(options, '$[0]')) FROM analysis_line "
+				+ "WHERE analysis_id = ?", String.class, id)).containsExactly("각얼음", "각얼음");
+		assertThat(jdbc.queryForList("SELECT result FROM comparison_item WHERE analysis_id = ?", String.class, id))
+			.containsExactly("MATCH", "MATCH");
+		assertThat(jdbc.queryForList("SELECT receipt_quantity FROM comparison_item WHERE analysis_id = ?", Long.class, id))
+			.containsExactly(1L, 1L);
 	}
 
 	/** 기본 주문과 리비전 1의 영수증을 가진 구매 진행 중 모집. */

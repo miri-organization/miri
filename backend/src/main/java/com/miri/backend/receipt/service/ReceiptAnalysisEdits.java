@@ -116,7 +116,7 @@ public class ReceiptAnalysisEdits {
 			Change change = changes.get(stored.lineNo());
 			return change == null ? kept(stored, storedItems) : edited(stored, change);
 		}).toList();
-		ComparisonInput input = assembler.assemble(editable.recruitment());
+		ComparisonInput input = assembler.assemble(editable.recruitment(), editable.analysis());
 		ReceiptComparison next;
 		try {
 			next = ReceiptComparator.recompare(editable.analysis().getCoverage(), edits, input);

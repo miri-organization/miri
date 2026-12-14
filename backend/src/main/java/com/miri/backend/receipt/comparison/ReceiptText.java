@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * 원문 표기의 경계와 NFKC를 적용한다. 유사도나 지점별 인쇄 규칙은 쓰지 않는다.
+ * 원문 표기의 경계와 NFKC를 적용한다. 인쇄 양식은 ReceiptLayout에서 별도로 처리한다.
  *
  * <p>비교기는 원문({@code rawText})을 바꾸지 않고 {@link #evidence(String)}로 근거 추출용 표현을 한 번 만든다. 이후
  * 메뉴·온도·사이즈·옵션·수량·취소 판정은 모두 그 표현을 쓴다. 표현에서 걷어 낸 자리는 {@link #GAP}으로 채워, 떨어져
@@ -112,7 +112,7 @@ final class ReceiptText {
 		return normalized(value).replaceAll("(?U)\\s+", "");
 	}
 
-	private static String normalized(String value) {
+	static String normalized(String value) {
 		return Normalizer.normalize(value, Normalizer.Form.NFKC)
 			.replaceAll("\\p{Cf}", "").toLowerCase(Locale.ROOT);
 	}
@@ -240,7 +240,7 @@ final class ReceiptText {
 	}
 
 	/** 표기 내부의 띄어쓰기 차이는 허용하되 줄바꿈은 넘지 않는다. */
-	private static Pattern token(String value) {
+	static Pattern token(String value) {
 		String joined = comparable(value).codePoints()
 			.mapToObj(cp -> Pattern.quote(Character.toString(cp)))
 			.collect(Collectors.joining("\\h*"));

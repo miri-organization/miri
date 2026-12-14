@@ -49,7 +49,7 @@ miri:
       pending-timeout: ${MIRI_RECEIPT_ANALYSIS_PENDING_TIMEOUT:5m}
       max-pending: ${MIRI_RECEIPT_ANALYSIS_MAX_PENDING:50}
       prompt-version: ${MIRI_RECEIPT_ANALYSIS_PROMPT_VERSION:receipt-v4}
-      matcher-version: matcher-v1
+      matcher-version: matcher-v3
       # Anthropic Claude 분석기(Task 8-7). 모델명·API 키는 기본값 없이 실행 환경변수로만 넣는다. 실제 호출은 별도 승인 후.
       anthropic:
         api-key: ${MIRI_RECEIPT_ANALYSIS_ANTHROPIC_API_KEY:}
