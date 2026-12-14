@@ -11,11 +11,11 @@
  *   - 문서가 숨었다가 다시 보일 때(visibilitychange): 숨는 순간부터 확인이 끝날 때까지 회원 화면을 가린다.
  *   - 문서가 계속 보이는 채로 창 focus만 돌아올 때: 화면은 그동안에도 보였으므로 가리지 않고 뒤에서 확인한다
  *     (quiet). 확인이 끝날 때까지 변경 요청과 회원별 조회는 공통 API 계층·useApiQuery가 기다리게 하고,
- *     계정이 바뀌었으면 인증 세대를 올려 이전 계정 화면을 버린다.
+ *     계정이 바뀌었으면 인증 세대를 올려 이전 계정 화면을 버린다. CSRF 발급·소유자 확인과 겹치면 화면을 가린다.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { fetchMe, login as apiLogin, logout as apiLogout, type Member } from '../api/auth';
-import { ApiError, clearCsrfToken, ensureCsrfToken, isAbortError, isAccountChanged, setAuthHooks, type ConfirmedActor } from '../api/client';
+import { ApiError, clearCsrfToken, ensureCsrfToken, hasPendingCsrf, isAbortError, isAccountChanged, setAuthHooks, type ConfirmedActor } from '../api/client';
 import { useToast } from '../components/toast';
 
 export type AuthState =
@@ -131,6 +131,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const begin = useCallback(() => {
     activeCheck.current?.controller.abort();
     activeCheck.current = null;
+    // 새 확인보다 앞서 시작한 토큰 발급은 소유자 응답이 늦어도 상태와 캐시에 반영하지 않는다.
+    if (hasPendingCsrf()) clearCsrfToken();
     seq.current += 1;
     return seq.current;
   }, []);
@@ -198,18 +200,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (email: string, password: string) => {
       const result = await apiLogin(email, password);
       // 로그인 성공 시 서버가 세션 ID와 CSRF 토큰을 바꾼다. 이전 토큰을 버리고 새 세션 기준으로 다시 읽는다.
-      begin();
+      const id = begin();
+      const gen = generation.current;
       clearCsrfToken();
       let me: Member | null;
       try {
         me = await fetchMe();
       } catch (error) {
-        begin();
-        apply({ status: 'error' });
+        if (id === seq.current && gen === generation.current) apply({ status: 'error' });
         throw error;
       }
-      // 사용자가 직접 한 로그인이 가장 최근 의도다. 그사이 시작된 확인 응답이 덮지 못하게 한다.
-      begin();
+      // 로그인 직후의 조회도 그사이 시작된 세션 확인을 덮지 않는다.
+      if (id !== seq.current || gen !== generation.current) {
+        throw new ApiError(0, 'ACCOUNT_CHANGED', '로그인 상태가 바뀌었습니다. 현재 계정을 확인해 주세요.');
+      }
       if (!me || me.memberId !== result.memberId) {
         // 로그인 직후 다른 탭에서 세션이 바뀐 경우. 서버의 실제 상태를 보여 주되 로그인 성공으로 처리하지 않는다.
         applyServerMember(me);
@@ -230,6 +234,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     const expected = memberIdOf(stateRef.current) ?? null;
+    const id = seq.current;
+    const gen = generation.current;
     try {
       await apiLogout();
     } catch (error) {
@@ -247,11 +253,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw error;
       }
     }
+    // 로그아웃 처리 중 다른 확인이 시작됐다면 이전 응답만으로 현재 회원을 지우지 않는다.
+    if (id !== seq.current && gen === generation.current && stateRef.current.status === 'authenticated') {
+      await check('foreground', true);
+    }
+    if ((id !== seq.current || gen !== generation.current) && stateRef.current.status !== 'guest') {
+      throw new ApiError(0, 'ACCOUNT_CHANGED', '로그인 상태가 바뀌었습니다. 현재 계정을 확인해 주세요.');
+    }
     begin();
     lastChecked.current = Date.now();
     actorRecoveries.current.clear();
     apply({ status: 'guest' });
-  }, [apply, begin]);
+  }, [apply, begin, check]);
 
   const retry = useCallback(() => {
     actorRecoveries.current.clear();
@@ -288,7 +301,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     const status = stateRef.current.status;
     if (status !== 'guest' && status !== 'authenticated') return;
-    if (verificationRef.current.pending) {
+    // 토큰 소유자와 복귀한 세션이 다를 수 있다. 이때는 기존 화면을 가리고 이전 요청을 무효화한다.
+    if (verificationRef.current.pending || hasPendingCsrf()) {
       verifySession(true);
       return;
     }
@@ -323,11 +337,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       onActorVerified: (actor, request) => {
         if (actor.isCurrent()) actorRecoveries.current.delete(request);
       },
-      onSessionObserved: (member, gen) => {
-        // 이전 세대에서 시작한 요청의 응답(늦은 401 등)은 현재 회원을 바꾸지 않는다.
-        // 확인 실패 상태는 명시적인 재확인 또는 로그인으로 복구한다.
-        if (gen !== generation.current || verificationRef.current.pending || stateRef.current.status === 'error') return;
-        applyServerMember(member);
+      sessionObserver: () => {
+        // 세대가 같아도 더 최근에 시작한 세션 확인이 우선한다. 확인 중에 시작한 부수적인 관찰은 쓰지 않는다.
+        if (activeCheck.current || verificationRef.current.pending || stateRef.current.status === 'error') return;
+        const id = seq.current;
+        const gen = generation.current;
+        return (member) => {
+          if (id === seq.current && gen === generation.current) applyServerMember(member);
+        };
       },
       revalidate: () => {
         void revalidate();
