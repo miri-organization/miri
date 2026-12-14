@@ -20,7 +20,7 @@ import com.miri.backend.receipt.domain.ReceiptAnalysis;
 @ConfigurationProperties("miri.receipt.analysis")
 public record ReceiptAnalysisProperties(@DefaultValue("2") int workerThreads, @DefaultValue("60s") Duration lease,
 		@DefaultValue("5m") Duration pendingTimeout, @DefaultValue("50") int maxPending,
-		@DefaultValue("receipt-v1") String promptVersion, @DefaultValue("matcher-v1") String matcherVersion) {
+		@DefaultValue("receipt-v4") String promptVersion, @DefaultValue("matcher-v1") String matcherVersion) {
 
 	public ReceiptAnalysisProperties {
 		if (workerThreads < 1 || maxPending < 1 || !positive(lease) || !positive(pendingTimeout)
