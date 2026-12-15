@@ -31,7 +31,8 @@ import com.miri.backend.TestcontainersConfiguration;
 
 import jakarta.persistence.EntityManagerFactory;
 
-@SpringBootTest(properties = "spring.jpa.properties.hibernate.generate_statistics=true")
+@SpringBootTest(properties = { "spring.jpa.properties.hibernate.generate_statistics=true",
+		"miri.receipt.cleanup-enabled=false" })
 @Import(TestcontainersConfiguration.class)
 class CafeMenuApiTests {
 
