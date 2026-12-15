@@ -67,7 +67,7 @@
 | `lease` | 60s | 실행 기한 |
 | `pending-timeout` | 5m | 대기 기한 |
 | `max-pending` | 50 | 서비스 전체 대기량 상한 |
-| `prompt-version` / `matcher-version` | receipt-v4 / matcher-v3 | v4는 접수 시 카페 규칙까지 고정하고 선점 시 해당 버전의 허용 키인지 확인한다. v1은 버전명 그대로 비교한다. 접수 시 고정한 매칭 버전과 실행 설정이 다른 대기 작업은 외부 전송 없이 WORKER_LOST로 종료한다. |
+| `prompt-version` / `matcher-version` | receipt-v4 / matcher-v4 | receipt-v4는 접수 시 카페 규칙까지 고정하고 선점 시 해당 버전의 허용 키인지 확인한다. v1은 버전명 그대로 비교한다. 접수 시 고정한 매칭 버전과 실행 설정이 다른 대기 작업은 외부 전송 없이 WORKER_LOST로 종료한다. |
 
 ## 6. 설계와 다른 점·결정 사항
 

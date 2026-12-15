@@ -102,16 +102,16 @@ final class CandidateIndex {
 	}
 
 	/**
-	 * R10·R15 양식에서만 미인쇄된 샷/시럽 선택지를 제외한다. 카탈로그에 새로운 그룹이 생기거나,
+	 * 빽다방 R10·R15 및 메가 R11·R18·R19 양식에서만 미인쇄된 샷/시럽 선택지를 제외한다. 카탈로그에 새로운 그룹이 생기거나,
 	 * 같은 온도 주문 중 옵션을 더 주문한 조합이 있으면 기존 후보를 유지한다.
 	 */
-	Universe printedSelection(Set<Long> menuIds, List<Token> tokens, Universe universe) {
+	Universe printedSelection(Set<Long> menuIds, List<Token> tokens, Universe universe, ReceiptLayout layout) {
 		if (menuIds.size() != 1 || universe.overflow()) {
 			return universe;
 		}
 		CatalogMenu menu = menus.get(menuIds.iterator().next());
 		if (menu == null || !menu.name().equals("아메리카노") || menu.groups().stream()
-			.anyMatch(group -> !knownPaikGroup(group))) {
+			.anyMatch(group -> !knownGroup(group, layout))) {
 			return universe;
 		}
 		Set<OrderCombination> candidates = new LinkedHashSet<>(universe.combinations());
@@ -129,7 +129,11 @@ final class CandidateIndex {
 		return evidenced.equals(candidates) ? new Universe(evidenced, false) : universe;
 	}
 
-	private static boolean knownPaikGroup(CatalogGroup group) {
+	private static boolean knownGroup(CatalogGroup group, ReceiptLayout layout) {
+		if (layout == ReceiptLayout.MEGA && group.name().equals("시럽 추가")) {
+			return group.minSelect() == 0 && group.maxSelect() == 2 && group.options().stream()
+				.allMatch(option -> Set.of("시럽 추가", "라이트바닐라시럽 추가").contains(option.name()));
+		}
 		if (group.maxSelect() != 1) {
 			return false;
 		}

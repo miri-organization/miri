@@ -266,7 +266,7 @@ class ReceiptAnalysisWorkerTests {
 		ReceiptAnalysis pending = analysis(id);
 		assertThat(pending.getAnalyzerMode()).isEqualTo(ReceiptAnalysis.AnalyzerMode.FAKE);
 		assertThat(pending.getPromptVersion()).isEqualTo("receipt-v4-common");
-		assertThat(pending.getMatcherVersion()).isEqualTo("matcher-v3");
+		assertThat(pending.getMatcherVersion()).isEqualTo("matcher-v4");
 
 		worker.process(scenario.recruitmentId(), id);
 

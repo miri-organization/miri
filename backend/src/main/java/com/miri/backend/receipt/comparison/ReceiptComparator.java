@@ -294,9 +294,9 @@ public final class ReceiptComparator {
 			return unresolved(lineNo, line, index.orderedOf(menuIds));
 		}
 		Universe universe = index.universe(menuIds, tokens);
-		if (complete && item.paikKiosk() && optionsConfirmed && line.issues().isEmpty() && !unknownAddOn
+		if (complete && item.printedSelection() && optionsConfirmed && line.issues().isEmpty() && !unknownAddOn
 				&& line.usableQuantity() != null && !ReceiptText.hasNegation(source)) {
-			universe = index.printedSelection(menuIds, tokens, universe);
+			universe = index.printedSelection(menuIds, tokens, universe, layout);
 		}
 		if (universe.combinations().isEmpty()) {
 			return unresolved(lineNo, line, index.orderedOf(menuIds));
