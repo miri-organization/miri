@@ -544,6 +544,32 @@ class ReceiptAnalysisReviewTests {
 	}
 
 	@Test
+	void megaMissingPaidShotRequiresReviewBeforeAiConfirmation() throws Exception {
+		var scenario = scenario();
+		// 테스트 카탈로그의 샷 그룹을 메가 0002와 같은 0..1 선택지로 한정한다.
+		jdbc.update("UPDATE menu_option_group SET max_select = 1 WHERE id = 1001");
+		jdbc.update("DELETE FROM menu_option WHERE id = 5012");
+		jdbc.update("UPDATE menu_option SET name = '샷 추가' WHERE id = 5010");
+		jdbc.update("UPDATE menu_option SET name = '2샷 추가' WHERE id = 5011");
+		jdbc.update("INSERT INTO order_item_option (order_item_id, menu_option_id, group_name, option_name, extra_price)"
+				+ " VALUES (?, 5010, '샷 추가', '샷 추가', 500)", scenario.americano());
+		var raw = "[포장](ICE)아메리카노\n2,000 2 0 4,000";
+		var json = extraction("COMPLETE", line("크로플 2", "크로플", null, List.of(), 2),
+				line(raw, "아메리카노", "ICE", List.of(), 2));
+		long id = succeed(scenario, json, "receipt-v4-mega", "matcher-v4");
+		purchasedAsOrdered(scenario);
+		assertThat(storedLine(id, 2).rawText()).isEqualTo(raw);
+		assertThat(storedLine(id, 2).matchStatus()).isEqualTo(MatchStatus.UNRESOLVED);
+		assertThat(item(id, "아메리카노").result()).isEqualTo(Result.UNKNOWN);
+		confirm(scenario, aiMode(id, 0, 0)).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("RECEIPT_REVIEW_REQUIRED"));
+		review(scenario, id, 0, lineTarget(2) + "," + itemTarget(item(id, "아메리카노")),
+				"{\"type\":\"GROUP_NOTE\",\"note\":\"샷 추가 여부 직접 확인\"}").andExpect(status().isOk());
+		confirm(scenario, aiMode(id, 0, 1)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("PURCHASE_CONFIRMED"));
+	}
+
+	@Test
 	void aiAssistedConfirmRequiresReviewsAndRecordsUsage() throws Exception {
 		Scenario scenario = scenario();
 		long id = succeed(scenario, receipt());

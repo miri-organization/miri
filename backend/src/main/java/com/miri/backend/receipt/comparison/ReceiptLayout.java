@@ -10,13 +10,14 @@ import com.miri.backend.receipt.analysis.ExtractedLineV1.Temperature;
 
 /** 접수 때 고정한 규칙만 사용한다. 이전 분석의 재비교에는 새 인쇄 규칙을 적용하지 않는다. */
 public enum ReceiptLayout {
-	LEGACY, COMMON, PAIK, STARBUCKS;
+	LEGACY, COMMON, PAIK, STARBUCKS, MEGA;
 
 	public static ReceiptLayout forAnalysis(String matcher, String prompt) {
-		if (!"matcher-v3".equals(matcher)) {
+		if (!"matcher-v3".equals(matcher) && !"matcher-v4".equals(matcher)) {
 			return LEGACY;
 		}
 		return switch (prompt) {
+			case "receipt-v4-mega" -> "matcher-v4".equals(matcher) ? MEGA : COMMON;
 			case "receipt-v4-paik" -> PAIK;
 			case "receipt-v4-starbucks" -> STARBUCKS;
 			default -> COMMON;
@@ -40,7 +41,7 @@ public enum ReceiptLayout {
 	}
 
 	/** 비교용 표현만 바꾼다. 원문과 모델 옵션은 ExtractedLineV1에 남는다. */
-	record Item(String text, String quantityText, @Nullable List<String> options, boolean paikKiosk,
+	record Item(String text, String quantityText, @Nullable List<String> options, boolean printedSelection,
 			List<Integer> optionCounts) {
 	}
 
@@ -52,6 +53,13 @@ public enum ReceiptLayout {
 		String[] rows = source.split("\\R");
 		if (rows.length == 0) {
 			return null;
+		}
+		boolean mega = this == MEGA && MegaReceipt.hasHeader(rows[0], name, temperature);
+		if (mega) {
+			rows = MegaReceipt.quantityRows(rows);
+			if (rows == null) {
+				return null;
+			}
 		}
 		if (!MODE.matcher(ReceiptText.normalized(name)).find()) {
 			rows[0] = MODE.matcher(rows[0]).replaceFirst(" | ");
@@ -119,10 +127,13 @@ public enum ReceiptLayout {
 		}
 		String quantityText = String.join("\n", item);
 		String text = quantityText + (additions.isEmpty() ? "" : "\n" + String.join("\n", additions));
-		boolean kiosk = this == PAIK && defaultPrint && PAIK_ITEM.matcher(quantityText).matches()
-				&& options.size() == additions.size()
+		boolean paik = this == PAIK && defaultPrint && PAIK_ITEM.matcher(quantityText).matches();
+		// R18·R19의 기본과 R11의 별도 샷 줄만 미표기 선택지 제외에 사용한다.
+		boolean megaCoffee = mega && temperature == Temperature.ICE && name.equals("아메리카노")
+				&& item.size() == 1 && (additions.isEmpty() || additions.equals(List.of("샷추가")));
+		boolean printedSelection = (paik || megaCoffee) && options != null && options.size() == additions.size()
 				&& options.stream().map(ReceiptText::comparable).toList().equals(additions);
-		return new Item(text, quantityText, options, kiosk, List.copyOf(optionCounts));
+		return new Item(text, quantityText, options, printedSelection, List.copyOf(optionCounts));
 	}
 
 	private boolean isDefaultPrint(String body, @Nullable Temperature temperature, List<String> options, CandidateIndex index) {
