@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useAccountContentHidden } from '../auth/AuthContext';
 import { IconButton } from './ui';
+import mask from './mask.module.css';
 import s from './Sheet.module.css';
 
 /**
@@ -52,8 +53,7 @@ export function Sheet({
   return createPortal(
     <div
       inert={accountContentHidden}
-      style={accountContentHidden ? { visibility: 'hidden' } : undefined}
-      className={`${s.root} ${variant === 'modal' ? s.modal : s.sheet}`}>
+      className={`${s.root} ${variant === 'modal' ? s.modal : s.sheet} ${accountContentHidden ? mask.masked : ''}`}>
       <div className={s.scrim} onClick={onClose} aria-hidden />
       <div
         ref={panelRef}

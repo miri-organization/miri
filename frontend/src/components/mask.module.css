@@ -1,0 +1,36 @@
+/*
+ * 세션 확인 중 회원 내용 가림. 요소를 숨기지 않고 읽을 수 있는 내용만 지운다.
+ * 상자·테두리·배경과 문서 높이·스크롤은 그대로라 화면 전체가 사라졌다 나타나지 않는다.
+ * 글자는 투명하게 하고 같은 자리에 막대를 그린다. 입력값·자리 표시 글자·선택 영역도 지우고, 이미지·아이콘·선택 상태는 숨긴다.
+ * 조작과 보조 기술 접근은 함께 지정하는 inert가 막는다.
+ */
+.masked,
+.masked *,
+.masked *::before,
+.masked *::after {
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+  text-shadow: none !important;
+  caret-color: transparent !important;
+  /* 가린 순간 글자가 서서히 사라지며 남지 않게 한다 */
+  transition: none !important;
+}
+
+.masked * {
+  text-decoration: line-through 0.6em var(--bg-muted) !important;
+}
+
+.masked *::placeholder {
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+}
+
+.masked *::selection {
+  background: transparent !important;
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+}
+
+.masked :is(img, svg, canvas, video, progress, input[type='checkbox'], input[type='radio']) {
+  visibility: hidden !important;
+}

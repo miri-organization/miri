@@ -4,6 +4,8 @@ import { useAuth } from '../auth/AuthContext';
 import { Icon, type IconName } from './Icon';
 import { Logo } from './Logo';
 import { useToast } from './toast';
+import { Button } from './ui';
+import mask from './mask.module.css';
 import s from './AppShell.module.css';
 
 const NAV: { to: string; label: string; icon: IconName; match: (p: string) => boolean }[] = [
@@ -23,8 +25,10 @@ export function Brand({ size = 28 }: { size?: number }) {
 
 export function AppShell() {
   const { pathname } = useLocation();
-  const { state: auth, displaySession: session, accountContentHidden } = useAuth();
+  const { state: auth, displaySession: session, accountContentHidden, unreachable, retry } = useAuth();
   const { toast } = useToast();
+  // 게시판은 비회원과 같은 공개 목록만 보여 주고 변경 요청이 없으므로 세션 확인 중에도 가리지 않는다.
+  const maskMain = accountContentHidden && pathname !== '/';
   const authPage = pathname === '/login' || pathname === '/signup';
 
   return (
@@ -47,8 +51,8 @@ export function AppShell() {
         </nav>
         {/* 하단: 사용자 정보 (향후 테마 설정 자리 포함) */}
         <div className={s.sideBottom}>
-          {accountContentHidden || (!session && auth.status !== 'error') ? null : auth.status === 'authenticated' ? (
-            <Link to="/me" className={s.me}>
+          {!session && auth.status !== 'error' ? null : auth.status === 'authenticated' ? (
+            <Link to="/me" inert={accountContentHidden} className={`${s.me} ${accountContentHidden ? mask.masked : ''}`}>
               <span className={s.avatar} aria-hidden>
                 {auth.member.nickname.slice(0, 1)}
               </span>
@@ -76,9 +80,8 @@ export function AppShell() {
       </aside>
 
       <main
-        inert={accountContentHidden}
-        style={accountContentHidden ? { visibility: 'hidden' } : undefined}
-        className={`${s.main} ${authPage ? s.mainAuth : ''}`}>
+        inert={maskMain}
+        className={`${s.main} ${authPage ? s.mainAuth : ''} ${maskMain ? mask.masked : ''}`}>
         <Outlet />
       </main>
 
@@ -90,6 +93,13 @@ export function AppShell() {
           </NavLink>
         ))}
       </nav>
+
+      {unreachable && (
+        <div className={s.unreachable} role="status">
+          <p>서버에 연결하지 못했습니다. 연결되면 보던 화면이 이어집니다.</p>
+          <Button size="sm" variant="secondary" onClick={retry}>다시 시도</Button>
+        </div>
+      )}
 
       {toast && !accountContentHidden && auth.status !== 'restoring' && auth.status !== 'error' && (
         <div className={s.toast} role="status">

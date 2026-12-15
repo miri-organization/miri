@@ -312,3 +312,27 @@
 .mainAuth {
   padding-bottom: calc(var(--tabbar-h) + var(--safe-bottom) + var(--sp-6));
 }
+
+/* ── 세션 확인 연결 실패 안내: 열린 시트 위에도 보인다 ── */
+.unreachable {
+  position: fixed;
+  top: calc(var(--safe-top) + var(--sp-3));
+  left: 50%;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-4);
+  transform: translateX(-50%);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-control);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: var(--fs-14);
+  box-shadow: var(--shadow-float);
+}
+.unreachable button {
+  flex-shrink: 0;
+}
