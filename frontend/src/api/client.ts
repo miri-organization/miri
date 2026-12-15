@@ -112,13 +112,15 @@ export interface AuthHooks {
   confirmedActor(): ConfirmedActor | null;
   onActorRejected(actor: ConfirmedActor, request: string, reason: 'mismatch' | 'unverified'): void;
   onActorVerified(actor: ConfirmedActor, request: string): void;
-  /**
-   * 서버가 알려 준 세션의 회원(비로그인은 null). `generation`은 그 요청을 시작한 시점의 세대이며,
-   * 이미 끝난 세대의 응답이면 무시해야 한다.
-   */
-  onSessionObserved(member: Member | null, generation: number): void;
+  /** 요청 당시의 세션 확인 순번과 인증 세대가 유효할 때만 CSRF 소유자·401을 반영한다. */
+  sessionObserver(): ((member: Member | null) => void) | undefined;
   /** 세션을 다시 확인한다(같은 회원 재시도에도 토큰이 거부됐을 때) */
   revalidate(): void;
+  /**
+   * 화면을 가리지 않는 세션 확인(창 focus 복귀)이 진행 중이면 끝날 때 풀리는 Promise.
+   * 변경 요청은 이 확인이 끝난 뒤 시작할 때의 회원·인증 세대가 그대로인지 보고 보낸다.
+   */
+  quietCheck(): Promise<void> | null;
 }
 
 let authHooks: AuthHooks | null = null;
@@ -144,6 +146,10 @@ let csrfPending: Promise<CsrfToken> | null = null;
 /** 토큰을 버릴 때마다 증가. 버리기 전에 시작한 발급 결과를 저장하지 않기 위해 쓴다. */
 let csrfGeneration = 0;
 
+export function hasPendingCsrf() {
+  return csrfPending !== null;
+}
+
 /** 세션이 바뀌었거나 토큰이 거부됐을 때 호출한다. 다음 변경 요청에서 새로 발급받는다. */
 export function clearCsrfToken() {
   csrfToken = null;
@@ -164,12 +170,15 @@ export function ensureCsrfToken(): Promise<CsrfToken> {
   if (csrfToken) return Promise.resolve(csrfToken);
   if (!csrfPending) {
     const generation = csrfGeneration;
-    const authGeneration = snapshot().generation;
+    const observe = authHooks?.sessionObserver();
     const pending = (async () => {
       // 순서가 중요하다: 발급 응답을 받은 뒤에 회원을 확인한다(파일 상단 설명).
       const issued = await send<{ headerName: string; token: string }>('/auth/csrf', { method: 'GET' });
+      // 발급 도중 새 세션 확인이 시작되면 이전 계정용 토큰과 소유자 응답을 모두 폐기한다.
+      if (generation !== csrfGeneration) throw unverifiedActor();
       const owner = await sessionMember();
-      authHooks?.onSessionObserved(owner, authGeneration);
+      if (generation !== csrfGeneration) throw unverifiedActor();
+      observe?.(owner);
       const token: CsrfToken = { headerName: issued.headerName, token: issued.token, ownerId: owner ? owner.memberId : null };
       if (generation === csrfGeneration) csrfToken = token;
       return token;
@@ -257,6 +266,8 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   const method = options.method ?? 'GET';
   const bound = captureBoundRequest(method, path);
   const premise = bound?.actor ?? snapshot();
+  if (bound || (method !== 'GET' && !options.anyAccount)) await afterQuietCheck(premise, bound, options.signal);
+  const observe = authHooks?.sessionObserver();
   try {
     const result = method === 'GET' ? await send<T>(path, options, {}, bound)
       : await sendMutation<T>(path, options, premise, bound);
@@ -275,25 +286,41 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
       current &&
       options.reportUnauthenticated !== false
     ) {
-      // 요청을 시작한 세대의 만료로만 알린다. 그사이 다른 계정으로 바뀌었으면 무시된다.
-      authHooks?.onSessionObserved(null, premise.generation);
+      observe?.(null);
     }
     throw error;
   }
 }
 
 async function sendMutation<T>(path: string, options: RequestOptions, premise: AuthSnapshot, bound?: BoundRequest): Promise<T> {
-  const first = await tokenFor(premise, options);
+  // 최초 전송과 403 재시도 모두 마지막 대기 이후 계정을 대조하고, 추가 대기 없이 전송한다.
+  const transmit = async (token: CsrfToken, rejected?: ApiError) => {
+    if (!options.anyAccount) {
+      const pending = authHooks?.quietCheck();
+      if (pending) await pending;
+      options.signal?.throwIfAborted();
+      if (token.ownerId !== premise.memberId) throw token.ownerId === null ? sessionEnded(rejected) : accountChanged(rejected);
+      const actor = bound?.actor ?? authHooks?.confirmedActor();
+      if (!actor?.isCurrent() || actor.generation !== premise.generation || actor.memberId !== premise.memberId) {
+        throw accountChanged(rejected);
+      }
+      if (token !== csrfToken || authHooks?.quietCheck()) throw unverifiedActor();
+    }
+    return send<T>(path, options, { [token.headerName]: token.token }, bound);
+  };
+
+  const first = await ensureCsrfToken();
   try {
-    return await send<T>(path, options, { [first.headerName]: first.token }, bound);
+    return await transmit(first);
   } catch (error) {
     if (!(error instanceof ApiError && error.code === 'INVALID_CSRF_TOKEN')) throw error;
     if (bound) requireCurrentActor(bound, options.signal);
     discardCsrfToken(first);
     // 거부 원인을 확인한다: 계정 전환이면 ACCOUNT_CHANGED, 세션 종료면 UNAUTHENTICATED로 바꾸고 다시 보내지 않는다.
-    const retry = await tokenFor(premise, options, error);
+    if (!options.anyAccount) await afterQuietCheck(premise, bound, options.signal);
+    const retry = await ensureCsrfToken();
     try {
-      return await send<T>(path, options, { [retry.headerName]: retry.token }, bound);
+      return await transmit(retry, error);
     } catch (again) {
       if (again instanceof ApiError && again.code === 'INVALID_CSRF_TOKEN') {
         if (bound) requireCurrentActor(bound, options.signal);
@@ -306,18 +333,14 @@ async function sendMutation<T>(path: string, options: RequestOptions, premise: A
   }
 }
 
-/**
- * 요청 전제(시작 시점의 회원·인증 세대)에 맞는 토큰. 맞지 않으면 보내지 않는다.
- * `rejected`는 재시도 전 서버가 거부한 응답이며 결과 오류의 cause로 남긴다.
- */
-async function tokenFor(premise: AuthSnapshot, options: RequestOptions, rejected?: ApiError): Promise<CsrfToken> {
-  const token = await ensureCsrfToken();
-  options.signal?.throwIfAborted();
-  if (options.anyAccount) return token;
-  if (token.ownerId !== premise.memberId) throw token.ownerId === null ? sessionEnded(rejected) : accountChanged(rejected);
-  // 이 탭에서 로그인·로그아웃했거나 다른 계정이 확인돼 인증 세대가 바뀌었으면 시작할 때의 전제가 무효다.
-  if (snapshot().generation !== premise.generation) throw accountChanged(rejected);
-  return token;
+/** 회원별 조회·변경과 CSRF 재발급은 처음 요청한 계정이 여전히 확인된 경우에만 진행한다. */
+async function afterQuietCheck(premise: AuthSnapshot, bound: BoundRequest | undefined, signal?: AbortSignal) {
+  const pending = authHooks?.quietCheck();
+  if (pending) await pending;
+  signal?.throwIfAborted();
+  if (snapshot().generation !== premise.generation) throw accountChanged();
+  const actor = bound?.actor ?? authHooks?.confirmedActor();
+  if (!actor?.isCurrent()) throw unverifiedActor();
 }
 
 function requireCurrentActor(bound: BoundRequest, signal?: AbortSignal) {

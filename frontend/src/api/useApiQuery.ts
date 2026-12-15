@@ -37,6 +37,8 @@ export function useApiQuery<T>(
 ): QueryState<T> {
   const { session } = options;
   const auth = useAuth();
+  const quietCheckRef = useRef(auth.quietCheck);
+  quietCheckRef.current = auth.quietCheck;
   const enabled = session !== null && (options.enabled ?? true);
   const [result, setResult] = useState<{ session: typeof session; deps: readonly unknown[]; data?: T; error: unknown }>();
   const [loading, setLoading] = useState(true);
@@ -63,7 +65,16 @@ export function useApiQuery<T>(
     if (!current()) return () => controller.abort();
     setLoading(true);
     setResult((prev) => prev && sameActor(prev.session, session) ? { ...prev, error: null } : undefined);
-    loadRef.current(controller.signal).then(
+    // 창 focus 복귀 확인(화면을 가리지 않는 확인) 중이면 회원별 조회는 확인이 끝난 뒤 보낸다.
+    // 그사이 계정이 바뀌었으면 세션이 현재가 아니므로 보내지 않는다(이전 계정 전제로 조회하지 않음).
+    const waiting = session ? quietCheckRef.current() : null;
+    const started = waiting
+      ? waiting.then(() => {
+        if (!current()) throw new DOMException('세션 확인 뒤 현재 조회가 아님', 'AbortError');
+        return loadRef.current(controller.signal);
+      })
+      : loadRef.current(controller.signal);
+    started.then(
       (result) => {
         if (!current()) return;
         setResult({ session, deps, data: result, error: null });
