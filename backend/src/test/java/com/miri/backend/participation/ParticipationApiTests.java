@@ -46,8 +46,9 @@ import com.miri.backend.recruitment.SqlCapture;
 import com.miri.backend.recruitment.dto.RecruitmentRequest;
 import com.miri.backend.recruitment.service.RecruitmentService;
 
-@SpringBootTest(properties = "spring.jpa.properties.hibernate.session_factory.statement_inspector="
-		+ "com.miri.backend.recruitment.SqlCapture")
+@SpringBootTest(properties = {
+		"spring.jpa.properties.hibernate.session_factory.statement_inspector=com.miri.backend.recruitment.SqlCapture",
+		"miri.receipt.cleanup-enabled=false" })
 @Import(TestcontainersConfiguration.class)
 class ParticipationApiTests {
 

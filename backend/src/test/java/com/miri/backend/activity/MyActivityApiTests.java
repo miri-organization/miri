@@ -60,8 +60,10 @@ import com.miri.backend.recruitment.service.RecruitmentService;
  * 완료 순서: c50 → g60, 취소 순서: b40 → h70
  * </pre>
  */
-@SpringBootTest(properties = "spring.jpa.properties.hibernate.session_factory.statement_inspector="
-		+ "com.miri.backend.recruitment.SqlCapture")
+// 캐시된 테스트 컨텍스트의 영수증 정리 SQL도 공유 SqlCapture에 기록되므로 주기 실행을 끈다.
+@SpringBootTest(properties = {
+		"spring.jpa.properties.hibernate.session_factory.statement_inspector=com.miri.backend.recruitment.SqlCapture",
+		"miri.receipt.cleanup-enabled=false" })
 @Import(TestcontainersConfiguration.class)
 class MyActivityApiTests {
 

@@ -51,7 +51,9 @@ import com.miri.backend.recruitment.service.RecruitmentService;
 
 import jakarta.persistence.EntityManagerFactory;
 
-@SpringBootTest(properties = "spring.jpa.properties.hibernate.generate_statistics=true")
+// Hibernate 통계는 같은 SessionFactory를 쓰는 영수증 스케줄러의 SQL도 집계한다.
+@SpringBootTest(properties = { "spring.jpa.properties.hibernate.generate_statistics=true",
+		"miri.receipt.cleanup-enabled=false" })
 @Import(TestcontainersConfiguration.class)
 class ParticipationQueryApiTests {
 

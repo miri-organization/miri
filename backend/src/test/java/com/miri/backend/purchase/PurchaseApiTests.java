@@ -64,8 +64,9 @@ import com.miri.backend.recruitment.service.RecruitmentService;
  * park: 크로플 2 [3000]
  * </pre>
  */
-@SpringBootTest(properties = "spring.jpa.properties.hibernate.session_factory.statement_inspector="
-		+ "com.miri.backend.recruitment.SqlCapture")
+@SpringBootTest(properties = {
+		"spring.jpa.properties.hibernate.session_factory.statement_inspector=com.miri.backend.recruitment.SqlCapture",
+		"miri.receipt.cleanup-enabled=false" })
 @Import(TestcontainersConfiguration.class)
 class PurchaseApiTests {
 

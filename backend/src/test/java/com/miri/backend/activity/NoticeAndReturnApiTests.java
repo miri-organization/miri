@@ -60,8 +60,9 @@ import com.miri.backend.recruitment.service.RecruitmentService;
  * 담당자 kim, 참여자 lee(크로플 1), 비참여 회원 choi. 마감 05:30Z, 현재 05:00Z, 복귀 06:00Z
  * </pre>
  */
-@SpringBootTest(properties = "spring.jpa.properties.hibernate.session_factory.statement_inspector="
-		+ "com.miri.backend.recruitment.SqlCapture")
+@SpringBootTest(properties = {
+		"spring.jpa.properties.hibernate.session_factory.statement_inspector=com.miri.backend.recruitment.SqlCapture",
+		"miri.receipt.cleanup-enabled=false" })
 @Import(TestcontainersConfiguration.class)
 class NoticeAndReturnApiTests {
 
