@@ -97,12 +97,6 @@ function isTransient(error: unknown) {
 /** 연결 실패 뒤 다시 확인하는 간격. 1초부터 두 배씩, 최대 15초 */
 const retryDelay = (attempt: number) => Math.min(1000 * 2 ** attempt, 15_000);
 
-/**
- * visible 뒤 이 시간 안에 이어진 focus는 같은 복귀로 본다. Alt+Tab은 전환 목록이 뜰 때 visible이 되고
- * Alt를 뗄 때 focus가 와서(실측 145~340ms), 따로 확인하면 요청이 두 번 나가고 가림도 두 배로 길어진다.
- */
-const SAME_RETURN_MS = 400;
-
 interface ActiveCheck {
   controller: AbortController;
   foreground: boolean;
@@ -422,40 +416,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // 다른 탭에서 로그아웃·계정 전환했거나 세션이 만료됐는지 탭 복귀 때 확인한다.
   useEffect(() => {
-    /** 보이기 시작해 확인을 보낸 시각. 이어지는 focus 하나만 같은 복귀로 묶는다(숨김·blur·묶은 뒤에는 초기화). */
-    let returnedAt = -Infinity;
+    let visibleTimer: number | undefined;
     const onVisibility = () => {
-      returnedAt = -Infinity;
+      window.clearTimeout(visibleTimer);
       if (document.visibilityState === 'visible') {
-        // focus를 기다리지 않고 바로 확인해 가리는 시간을 줄인다. 숨은 동안의 계정 변경은 이 확인이 모두 반영한다.
-        // focus가 먼저 온 복귀(창 활성화)는 뒤따를 focus가 없으므로 묶지 않는다.
-        if (!document.hasFocus()) returnedAt = performance.now();
-        verifySession(true);
+        // 이미 가린 탭은 복귀 직후의 focus에서 바로 확인한다. focus 없이 보이기만 해도 확인을 시작한다.
+        // 요청을 보내기 전에만 두 이벤트를 묶는다. 보낸 뒤의 focus는 그사이 계정이 바뀌었을 수 있어 간격과 관계없이 다시 확인한다.
+        // focus가 먼저 온 복귀(창 활성화)는 기다릴 이벤트가 없으므로 바로 확인한다.
+        if (verificationRef.current.pending && !document.hasFocus()) visibleTimer = window.setTimeout(() => verifySession(true), 50);
+        else verifySession(true);
       } else if (memberIdOf(stateRef.current) !== undefined) {
         begin();
         setSessionPending(true, true);
       }
-    };
-    const onBlur = (event: FocusEvent) => {
-      if (event.target === window) returnedAt = -Infinity;
     };
     // 다른 브라우저 창에서 돌아왔지만 문서는 계속 보였던 경우(나란히 두거나 일부만 겹친 창).
     // 창이 완전히 가려지거나 최소화되면 브라우저가 문서를 hidden으로 바꾸므로 onVisibility 경로를 탄다.
     // 그동안 화면이 보였으므로 가리지 않고 확인한다. 숨김을 거친 복귀는 onVisibility가 이미 가려 두었다.
     const onFocus = (event: FocusEvent) => {
       if (event.target !== window || !event.isTrusted || document.visibilityState !== 'visible') return;
-      const sameReturn = performance.now() - returnedAt < SAME_RETURN_MS;
-      returnedAt = -Infinity;
-      if (!sameReturn) quietVerify();
+      window.clearTimeout(visibleTimer);
+      quietVerify();
     };
     document.addEventListener('visibilitychange', onVisibility);
     // 화면의 focus 재조회(useOnVisible)보다 먼저 확인을 시작한다(capture: 같은 대상에서 먼저 호출된다).
     window.addEventListener('focus', onFocus, true);
-    window.addEventListener('blur', onBlur, true);
     return () => {
+      window.clearTimeout(visibleTimer);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('focus', onFocus, true);
-      window.removeEventListener('blur', onBlur, true);
     };
   }, [begin, quietVerify, setSessionPending, verifySession]);
 
